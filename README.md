@@ -107,6 +107,7 @@ anime_bot/
 | `/news` | Currently airing anime (via Jikan API) |
 | `/dontreadme` | Opt out — Hana ignores your messages |
 | `/readmeplease` | Opt back in |
+| `/idea <text>` | Send feedback or an idea to the café team |
 | `/privacy` | Privacy policy — what is collected and how to opt out |
 
 ## Admin commands

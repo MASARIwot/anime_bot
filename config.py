@@ -12,6 +12,10 @@ ADMIN_IDS = [
     277742269,  # replace with real IDs
 ]
 
+# Chat ID where /idea feedback gets forwarded (group or private chat)
+# Get it by adding @userinfobot to the group, or forwarding a message from it
+FEEDBACK_CHAT_ID = -160257393  # replace with your feedback group ID
+
 # Bot will NOT read messages from users in this set
 # Populated at runtime via /dontreadme command
 OPT_OUT_USERS: set[int] = set()

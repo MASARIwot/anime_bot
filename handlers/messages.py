@@ -10,6 +10,7 @@ from services.llm import ask_hana
 from services.moderation import get_moderation_nudge, can_nudge
 from services.memory import append_chat_log, format_chat_log
 from services.anime import search_anime
+from services.fortune import generate_fortune
 
 router = Router()
 
@@ -21,8 +22,13 @@ _last_reply: dict[int, datetime] = {}
 _bot_messages: dict[int, str] = {}
 
 TRIGGER_KEYWORDS = [
+    # Ukrainian
+    "аніме", "дивитись", "серія", "серіал", "манга", "рекомендуй", "порадь",
+    "каву", "меню", "напій", "замовити", "чай", "що взяти", "що випити",
+    "вже подивився", "вже подивилась", "дропнув", "дропнула", "10 з 10", "шедевр", "мотлох",
+    # English fallback
     "anime", "watch", "episode", "manga", "recommend",
-    "coffee", "menu", "drink", "what's good", "order", "tea",
+    "coffee", "menu", "drink", "order", "tea",
     "anyone seen", "just finished", "dropped", "10/10", "mid",
 ]
 
@@ -47,7 +53,7 @@ def _should_reply(message: Message, bot_id: int) -> tuple[bool, str]:
 
     # always reply if addressed by name directly (no cooldown)
     if "hana" in lower:
-        return True, ""
+        return True, "direct"
 
     # random chime-in on other trigger keywords, with cooldown
     has_trigger = any(kw in lower for kw in TRIGGER_KEYWORDS)
@@ -116,6 +122,12 @@ async def handle_message(message: Message, bot: Bot):
     nudge = await get_moderation_nudge(message.text, username)
     if nudge and can_nudge(user_id):
         await message.reply(nudge)
+        return
+
+    # 20% chance of a fortune response when directly addressed by name
+    if context == "direct" and random.random() < 0.20:
+        await message.reply(generate_fortune())
+        _last_reply[message.chat.id] = datetime.now()
         return
 
     # call LLM — show typing indicator while waiting
