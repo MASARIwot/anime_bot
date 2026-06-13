@@ -1,0 +1,7 @@
+services:
+  hana:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/app/data   # persist menu.json and user memory

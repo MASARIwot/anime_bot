@@ -1,0 +1,150 @@
+import asyncio
+import random
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
+from aiogram import Router, Bot
+from aiogram.enums import ChatAction
+from aiogram.types import Message
+from config import OPT_OUT_USERS, STICKERS, STICKER_COOLDOWN_SECONDS, BOT_REPLY_COOLDOWN_SECONDS, RANDOM_REPLY_CHANCE
+from services.llm import ask_hana
+from services.moderation import get_moderation_nudge, can_nudge
+from services.memory import append_chat_log, format_chat_log
+from services.anime import search_anime
+
+router = Router()
+
+# {chat_id: datetime} — last time bot sent a sticker
+_last_sticker: dict[int, datetime] = {}
+# {chat_id: datetime} — last time bot sent any reply
+_last_reply: dict[int, datetime] = {}
+# {message_id: context_snippet} — track bot's own messages for reply threading
+_bot_messages: dict[int, str] = {}
+
+TRIGGER_KEYWORDS = [
+    "anime", "watch", "episode", "manga", "recommend",
+    "coffee", "menu", "drink", "what's good", "order", "tea",
+    "anyone seen", "just finished", "dropped", "10/10", "mid",
+]
+
+COFFEE_KEYWORDS = ["menu", "coffee", "drink", "order", "recommend", "what's good", "tea", "matcha", "latte"]
+
+
+def _should_reply(message: Message, bot_id: int) -> tuple[bool, str]:
+    """Returns (should_reply, context_string)"""
+    text = message.text or ""
+    lower = text.lower()
+
+    # always reply if directly replied to bot's message
+    if message.reply_to_message and message.reply_to_message.from_user.id == bot_id:
+        ctx = _bot_messages.get(message.reply_to_message.message_id, "")
+        return True, f"[User replied to your message: '{ctx}']"
+
+    # always reply if @mentioned
+    if message.entities:
+        for entity in message.entities:
+            if entity.type == "mention":
+                return True, ""
+
+    # always reply if addressed by name directly (no cooldown)
+    if "hana" in lower:
+        return True, ""
+
+    # random chime-in on other trigger keywords, with cooldown
+    has_trigger = any(kw in lower for kw in TRIGGER_KEYWORDS)
+    if has_trigger:
+        last = _last_reply.get(message.chat.id)
+        if not last or datetime.now() - last > timedelta(seconds=BOT_REPLY_COOLDOWN_SECONDS):
+            return True, ""
+
+    return False, ""
+
+
+def _can_send_sticker(chat_id: int) -> bool:
+    last = _last_sticker.get(chat_id)
+    if not last or datetime.now() - last > timedelta(seconds=STICKER_COOLDOWN_SECONDS):
+        _last_sticker[chat_id] = datetime.now()
+        return True
+    return False
+
+
+@asynccontextmanager
+async def typing(bot: Bot, chat_id: int):
+    """Show typing indicator continuously until the context exits."""
+    stop = asyncio.Event()
+
+    async def _keep_typing():
+        while not stop.is_set():
+            try:
+                await bot.send_chat_action(chat_id, ChatAction.TYPING)
+                print(f"[typing] sent to chat {chat_id}")
+            except Exception as e:
+                print(f"[typing] error: {e}")
+            await asyncio.sleep(4)
+
+    # fire immediately before LLM call
+    await bot.send_chat_action(chat_id, ChatAction.TYPING)
+    task = asyncio.create_task(_keep_typing())
+    try:
+        yield
+    finally:
+        stop.set()
+        task.cancel()
+
+
+@router.message()
+async def handle_message(message: Message, bot: Bot):
+    if not message.text:
+        return
+    
+    user_id = message.from_user.id
+    bot_info = await bot.get_me()
+    username = message.from_user.first_name or f"user{user_id}"
+
+    # privacy filter — opted-out users are invisible to Hana entirely
+    if user_id in OPT_OUT_USERS:
+        return
+
+    # log to group chat log only for users who haven't opted out
+    append_chat_log(message.chat.id, username, message.text)
+
+    should_reply, context = _should_reply(message, bot_info.id)
+    if not should_reply:
+        print(f"Not replying to message {message.message_id} in chat {message.chat.id} - no triggers or mentions")
+        return
+
+    # moderation check
+    nudge = await get_moderation_nudge(message.text, username)
+    if nudge and can_nudge(user_id):
+        await message.reply(nudge)
+        return
+
+    # call LLM — show typing indicator while waiting
+    chat_context = format_chat_log(message.chat.id)
+    full_context = "\n\n".join(filter(None, [chat_context, context]))
+    async with typing(bot, message.chat.id):
+        reply = await ask_hana(message.text, user_id, full_context)
+
+    if not reply.get("text") and not reply.get("sticker"):
+        return
+
+    # send sticker first if applicable
+    sticker_key = reply.get("sticker")
+    if sticker_key and sticker_key in STICKERS and _can_send_sticker(message.chat.id):
+        await message.answer_sticker(STICKERS[sticker_key])
+        await asyncio.sleep(0.6)
+
+    # send anime poster if LLM requested one
+    anime_title = reply.get("anime_image")
+    if anime_title:
+        anime = await search_anime(anime_title)
+        if anime and anime.get("image_url"):
+            await message.answer_photo(
+                anime["image_url"],
+                caption=f"<b>{anime['title']}</b> — ⭐ {anime['score']}",
+            )
+
+    # send text reply
+    if reply.get("text"):
+        sent = await message.reply(reply["text"])
+        _bot_messages[sent.message_id] = reply["text"][:100]
+        _last_reply[message.chat.id] = datetime.now()

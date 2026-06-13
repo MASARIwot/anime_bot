@@ -1,0 +1,31 @@
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+BOT_TOKEN = os.getenv("BOT_TOKEN")
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+
+# Telegram user IDs allowed to use admin commands
+# Get yours by forwarding a message to @userinfobot
+ADMIN_IDS = [
+    277742269,  # replace with real IDs
+]
+
+# Bot will NOT read messages from users in this set
+# Populated at runtime via /dontreadme command
+OPT_OUT_USERS: set[int] = set()
+
+# Sticker file IDs
+STICKERS = {
+    "greeting": "BQADAgADjAgAAgP7RwJ0HApK033ZMQI",
+    "sad":      "BQADAgADiggAAgP7RwISczJpa9hUMAI",
+    "shy":      "BQADAgADjggAAgP7RwL4PBpeqRsWGwI",
+    "scared":   "BQADAgADjQcAAgP7RwJ1CBW45lNNHAI",
+    "kso":      "BQADAgADkAgAAgP7RwJM4vHYO_YI4QI",
+}
+
+# Rate limiting
+STICKER_COOLDOWN_SECONDS = 120   # max 1 sticker per 2 min per chat
+BOT_REPLY_COOLDOWN_SECONDS = 30  # min gap between unprompted replies
+RANDOM_REPLY_CHANCE = 0.07       # 7% chance to chime in on trigger keywords
