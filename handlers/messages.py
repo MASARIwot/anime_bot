@@ -6,10 +6,10 @@ from aiogram import Router, Bot
 from aiogram.enums import ChatAction
 from aiogram.types import Message
 from config import OPT_OUT_USERS, STICKERS, STICKER_COOLDOWN_SECONDS, BOT_REPLY_COOLDOWN_SECONDS, RANDOM_REPLY_CHANCE
-from services.llm import ask_hana
+from services.llm import ask_yuko
 from services.moderation import get_moderation_nudge, can_nudge
 from services.memory import append_chat_log, format_chat_log
-from services.anime import search_anime
+from services.anime import search_anime, enrich_context
 from services.fortune import generate_fortune
 
 router = Router()
@@ -52,7 +52,7 @@ def _should_reply(message: Message, bot_id: int) -> tuple[bool, str]:
                 return True, ""
 
     # always reply if addressed by name directly (no cooldown)
-    if "hana" in lower:
+    if "yuko" in lower or "юко" in lower:
         return True, "direct"
 
     # random chime-in on other trigger keywords, with cooldown
@@ -106,7 +106,7 @@ async def handle_message(message: Message, bot: Bot):
     bot_info = await bot.get_me()
     username = message.from_user.first_name or f"user{user_id}"
 
-    # privacy filter — opted-out users are invisible to Hana entirely
+    # privacy filter — opted-out users are invisible to Yuko entirely
     if user_id in OPT_OUT_USERS:
         return
 
@@ -132,9 +132,10 @@ async def handle_message(message: Message, bot: Bot):
 
     # call LLM — show typing indicator while waiting
     chat_context = format_chat_log(message.chat.id)
-    full_context = "\n\n".join(filter(None, [chat_context, context]))
+    anime_context = await enrich_context(message.text)
+    full_context = "\n\n".join(filter(None, [chat_context, anime_context, context]))
     async with typing(bot, message.chat.id):
-        reply = await ask_hana(message.text, user_id, full_context)
+        reply = await ask_yuko(message.text, user_id, full_context)
 
     if not reply.get("text") and not reply.get("sticker"):
         return

@@ -20,7 +20,7 @@ async def main():
     dp.include_router(admin.router)
     dp.include_router(messages.router)  # must be last — catches all messages
 
-    print("Hana is online 🌸")
+    print("Yuko is online 🌸")
     await dp.start_polling(bot)
 
 

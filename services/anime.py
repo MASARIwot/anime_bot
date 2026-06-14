@@ -1,6 +1,79 @@
+import json
 import aiohttp
+from datetime import datetime
+from openai import AsyncOpenAI
+from config import OPENAI_API_KEY
 
 JIKAN_BASE = "https://api.jikan.moe/v4"
+_client = AsyncOpenAI(api_key=OPENAI_API_KEY)
+
+_CLASSIFIER_PROMPT = """\
+You are a classifier. The user message may be in Ukrainian or English.
+Decide whether the message is asking about anime information.
+
+Return JSON only — no extra text:
+{"intent": "airing", "query": null}         — asking what's currently airing / new this season
+{"intent": "search", "query": "<title>"}    — asking about a specific anime (extract English or romaji title)
+{"intent": "none", "query": null}           — not an anime info request
+
+Examples:
+"що зараз виходить?" → {"intent": "airing", "query": null}
+"що нового з Demon Slayer?" → {"intent": "search", "query": "Demon Slayer"}
+"розкажи про Атаку Титанів" → {"intent": "search", "query": "Attack on Titan"}
+"яка кава смачніша?" → {"intent": "none", "query": null}
+"""
+
+
+async def _classify(text: str) -> tuple[str, str | None]:
+    """Returns (intent, query). Intent: 'airing' | 'search' | 'none'."""
+    try:
+        resp = await _client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[
+                {"role": "system", "content": _CLASSIFIER_PROMPT},
+                {"role": "user", "content": text},
+            ],
+            response_format={"type": "json_object"},
+            max_tokens=600,
+        )
+        raw = (resp.choices[0].message.content or "").strip()
+        data = json.loads(raw)
+        return data.get("intent", "none"), data.get("query")
+    except Exception as e:
+        print(f"[anime classifier] error: {e}")
+        return "none", None
+
+
+async def enrich_context(text: str) -> str | None:
+    """Classify the message and inject live Jikan data if relevant."""
+    intent, query = await _classify(text)
+    today = datetime.now().strftime("%B %Y")
+
+    try:
+        if intent == "airing":
+            shows = await get_currently_airing(limit=8)
+            if not shows:
+                return None
+            lines = [f"[Live currently-airing anime from Jikan API, {today}:]"]
+            for s in shows:
+                lines.append(f"• {s['title']} — ⭐ {s['score']} | {s['synopsis']}")
+            return "\n".join(lines)
+
+        if intent == "search" and query:
+            anime = await search_anime(query)
+            if not anime:
+                return None
+            return (
+                f"[Live anime data from Jikan API, {today}:]\n"
+                f"Title: {anime['title']}\n"
+                f"Score: {anime['score']} | Status: {anime['status']}\n"
+                f"Synopsis: {anime['synopsis']}\n"
+                f"URL: {anime['url']}"
+            )
+    except Exception as e:
+        print(f"[anime enrich] error: {e}")
+
+    return None
 
 
 async def get_currently_airing(limit: int = 5) -> list[dict]:

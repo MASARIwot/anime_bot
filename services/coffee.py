@@ -26,7 +26,7 @@ DEFAULT_MENU = {
         "Cacao":           {"price": "60 / 75",   "desc": "250ml / 350ml"},
         "Hot Milk":        {"price": "35/45/55",  "desc": "180ml / 250ml / 350ml"},
         "Hot Chocolate":   {"price": "90",        "desc": "Rich hot chocolate, 120ml"},
-        "Kinko's Drink":   {"price": "140",       "desc": "House signature, 250ml — ask Hana what's in it 👀"},
+        "Kinko's Drink":   {"price": "140",       "desc": "House signature, 250ml — ask Yuko what's in it 👀"},
         "Ginko's Drink":   {"price": "140",       "desc": "House signature, 250ml — mysterious"},
     },
     "tea": {

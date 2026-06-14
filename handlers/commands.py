@@ -3,7 +3,8 @@ from aiogram.filters import Command
 from aiogram.types import Message
 from services.coffee import format_menu
 from services.anime import get_currently_airing, format_airing
-from config import OPT_OUT_USERS, STICKERS, FEEDBACK_CHAT_ID
+from config import OPT_OUT_USERS, STICKERS, FEEDBACK_CHAT_ID, MODERATION_CHAT_ID
+from services.moderation import analyze_report
 
 router = Router()
 
@@ -11,7 +12,7 @@ router = Router()
 @router.message(Command("start"))
 async def cmd_start(message: Message):
     await message.reply(
-        f"Привіт 👋 Я Хана — твоя баріста-аніме-фанатка.\n"
+        f"Привіт 👋 Я Юко — твоя баріста-аніме-фанатка.\n"
         f"Питай про меню, аніме-новини або просто спілкуйся!\n\n"
         f"Напиши /help щоб дізнатись, що я вмію.\n\n"
         f"Твій Telegram ID: <code>{message.from_user.id}</code>"
@@ -32,6 +33,7 @@ async def cmd_help(message: Message):
         "🙈 <b>Конфіденційність</b> — /dontreadme і я перестану читати твої повідомлення. "
         "/readmeplease щоб повернутись.\n\n"
         "💡 <b>Ідеї та відгуки</b> — /idea твій текст — надішлю команді кав'ярні.\n\n"
+        "🚨 <b>Скарга</b> — відповідай на повідомлення командою /report причина.\n\n"
         "<i>Я відповідаю не на все — лише коли звертаються до мене або є щось по темі.</i>\n\n"
         "Дивись також: /privacy"
     )
@@ -51,7 +53,7 @@ async def cmd_news(message: Message):
 @router.message(Command("dontreadme"))
 async def cmd_optout(message: Message):
     OPT_OUT_USERS.add(message.from_user.id)
-    await message.reply("Зрозуміла, ігноруватиму твої повідомлення 🙈")
+    await message.reply("Зрозуміла, ігноруватиму твої повідомлення 🙈")  # Юко
 
 
 @router.message(Command("readmeplease"))
@@ -78,6 +80,63 @@ async def cmd_idea(message: Message, bot: Bot):
         "Дякую, твоє повідомлення надіслано 💌\n"
         "Для мене дуже важлива кожна думка — я ставатиму краще 💕"
     )
+
+
+@router.message(Command("report"))
+async def cmd_report(message: Message, bot: Bot):
+    if not message.reply_to_message:
+        await message.reply(
+            "Відповідай командою /report на повідомлення яке хочеш заскаржити.\n"
+            "Можна додати причину: <code>/report причина</code>"
+        )
+        return
+
+    parts = message.text.split(None, 1)
+    reason = parts[1].strip() if len(parts) > 1 else ""
+    reported = message.reply_to_message
+    reported_text = reported.text or reported.caption or "[не текстове повідомлення]"
+    reported_user = reported.from_user.first_name or "невідомий"
+    reported_user_id = reported.from_user.id
+
+    await message.reply("Отримала, розбираюся 🔍")
+
+    analysis = await analyze_report(reported_text, reason)
+
+    severity_emoji = {"high": "🔴", "medium": "🟡", "low": "🟢"}.get(analysis["severity"], "⚪")
+    action_labels = {
+        "warn": "⚠️ Попередити",
+        "add_to_blocklist": "🚫 Блок-лист",
+        "dismiss": "✅ Відхилити",
+    }
+
+    report_text = (
+        f"<b>📋 Нова скарга</b>\n\n"
+        f"<b>Репортував:</b> {message.from_user.first_name} (@{message.from_user.username})\n"
+        f"<b>На кого:</b> {reported_user} (id: <code>{reported_user_id}</code>)\n"
+        f"<b>Причина:</b> {reason or 'не вказано'}\n\n"
+        f"<b>Повідомлення:</b>\n<i>{reported_text[:300]}</i>\n\n"
+        f"{severity_emoji} <b>Вердикт:</b> {analysis['verdict']} ({analysis['severity']})\n"
+        f"📝 {analysis['summary']}\n"
+        f"💡 <b>Рекомендація:</b> {action_labels.get(analysis['suggested_action'], '—')}"
+    )
+
+    keyword = (analysis.get("blocklist_keyword") or "")[:30]
+    reporter_id = message.from_user.id
+
+    keyboard = {
+        "inline_keyboard": [
+            [
+                {"text": "⚠️ Попередити", "callback_data": f"rep_warn|{reported_user_id}|{reported_user[:20]}"},
+                {"text": "🚫 Блок-лист", "callback_data": f"rep_block|{keyword}"},
+            ],
+            [
+                {"text": "✅ Відхилити", "callback_data": f"rep_dismiss|{reporter_id}"},
+            ],
+        ]
+    }
+
+    await bot.send_message(MODERATION_CHAT_ID, report_text, parse_mode="HTML", reply_markup=keyboard)
+    await bot.forward_message(MODERATION_CHAT_ID, message.chat.id, reported.message_id)
 
 
 @router.message(Command("privacy"))

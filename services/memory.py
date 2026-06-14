@@ -57,7 +57,7 @@ def update_facts(user_id: int, new_facts: dict):
     save_facts(user_id, facts)
 
 
-# --- Group chat log (all messages, regardless of whether Hana replied) ---
+# --- Group chat log (all messages, regardless of whether Yuko replied) ---
 
 def _chat_log_path(chat_id: int) -> Path:
     return DATA_DIR / f"chatlog_{chat_id}.json"

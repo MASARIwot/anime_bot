@@ -7,7 +7,7 @@ from services.memory import load_history, append_history, load_facts, update_fac
 _client = AsyncOpenAI(api_key=OPENAI_API_KEY)
 
 
-async def ask_hana(user_message: str, user_id: int, context: str = "") -> dict:
+async def ask_yuko(user_message: str, user_id: int, context: str = "") -> dict:
     """Returns {"text": str, "sticker": str | None}"""
     user_facts = load_facts(user_id)
     history = load_history(user_id)
@@ -26,7 +26,11 @@ async def ask_hana(user_message: str, user_id: int, context: str = "") -> dict:
             messages=messages,
             response_format={"type": "json_object"},
         )
-        raw = response.choices[0].message.content.strip()
+        raw = (response.choices[0].message.content or "").strip()
+        if not raw:
+            finish = response.choices[0].finish_reason
+            print(f"LLM empty content: finish_reason={finish}")
+            return {"text": "", "sticker": None, "anime_image": None}
         result = json.loads(raw)
 
         # persist this exchange

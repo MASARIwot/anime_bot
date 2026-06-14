@@ -16,6 +16,9 @@ ADMIN_IDS = [
 # Get it by adding @userinfobot to the group, or forwarding a message from it
 FEEDBACK_CHAT_ID = -160257393  # replace with your feedback group ID
 
+# Chat ID where moderation reports are sent (can be same as FEEDBACK_CHAT_ID or a separate group)
+MODERATION_CHAT_ID = -5413452603  # replace with your moderation group ID
+
 # Bot will NOT read messages from users in this set
 # Populated at runtime via /dontreadme command
 OPT_OUT_USERS: set[int] = set()
