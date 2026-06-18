@@ -1,9 +1,10 @@
 import json
 import aiohttp
 from datetime import datetime
+from typing import Literal, TypedDict
 from openai import AsyncOpenAI
 from config import OPENAI_API_KEY
-from services.web_search import build_web_context
+from services.web_search import build_web_context, normalize_query
 
 JIKAN_BASE = "https://api.jikan.moe/v4"
 _client = AsyncOpenAI(api_key=OPENAI_API_KEY)
@@ -35,6 +36,16 @@ Examples:
 """
 
 
+LookupIntent = Literal["airing", "search", "web_search", "none"]
+RouteSource = Literal["llm", "fallback"]
+
+
+class RouteDecision(TypedDict):
+    intent: LookupIntent
+    query: str | None
+    source: RouteSource
+
+
 async def _classify(text: str) -> tuple[str, str | None]:
     """Returns (intent, query). Intent: 'airing' | 'search' | 'none'."""
     try:
@@ -60,9 +71,45 @@ def _should_fallback_to_web_search(text: str) -> bool:
     return any(kw in lower for kw in _WEB_FALLBACK_KEYWORDS)
 
 
-async def enrich_context(text: str) -> str | None:
-    """Classify the message and inject live Jikan data if relevant."""
+async def route_lookup(text: str) -> RouteDecision:
+    """Unified router for lookup actions used by enrich_context."""
     intent, query = await _classify(text)
+
+    if intent in {"airing", "search", "web_search", "none"}:
+        clean_query = (query or "").strip() or None
+        if intent == "web_search" and clean_query:
+            clean_query = normalize_query(clean_query) or clean_query
+        decision: RouteDecision = {
+            "intent": intent,
+            "query": clean_query,
+            "source": "llm",
+        }
+    else:
+        decision = {
+            "intent": "none",
+            "query": None,
+            "source": "llm",
+        }
+
+    # Safety net: if classifier missed but user clearly asks to search, do web lookup anyway.
+    if decision["intent"] == "none" and _should_fallback_to_web_search(text):
+        decision = {
+            "intent": "web_search",
+            "query": normalize_query(text) or text,
+            "source": "fallback",
+        }
+
+    print(
+        f"[lookup route] intent={decision['intent']} source={decision['source']} query={decision['query']}"
+    )
+    return decision
+
+
+async def enrich_context(text: str) -> str | None:
+    """Route the message and inject live data context when needed."""
+    decision = await route_lookup(text)
+    intent = decision["intent"]
+    query = decision["query"]
     today = datetime.now().strftime("%B %Y")
 
     try:
@@ -89,10 +136,6 @@ async def enrich_context(text: str) -> str | None:
 
         if intent == "web_search" and query:
             return await build_web_context(query)
-
-        # Safety net: if classifier missed but user clearly asks to search, do web lookup anyway.
-        if intent == "none" and _should_fallback_to_web_search(text):
-            return await build_web_context(text)
 
     except Exception as e:
         print(f"[anime enrich] error: {e}")
