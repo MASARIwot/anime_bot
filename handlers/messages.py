@@ -12,6 +12,7 @@ from services.memory import append_chat_log, format_chat_log
 from services.anime import search_anime, enrich_context
 from services.fortune import generate_fortune
 
+
 router = Router()
 
 # {chat_id: datetime} — last time bot sent a sticker
@@ -30,14 +31,82 @@ TRIGGER_KEYWORDS = [
     "anime", "watch", "episode", "manga", "recommend",
     "coffee", "menu", "drink", "order", "tea",
     "anyone seen", "just finished", "dropped", "10/10", "mid",
+    "google", "search", "news", "latest",
+    "гугл", "пошукай", "новини",
 ]
 
 COFFEE_KEYWORDS = ["menu", "coffee", "drink", "order", "recommend", "what's good", "tea", "matcha", "latte"]
 
 
+def _media_marker(message: Message) -> str:
+    """Return a short media marker for non-text payloads."""
+    if message.photo:
+        return "[photo]"
+    if message.video:
+        return "[video]"
+    if message.animation:
+        return "[animation]"
+    if message.document:
+        return "[document]"
+    if message.audio:
+        return "[audio]"
+    if message.voice:
+        return "[voice message]"
+    if message.sticker:
+        return "[sticker]"
+    return ""
+
+
+def _extract_message_text(message: Message) -> str:
+    """Return best-effort text for normal, captioned and forwarded messages."""
+    base_text = (message.text or message.caption or "").strip()
+    marker = _media_marker(message)
+
+    if marker and base_text:
+        base_text = f"{marker} {base_text}"
+    elif marker and not base_text:
+        base_text = marker
+    elif not base_text:
+        return ""
+
+    # If message was forwarded, include a compact marker so LLM can reason about references like
+    # "what do you think about this?" right after a forward.
+    if getattr(message, "forward_origin", None):
+        origin = message.forward_origin
+        origin_label = "Forwarded"
+
+        # Build a readable source label from available forward origin metadata.
+        if hasattr(origin, "sender_user") and origin.sender_user:
+            src = origin.sender_user.first_name or "user"
+            origin_label = f"Forwarded from {src}"
+        elif hasattr(origin, "sender_user_name") and origin.sender_user_name:
+            origin_label = f"Forwarded from {origin.sender_user_name}"
+        elif hasattr(origin, "chat") and origin.chat:
+            src = origin.chat.title or origin.chat.username or "chat"
+            origin_label = f"Forwarded from {src}"
+        elif hasattr(origin, "author_signature") and origin.author_signature:
+            origin_label = f"Forwarded from {origin.author_signature}"
+
+        return f"[{origin_label}] {base_text}"
+
+    return base_text
+
+
+def _extract_reply_context(message: Message) -> str:
+    """Extract text from replied message so follow-up prompts can reference it."""
+    if not message.reply_to_message:
+        return ""
+
+    replied_text = _extract_message_text(message.reply_to_message)
+    if not replied_text:
+        return ""
+
+    return f"[User replied to message: '{replied_text[:500]}']"
+
+
 def _should_reply(message: Message, bot_id: int) -> tuple[bool, str]:
     """Returns (should_reply, context_string)"""
-    text = message.text or ""
+    text = _extract_message_text(message)
     lower = text.lower()
 
     # always reply if directly replied to bot's message
@@ -46,8 +115,9 @@ def _should_reply(message: Message, bot_id: int) -> tuple[bool, str]:
         return True, f"[User replied to your message: '{ctx}']"
 
     # always reply if @mentioned
-    if message.entities:
-        for entity in message.entities:
+    entities = list(message.entities or []) + list(message.caption_entities or [])
+    if entities:
+        for entity in entities:
             if entity.type == "mention":
                 return True, ""
 
@@ -99,7 +169,8 @@ async def typing(bot: Bot, chat_id: int):
 
 @router.message()
 async def handle_message(message: Message, bot: Bot):
-    if not message.text:
+    message_text = _extract_message_text(message)
+    if not message_text:
         return
     
     user_id = message.from_user.id
@@ -111,7 +182,7 @@ async def handle_message(message: Message, bot: Bot):
         return
 
     # log to group chat log only for users who haven't opted out
-    append_chat_log(message.chat.id, username, message.text)
+    append_chat_log(message.chat.id, username, message_text)
 
     should_reply, context = _should_reply(message, bot_info.id)
     if not should_reply:
@@ -119,7 +190,7 @@ async def handle_message(message: Message, bot: Bot):
         return
 
     # moderation check
-    nudge = await get_moderation_nudge(message.text, username)
+    nudge = await get_moderation_nudge(message_text, username)
     if nudge and can_nudge(user_id):
         await message.reply(nudge)
         return
@@ -132,10 +203,11 @@ async def handle_message(message: Message, bot: Bot):
 
     # call LLM — show typing indicator while waiting
     chat_context = format_chat_log(message.chat.id)
-    anime_context = await enrich_context(message.text)
-    full_context = "\n\n".join(filter(None, [chat_context, anime_context, context]))
+    anime_context = await enrich_context(message_text)
+    reply_context = _extract_reply_context(message)
+    full_context = "\n\n".join(filter(None, [chat_context, anime_context, context, reply_context]))
     async with typing(bot, message.chat.id):
-        reply = await ask_yuko(message.text, user_id, full_context)
+        reply = await ask_yuko(message_text, user_id, full_context)
 
     if not reply.get("text") and not reply.get("sticker"):
         return

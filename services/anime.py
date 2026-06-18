@@ -3,24 +3,35 @@ import aiohttp
 from datetime import datetime
 from openai import AsyncOpenAI
 from config import OPENAI_API_KEY
+from services.web_search import build_web_context
 
 JIKAN_BASE = "https://api.jikan.moe/v4"
 _client = AsyncOpenAI(api_key=OPENAI_API_KEY)
 
+_WEB_FALLBACK_KEYWORDS = [
+    "google", "search", "find", "look up",
+    "пошукай", "погугли", "гугл", "знайди",
+    "новини", "news", "latest", "сьогодні", "цього тижня",
+]
+
 _CLASSIFIER_PROMPT = """\
 You are a classifier. The user message may be in Ukrainian or English.
-Decide whether the message is asking about anime information.
+Decide the primary intent of the message.
 
 Return JSON only — no extra text:
-{"intent": "airing", "query": null}         — asking what's currently airing / new this season
-{"intent": "search", "query": "<title>"}    — asking about a specific anime (extract English or romaji title)
-{"intent": "none", "query": null}           — not an anime info request
+{"intent": "airing", "query": null}              — asking what's currently airing / new this season
+{"intent": "search", "query": "<title>"}         — asking about a specific anime (extract English or romaji title)
+{"intent": "web_search", "query": "<query>"}     — asking to search/google something, find news, or get current info NOT about a specific anime title
+{"intent": "none", "query": null}                — casual chat, coffee, opinions — no lookup needed
 
 Examples:
 "що зараз виходить?" → {"intent": "airing", "query": null}
 "що нового з Demon Slayer?" → {"intent": "search", "query": "Demon Slayer"}
 "розкажи про Атаку Титанів" → {"intent": "search", "query": "Attack on Titan"}
 "яка кава смачніша?" → {"intent": "none", "query": null}
+"погугли новини аніме цього тижня" → {"intent": "web_search", "query": "anime news this week"}
+"що нового в світі" → {"intent": "web_search", "query": "latest world news"}
+"знайди інформацію про v60 каву" → {"intent": "web_search", "query": "v60 coffee brewing"}
 """
 
 
@@ -42,6 +53,11 @@ async def _classify(text: str) -> tuple[str, str | None]:
     except Exception as e:
         print(f"[anime classifier] error: {e}")
         return "none", None
+
+
+def _should_fallback_to_web_search(text: str) -> bool:
+    lower = text.lower()
+    return any(kw in lower for kw in _WEB_FALLBACK_KEYWORDS)
 
 
 async def enrich_context(text: str) -> str | None:
@@ -70,6 +86,14 @@ async def enrich_context(text: str) -> str | None:
                 f"Synopsis: {anime['synopsis']}\n"
                 f"URL: {anime['url']}"
             )
+
+        if intent == "web_search" and query:
+            return await build_web_context(query)
+
+        # Safety net: if classifier missed but user clearly asks to search, do web lookup anyway.
+        if intent == "none" and _should_fallback_to_web_search(text):
+            return await build_web_context(text)
+
     except Exception as e:
         print(f"[anime enrich] error: {e}")
 

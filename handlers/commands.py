@@ -5,6 +5,7 @@ from services.coffee import format_menu
 from services.anime import get_currently_airing, format_airing
 from config import OPT_OUT_USERS, STICKERS, FEEDBACK_CHAT_ID, MODERATION_CHAT_ID
 from services.moderation import analyze_report
+from services.web_search import search_web
 
 router = Router()
 
@@ -28,6 +29,7 @@ async def cmd_help(message: Message):
         "☕ <b>Меню</b> — /menu покаже все з цінами. "
         "Запитай, що замовити за настроєм або улюбленим аніме — підберу щось.\n\n"
         "📺 <b>Аніме-новини</b> — /news покаже, що зараз виходить.\n\n"
+        "🌐 <b>Пошук в інтернеті</b> — /search запит знайде свіжу інформацію з вебу.\n\n"
         "🧠 <b>Пам'ять</b> — я запам'ятовую речі, які ти мені розповідаєш: ім'я, улюблені серіали, звичний напій. "
         "Не оголошую це — просто використовую природно.\n\n"
         "🙈 <b>Конфіденційність</b> — /dontreadme і я перестану читати твої повідомлення. "
@@ -48,6 +50,33 @@ async def cmd_menu(message: Message):
 async def cmd_news(message: Message):
     shows = await get_currently_airing(5)
     await message.answer(format_airing(shows), parse_mode="Markdown")
+
+
+@router.message(Command("search"))
+async def cmd_search(message: Message):
+    parts = (message.text or "").split(None, 1)
+    if len(parts) < 2 or not parts[1].strip():
+        await message.reply(
+            "Напиши пошуковий запит після команди:\n"
+            "<code>/search що нового в аніме цього тижня</code>"
+        )
+        return
+
+    query = parts[1].strip()
+    results = await search_web(query, limit=5)
+    if not results:
+        await message.reply("Нічого чіткого не знайшла 😿 Спробуй переформулювати запит.")
+        return
+
+    lines = [f"<b>🔎 Результати для:</b> {query}"]
+    for i, item in enumerate(results, start=1):
+        lines.append(
+            f"\n<b>{i}. {item['title']}</b>\n"
+            f"{item['snippet']}\n"
+            f"{item['url']}"
+        )
+
+    await message.reply("\n".join(lines), disable_web_page_preview=True)
 
 
 @router.message(Command("dontreadme"))

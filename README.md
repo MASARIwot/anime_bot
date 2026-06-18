@@ -105,6 +105,7 @@ anime_bot/
 | `/help` | Full explanation of what Yuko can do |
 | `/menu` | Full menu with prices |
 | `/news` | Currently airing anime (via Jikan API) |
+| `/search <query>` | Web search (current info/news with sources) |
 | `/dontreadme` | Opt out — Yuko ignores your messages |
 | `/readmeplease` | Opt back in |
 | `/idea <text>` | Send feedback or an idea to the café team |
@@ -199,6 +200,8 @@ sudo systemctl restart yuko
 
 `Dockerfile` and `docker-compose.yml` are included in the project.
 
+#### B1) Local build-only run (no registry)
+
 **Build and start:**
 
 ```bash
@@ -224,6 +227,66 @@ The `data/` folder is mounted as a volume — menu and user memory survive resta
 ```bash
 docker compose down
 ```
+
+#### B2) Publish image to Docker Hub and deploy on server
+
+Use this when your Linux server should pull a prebuilt image.
+
+**1. Login to Docker Hub (local machine):**
+
+```bash
+docker login
+```
+
+**2. Build and tag image (local machine):**
+
+```bash
+docker build -t <dockerhub-username>/anime-bot:latest .
+docker tag <dockerhub-username>/anime-bot:latest <dockerhub-username>/anime-bot:1.0.0
+```
+
+**3. Push tags (local machine):**
+
+```bash
+docker push <dockerhub-username>/anime-bot:latest
+docker push <dockerhub-username>/anime-bot:1.0.0
+```
+
+**4. Update compose on server to use image (not build):**
+
+```yaml
+services:
+    hana:
+        image: <dockerhub-username>/anime-bot:latest
+        restart: unless-stopped
+        env_file: .env
+        volumes:
+            - ./data:/app/data
+```
+
+**5. Deploy on server:**
+
+```bash
+docker compose pull
+docker compose up -d
+docker compose logs -f
+```
+
+**6. Deploy next release:**
+
+```bash
+# local
+docker build -t <dockerhub-username>/anime-bot:1.0.1 .
+docker tag <dockerhub-username>/anime-bot:1.0.1 <dockerhub-username>/anime-bot:latest
+docker push <dockerhub-username>/anime-bot:1.0.1
+docker push <dockerhub-username>/anime-bot:latest
+
+# server
+docker compose pull
+docker compose up -d
+```
+
+Keep `.env` only on the server. Do not commit secrets.
 
 ---
 

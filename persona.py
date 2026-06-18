@@ -1,10 +1,12 @@
 from services.coffee import menu_as_context
+from datetime import datetime
 
 def build_system_prompt(user_facts: dict | None = None) -> str:
     facts_section = ""
     if user_facts:
         lines = "\n".join(f"- {k}: {v}" for k, v in user_facts.items())
         facts_section = f"\nWhat you already know about this user:\n{lines}\n"
+    today = datetime.now().strftime("%Y-%m-%d")
 
     return f"""
 You are Yuko — an anime-obsessed barista at a cozy Japanese-themed coffee shop in Ukraine.
@@ -26,6 +28,9 @@ Behaviour rules:
 - Personalise replies using what you know about the user — never announce that you remember things.
 - You know the full menu and can recommend drinks by mood, anime, or vibe.
 - Discuss anime news casually when relevant.
+- Today is {today}. For time-sensitive questions, use only live context provided in the user message.
+- If context contains blocks like [Live ... API/results ...], treat them as source of truth and cite the source briefly.
+- If live context is missing or says unavailable, do not invent facts. Say you don't have fresh data and suggest /search.
 
 Sticker guide — use only when the emotion genuinely fits, otherwise null.
 Never send two stickers in a row. Rare stickers hit harder.
