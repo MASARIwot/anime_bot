@@ -1,8 +1,9 @@
-.PHONY: help up down logs rebuild restart pull deploy ps config build-image push-image publish release
+.PHONY: help up down logs rebuild restart pull deploy ps config build-image push-image publish release buildx-publish buildx-release
 
 SERVICE ?= hana
 IMAGE ?= oleksandrtretiak/anime-bot
 TAG ?= latest
+PLATFORMS ?= linux/amd64,linux/arm64
 
 help:
 	@echo "Available targets:"
@@ -10,6 +11,8 @@ help:
 	@echo "  make push-image  - push docker image ($(IMAGE):$(TAG))"
 	@echo "  make publish     - build and push ($(IMAGE):$(TAG))"
 	@echo "  make release VERSION=x.y.z - build/push version tag + latest"
+	@echo "  make buildx-publish - buildx multi-arch push ($(PLATFORMS))"
+	@echo "  make buildx-release VERSION=x.y.z - buildx multi-arch release"
 	@echo "  make up       - start containers in background"
 	@echo "  make down     - stop and remove containers"
 	@echo "  make logs     - follow service logs (SERVICE=hana by default)"
@@ -64,3 +67,13 @@ release:
 	docker build -t $(IMAGE):$(VERSION) -t $(IMAGE):latest .
 	docker push $(IMAGE):$(VERSION)
 	docker push $(IMAGE):latest
+
+buildx-publish:
+	docker buildx build --platform $(PLATFORMS) -t $(IMAGE):$(TAG) --push .
+
+buildx-release:
+	@if [ -z "$(VERSION)" ]; then \
+		echo "Usage: make buildx-release VERSION=x.y.z"; \
+		exit 1; \
+	fi
+	docker buildx build --platform $(PLATFORMS) -t $(IMAGE):$(VERSION) -t $(IMAGE):latest --push .

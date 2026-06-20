@@ -5,6 +5,8 @@ load_dotenv()
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+HEALTHCHECK_HOST = os.getenv("HEALTHCHECK_HOST", "0.0.0.0")
+HEALTHCHECK_PORT = int(os.getenv("PORT", "8080"))
 
 # Telegram user IDs allowed to use admin commands
 # Get yours by forwarding a message to @userinfobot

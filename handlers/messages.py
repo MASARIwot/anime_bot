@@ -34,6 +34,14 @@ TRIGGER_KEYWORDS = [
 ]
 
 COFFEE_KEYWORDS = ["menu", "coffee", "drink", "order", "recommend", "what's good", "tea", "matcha", "latte"]
+ANIME_IMAGE_KEYWORDS = [
+    "аніме", "anime", "манга", "manga", "сері", "епізод", "episode",
+    "дивит", "watch", "season", "сезон", "дроп", "recommend anime",
+]
+NAME_ONLY_PATTERNS = {
+    "юко", "yuko", "yoko", "юка", "йоко",
+    "привіт юко", "юко привіт", "hi yuko", "hey yuko", "hello yuko",
+}
 
 
 def _media_marker(message: Message) -> str:
@@ -141,6 +149,26 @@ def _can_send_sticker(chat_id: int) -> bool:
     return False
 
 
+def _should_send_anime_image(message_text: str, anime_context: str | None) -> bool:
+    """Send poster only for anime-related requests to avoid false matches like Юко -> Yuki."""
+    lower = " ".join((message_text or "").lower().strip().split())
+
+    # Hard block for direct-name-only pings.
+    if lower in NAME_ONLY_PATTERNS:
+        return False
+
+    if any(kw in lower for kw in ANIME_IMAGE_KEYWORDS):
+        return True
+
+    if anime_context and (
+        "[Live anime data from Jikan API" in anime_context
+        or "[Live currently-airing anime from Jikan API" in anime_context
+    ):
+        return True
+
+    return False
+
+
 @asynccontextmanager
 async def typing(bot: Bot, chat_id: int):
     """Show typing indicator continuously until the context exits."""
@@ -212,7 +240,7 @@ async def handle_message(message: Message, bot: Bot):
 
     # send anime poster if LLM requested one
     anime_title = reply.get("anime_image")
-    if anime_title:
+    if anime_title and _should_send_anime_image(message_text, anime_context):
         anime = await search_anime(anime_title)
         if anime and anime.get("image_url"):
             await message.answer_photo(
