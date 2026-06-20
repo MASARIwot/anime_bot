@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import contextlib
+import signal
 from aiohttp import web
 from aiogram import Bot, Dispatcher
 from aiogram.enums import ParseMode
@@ -44,11 +45,45 @@ async def main():
     dp.include_router(admin.router)
     dp.include_router(messages.router)  # must be last — catches all messages
 
-    print("Yuko is online 🌸")
+    me = await bot.get_me()
+    logging.info("Yuko is online as @%s (%s)", me.username, me.id)
+
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        with contextlib.suppress(NotImplementedError):
+            loop.add_signal_handler(sig, stop_event.set)
+
     health_task = asyncio.create_task(run_health_server())
+    polling_task = asyncio.create_task(
+        dp.start_polling(bot, handle_signals=False, close_bot_session=False)
+    )
+    stop_task = asyncio.create_task(stop_event.wait())
+
     try:
-        await dp.start_polling(bot)
+        done, _ = await asyncio.wait(
+            {polling_task, stop_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+
+        if stop_event.is_set() and not polling_task.done():
+            logging.info("Shutdown signal received. Stopping polling...")
+            await dp.stop_polling()
+
+        if polling_task in done:
+            exc = polling_task.exception()
+            if exc:
+                raise exc
     finally:
+        stop_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await stop_task
+
+        polling_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await polling_task
+
         health_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await health_task
