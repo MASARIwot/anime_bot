@@ -169,6 +169,11 @@ def _should_send_anime_image(message_text: str, anime_context: str | None) -> bo
     return False
 
 
+def _is_name_only_ping(message_text: str) -> bool:
+    lower = " ".join((message_text or "").lower().strip().split())
+    return lower in NAME_ONLY_PATTERNS
+
+
 @asynccontextmanager
 async def typing(bot: Bot, chat_id: int):
     """Show typing indicator continuously until the context exits."""
@@ -225,7 +230,16 @@ async def handle_message(message: Message, bot: Bot):
     chat_context = format_chat_log(message.chat.id)
     anime_context = await enrich_context(message_text)
     reply_context = _extract_reply_context(message)
-    full_context = "\n\n".join(filter(None, [chat_context, anime_context, context, reply_context]))
+    direct_ping_context = ""
+    if context == "direct" and _is_name_only_ping(message_text):
+        direct_ping_context = (
+            "[Direct ping only: user is addressing you by name. "
+            "Respond with a short friendly check-in and do not mention any anime title unless explicitly asked.]"
+        )
+
+    full_context = "\n\n".join(
+        filter(None, [chat_context, anime_context, context, reply_context, direct_ping_context])
+    )
     async with typing(bot, message.chat.id):
         reply = await ask_yuko(message_text, user_id, full_context)
 
