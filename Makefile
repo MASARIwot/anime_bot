@@ -1,9 +1,15 @@
-.PHONY: help up down logs rebuild restart pull deploy ps config
+.PHONY: help up down logs rebuild restart pull deploy ps config build-image push-image publish release
 
 SERVICE ?= hana
+IMAGE ?= oleksandrtretiak/anime-bot
+TAG ?= latest
 
 help:
 	@echo "Available targets:"
+	@echo "  make build-image - build docker image ($(IMAGE):$(TAG))"
+	@echo "  make push-image  - push docker image ($(IMAGE):$(TAG))"
+	@echo "  make publish     - build and push ($(IMAGE):$(TAG))"
+	@echo "  make release VERSION=x.y.z - build/push version tag + latest"
 	@echo "  make up       - start containers in background"
 	@echo "  make down     - stop and remove containers"
 	@echo "  make logs     - follow service logs (SERVICE=hana by default)"
@@ -41,3 +47,20 @@ ps:
 
 config:
 	docker compose config
+
+build-image:
+	docker build -t $(IMAGE):$(TAG) .
+
+push-image:
+	docker push $(IMAGE):$(TAG)
+
+publish: build-image push-image
+
+release:
+	@if [ -z "$(VERSION)" ]; then \
+		echo "Usage: make release VERSION=x.y.z"; \
+		exit 1; \
+	fi
+	docker build -t $(IMAGE):$(VERSION) -t $(IMAGE):latest .
+	docker push $(IMAGE):$(VERSION)
+	docker push $(IMAGE):latest
