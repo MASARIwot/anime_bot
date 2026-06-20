@@ -1,84 +1,90 @@
-import random
+import hashlib
+from services.memory import load_facts, load_history
 
-# Each sub-list is one "column" — one item from each column is picked and joined.
-# Structure: [opener] + [subject] + [verb/predicate] + [ending]
 
-_COLUMNS = [
-    [
-        "Друзі! ",
-        "Слухайте! ",
-        "Так! ",
-        "Ні! ",
-        "Чесно кажучи... ",
-        "Між нами, ",
-        "Не можна не відмітити: ",
-        "Після довгих роздумів над вашою розмовою — ",
-        "Моє серце підказує: ",
-        "Всі ми знаємо факт:\n",
-        "Не забувайте 😏 ",
-        "Архі-",
-        "Недо-",
-        "Пере-",
-        "Вжух і... ",
-        "Не хочу це казати, але ",
-        "Було б брехнею заперечувати! ",
-        "Погана ідея, але все одно дякую — ",
-        "",
-    ],
-    [
-        "перегляд аніме о третій ночі ",
-        "замовлення матча-латте ",
-        "косплей на Хелловін ",
-        "обговорення останньої серії ",
-        "сварки про те, хто кращий — Naruto чи Goku, ",
-        "фанфіки про улюблених персонажів ",
-        "черга за лімітованим мерчем ",
-        "спойлери без попередження ",
-        "пошук де дивитись аніме безкоштовно ",
-        "дискусія про кінцівку NGE ",
-        "вибір між матча і ходжічею ",
-        "рекомендації аніме о пів на другу ночі ",
-        "спроби пояснити аніме батькам ",
-        "ти втомився, як шулявський міст, бо це ",
-        "",
-    ],
-    [
-        "грає ключову роль ",
-        "неодмінно має відбутися ",
-        "підіймає бойовий дух ",
-        "робить тебе кращою людиною ",
-        "переверне твоє уявлення ",
-        "є гарантом стабільності ",
-        "додасть пригод ",
-        "накличе біду ",
-        "- це справжній мистецтво ",
-        "- не тема для жартів ",
-        "збереже душевний спокій ",
-        "обнулить рахунок на картці ",
-        "- це неприпустимий позор ",
-        "залишається точкою опори ",
-        "",
-    ],
-    [
-        "у нашому чаті. ",
-        "у програмі цього вечора. ",
-        "серед справжніх аніме-фанів. ",
-        "і це факт, який не обговорюється. ",
-        "і я особисто це підтримую. ",
-        "поки матча не скінчилась. ",
-        "якщо хочеш, заходь і обговоримо за кавою ☕",
-        "але це вже зовсім інша історія. ",
-        "і нічого тут не поробиш. ",
-        "гайда разом! ",
-        "у будь-якому сезоні аніме. ",
-        ". Будь більш тактовним до мене! ",
-        "на дні, де твої тіммейти живуть. ",
-        ". Юко сказала — Юко знає 🌸",
-    ],
+_THEME_KEYWORDS = {
+    "anime": ["аніме", "anime", "сері", "манга", "episode", "watch", "дроп"],
+    "coffee": ["кав", "coffee", "латте", "matcha", "матча", "меню", "нап"],
+    "news": ["новин", "news", "світ", "world", "погугл", "search", "google"],
+}
+
+
+_OPENERS = [
+    "Слухай,",
+    "Окей,",
+    "Чесно,",
+    "Моя бариста-інтуїція каже:",
+    "По вайбу відчуваю,",
 ]
 
 
-def generate_fortune() -> str:
-    return "".join(
-        col[random.randrange(len(col))] for col in _COLUMNS
-    ).strip()
+_ENDINGS = [
+    "Тримайся цього вайбу 🌸",
+    "Якщо хочеш, розвинемо тему далі.",
+    "Я з тобою на цій хвилі.",
+    "Мені такий настрій подобається.",
+]
+
+
+def _pick(options: list[str], seed: str) -> str:
+    if not options:
+        return ""
+    idx = int(hashlib.sha1(seed.encode("utf-8")).hexdigest(), 16) % len(options)
+    return options[idx]
+
+
+def _detect_theme(text: str) -> str:
+    lower = (text or "").lower()
+    for theme, keywords in _THEME_KEYWORDS.items():
+        if any(k in lower for k in keywords):
+            return theme
+    return "general"
+
+
+def _extract_personal_bits(user_id: int) -> tuple[str | None, str | None]:
+    facts = load_facts(user_id)
+    favorite_anime = None
+    usual_drink = None
+
+    for key, value in facts.items():
+        k = str(key).lower()
+        v = str(value).strip()
+        if not favorite_anime and any(x in k for x in ["anime", "анім", "улюб"]):
+            favorite_anime = v
+        if not usual_drink and any(x in k for x in ["drink", "кава", "нап", "латте", "матча"]):
+            usual_drink = v
+
+    # Lightweight fallback from recent history if no facts exist yet.
+    if not favorite_anime or not usual_drink:
+        history = load_history(user_id)
+        recent_user_msgs = [h.get("content", "") for h in history if h.get("role") == "user"][-6:]
+        merged = " ".join(recent_user_msgs).lower()
+        if not favorite_anime and any(k in merged for k in ["титан", "demon slayer", "naruto", "one piece"]):
+            favorite_anime = "твоє улюблене аніме"
+        if not usual_drink and any(k in merged for k in ["матча", "латте", "v60", "кава", "coffee"]):
+            usual_drink = "твій улюблений напій"
+
+    return favorite_anime, usual_drink
+
+
+def generate_fortune(user_id: int, message_text: str = "") -> str:
+    """Generate a personality line using user context instead of pure random."""
+    theme = _detect_theme(message_text)
+    favorite_anime, usual_drink = _extract_personal_bits(user_id)
+
+    seed_base = f"{user_id}:{message_text.strip().lower()}:{theme}"
+    opener = _pick(_OPENERS, seed_base + ":opener")
+    ending = _pick(_ENDINGS, seed_base + ":ending")
+
+    if theme == "anime":
+        anime_hint = f" Особливо якщо говоримо про {favorite_anime}." if favorite_anime else ""
+        core = "сьогодні явно день для хорошого аніме-марафону." + anime_hint
+    elif theme == "coffee":
+        drink_hint = f" Думаю, {usual_drink} зараз зайшов би ідеально." if usual_drink else ""
+        core = "тут вирішує правильний напій і спокійний темп." + drink_hint
+    elif theme == "news":
+        core = "краще триматися фактів і свіжих джерел, без фантазій."
+    else:
+        core = "твій настрій звучить як запрошення на теплу розмову без пафосу."
+
+    return f"{opener} {core} {ending}".strip()

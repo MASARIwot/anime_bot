@@ -1,5 +1,4 @@
 import asyncio
-import random
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from aiogram import Router, Bot
@@ -143,6 +142,20 @@ def _can_send_sticker(chat_id: int) -> bool:
     return False
 
 
+def _should_send_personality_line(message_text: str) -> bool:
+    """Deterministic rule: short direct pings get a personality response."""
+    text = (message_text or "").strip()
+    if not text:
+        return False
+
+    lower = text.lower()
+    if len(lower.split()) <= 6:
+        return True
+
+    explicit = ["скажи щось", "мудр", "настр", "підтрим", "розсміш"]
+    return any(k in lower for k in explicit)
+
+
 @asynccontextmanager
 async def typing(bot: Bot, chat_id: int):
     """Show typing indicator continuously until the context exits."""
@@ -195,9 +208,9 @@ async def handle_message(message: Message, bot: Bot):
         await message.reply(nudge)
         return
 
-    # 20% chance of a fortune response when directly addressed by name
-    if context == "direct" and random.random() < 0.20:
-        await message.reply(generate_fortune())
+    # Deterministic personality response for short direct pings.
+    if context == "direct" and _should_send_personality_line(message_text):
+        await message.reply(generate_fortune(user_id, message_text))
         _last_reply[message.chat.id] = datetime.now()
         return
 
