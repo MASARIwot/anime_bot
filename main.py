@@ -1,13 +1,15 @@
 import asyncio
-import logging
 import contextlib
+import logging
 import signal
-from aiohttp import web
+
 from aiogram import Bot, Dispatcher
-from aiogram.enums import ParseMode
 from aiogram.client.default import DefaultBotProperties
-from handlers import commands, admin, messages
+from aiogram.enums import ParseMode
+from aiohttp import web
+
 from config import BOT_TOKEN, HEALTHCHECK_HOST, HEALTHCHECK_PORT
+from handlers import admin, commands, messages
 
 logging.basicConfig(level=logging.INFO)
 
@@ -35,10 +37,7 @@ async def run_health_server() -> None:
 
 
 async def main():
-    bot = Bot(
-        token=BOT_TOKEN,
-        default=DefaultBotProperties(parse_mode=ParseMode.HTML)
-    )
+    bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher()
 
     dp.include_router(commands.router)

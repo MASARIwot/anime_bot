@@ -1,5 +1,7 @@
-from services.coffee import menu_as_context
 from datetime import datetime
+
+from services.coffee import menu_as_context
+
 
 def build_system_prompt(user_facts: dict | None = None) -> str:
     facts_section = ""

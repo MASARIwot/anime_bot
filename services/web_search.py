@@ -1,14 +1,22 @@
 from __future__ import annotations
 
-import aiohttp
 import re
-from urllib.parse import unquote, urlparse, parse_qs
+from urllib.parse import parse_qs, unquote, urlparse
 
+import aiohttp
 
 _SEARCH_COMMAND_WORDS = {
-    "google", "search", "find", "look", "up",
-    "пошукай", "погугли", "гугл", "знайди",
-    "юко", "yuko",
+    "google",
+    "search",
+    "find",
+    "look",
+    "up",
+    "пошукай",
+    "погугли",
+    "гугл",
+    "знайди",
+    "юко",
+    "yuko",
 }
 
 
@@ -53,11 +61,13 @@ async def search_web(query: str, limit: int = 5) -> list[dict[str, str]]:
     if abstract and abstract_url:
         key = f"{heading}|{abstract_url}"
         seen.add(key)
-        results.append({
-            "title": heading or "Result",
-            "snippet": abstract,
-            "url": abstract_url,
-        })
+        results.append(
+            {
+                "title": heading or "Result",
+                "snippet": abstract,
+                "url": abstract_url,
+            }
+        )
 
     def _append_topic(item: dict):
         if not isinstance(item, dict):
@@ -139,15 +149,19 @@ async def search_web_html(query: str, limit: int = 5) -> list[dict[str, str]]:
     results: list[dict[str, str]] = []
     for idx, (href, title_html) in enumerate(link_matches):
         title = _strip_html(title_html)
-        snippet = _strip_html(snippet_matches[idx]) if idx < len(snippet_matches) else ""
+        snippet = (
+            _strip_html(snippet_matches[idx]) if idx < len(snippet_matches) else ""
+        )
         real_url = _extract_real_url(href)
         if not title or not real_url:
             continue
-        results.append({
-            "title": title,
-            "snippet": snippet or title,
-            "url": real_url,
-        })
+        results.append(
+            {
+                "title": title,
+                "snippet": snippet or title,
+                "url": real_url,
+            }
+        )
         if len(results) >= limit:
             break
 
@@ -159,7 +173,11 @@ async def build_web_context(query: str, limit: int = 4) -> str:
 
     try:
         results = await search_web(query, limit=limit)
-        if not results and normalized_query and normalized_query != query.strip().lower():
+        if (
+            not results
+            and normalized_query
+            and normalized_query != query.strip().lower()
+        ):
             results = await search_web(normalized_query, limit=limit)
         if not results:
             results = await search_web_html(normalized_query or query, limit=limit)
@@ -172,5 +190,7 @@ async def build_web_context(query: str, limit: int = 4) -> str:
     title_query = normalized_query or query
     lines = [f"[Live web results for: {title_query}]"]
     for i, item in enumerate(results, start=1):
-        lines.append(f"{i}. {item['title']}\\n{item['snippet']}\\nSource: {item['url']}")
+        lines.append(
+            f"{i}. {item['title']}\\n{item['snippet']}\\nSource: {item['url']}"
+        )
     return "\\n".join(lines)

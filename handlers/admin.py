@@ -1,9 +1,10 @@
-from aiogram import Router, Bot
+from aiogram import Bot, Router
 from aiogram.filters import Command
-from aiogram.types import Message, CallbackQuery
-from services.coffee import MENU, save_menu, format_menu, SECTION_LABELS
-from services.moderation import TOXIC_KEYWORDS, add_to_blocklist, add_warn
+from aiogram.types import CallbackQuery, Message
+
 from config import ADMIN_IDS
+from services.coffee import MENU, SECTION_LABELS, format_menu, save_menu
+from services.moderation import TOXIC_KEYWORDS, add_to_blocklist, add_warn
 
 router = Router()
 
@@ -24,12 +25,14 @@ async def menu_add(message: Message):
         await message.reply(
             "Format: `/menu_add section | Name | price | desc`\n"
             "Sections: `coffee` `tea` `cold`",
-            parse_mode="Markdown"
+            parse_mode="Markdown",
         )
         return
     MENU[section][name] = {"price": price, "desc": desc}
     save_menu(MENU)
-    await message.reply(f"✅ Added *{name}* to {SECTION_LABELS[section]}", parse_mode="Markdown")
+    await message.reply(
+        f"✅ Added *{name}* to {SECTION_LABELS[section]}", parse_mode="Markdown"
+    )
 
 
 @router.message(Command("menu_remove"))
@@ -41,7 +44,9 @@ async def menu_remove(message: Message):
         section, name = [p.strip() for p in rest.split("|")]
         assert name in MENU.get(section, {})
     except Exception:
-        await message.reply("Format: `/menu_remove section | Name`", parse_mode="Markdown")
+        await message.reply(
+            "Format: `/menu_remove section | Name`", parse_mode="Markdown"
+        )
         return
     del MENU[section][name]
     save_menu(MENU)
@@ -56,13 +61,17 @@ async def menu_price(message: Message):
         _, rest = message.text.split(" ", 1)
         name, new_price = [p.strip() for p in rest.split("|")]
     except Exception:
-        await message.reply("Format: `/menu_price Name | new_price`", parse_mode="Markdown")
+        await message.reply(
+            "Format: `/menu_price Name | new_price`", parse_mode="Markdown"
+        )
         return
     for section in MENU.values():
         if name in section:
             section[name]["price"] = new_price
             save_menu(MENU)
-            await message.reply(f"✅ *{name}* updated to {new_price} UAH", parse_mode="Markdown")
+            await message.reply(
+                f"✅ *{name}* updated to {new_price} UAH", parse_mode="Markdown"
+            )
             return
     await message.reply(f"❌ *{name}* not found in menu", parse_mode="Markdown")
 
@@ -89,19 +98,25 @@ async def handle_report_action(callback: CallbackQuery, bot: Bot):
             uid = 0
         warn_count = add_warn(uid, user_name, "скарга від учасника групи")
         await callback.message.edit_text(
-            original + f"\n\n✅ <b>Дія виконана:</b> попередження зафіксовано для {user_name} (всього попереджень: {warn_count})",
+            original
+            + f"\n\n✅ <b>Дія виконана:</b> попередження зафіксовано для {user_name} (всього попереджень: {warn_count})",
             parse_mode="HTML",
         )
     elif action == "rep_block":
         keyword = parts[1].strip() if len(parts) > 1 else ""
         if keyword and add_to_blocklist(keyword):
             await callback.message.edit_text(
-                original + f"\n\n🚫 <b>Дія виконана:</b> «{keyword}» додано до блок-листа і збережено в blocklist.json",
+                original
+                + f"\n\n🚫 <b>Дія виконана:</b> «{keyword}» додано до блок-листа і збережено в blocklist.json",
                 parse_mode="HTML",
             )
         else:
             await callback.answer(
-                "Ключове слово вже є в блок-листі або не вказано" if keyword else "LLM не запропонував ключове слово",
+                (
+                    "Ключове слово вже є в блок-листі або не вказано"
+                    if keyword
+                    else "LLM не запропонував ключове слово"
+                ),
                 show_alert=True,
             )
             return

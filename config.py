@@ -1,4 +1,5 @@
 import os
+
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -28,13 +29,13 @@ OPT_OUT_USERS: set[int] = set()
 # Sticker file IDs
 STICKERS = {
     "greeting": "BQADAgADjAgAAgP7RwJ0HApK033ZMQI",
-    "sad":      "BQADAgADiggAAgP7RwISczJpa9hUMAI",
-    "shy":      "BQADAgADjggAAgP7RwL4PBpeqRsWGwI",
-    "scared":   "BQADAgADjQcAAgP7RwJ1CBW45lNNHAI",
-    "kso":      "BQADAgADkAgAAgP7RwJM4vHYO_YI4QI",
+    "sad": "BQADAgADiggAAgP7RwISczJpa9hUMAI",
+    "shy": "BQADAgADjggAAgP7RwL4PBpeqRsWGwI",
+    "scared": "BQADAgADjQcAAgP7RwJ1CBW45lNNHAI",
+    "kso": "BQADAgADkAgAAgP7RwJM4vHYO_YI4QI",
 }
 
 # Rate limiting
-STICKER_COOLDOWN_SECONDS = 120   # max 1 sticker per 2 min per chat
+STICKER_COOLDOWN_SECONDS = 120  # max 1 sticker per 2 min per chat
 BOT_REPLY_COOLDOWN_SECONDS = 30  # min gap between unprompted replies
-RANDOM_REPLY_CHANCE = 0.07       # 7% chance to chime in on trigger keywords
+RANDOM_REPLY_CHANCE = 0.07  # 7% chance to chime in on trigger keywords

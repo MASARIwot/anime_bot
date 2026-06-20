@@ -1,16 +1,25 @@
 import asyncio
-import aiohttp
+import random
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
-from aiogram import Router, Bot
+
+import aiohttp
+from aiogram import Bot, Router
 from aiogram.enums import ChatAction
 from aiogram.types import Message
-from config import BOT_TOKEN, OPT_OUT_USERS, STICKERS, STICKER_COOLDOWN_SECONDS, BOT_REPLY_COOLDOWN_SECONDS, RANDOM_REPLY_CHANCE
-from services.llm import ask_yuko, ask_yuko_about_image
-from services.moderation import get_moderation_nudge, can_nudge
-from services.memory import append_chat_log, format_chat_log
-from services.anime import search_anime, enrich_context
 
+from config import (
+    BOT_REPLY_COOLDOWN_SECONDS,
+    BOT_TOKEN,
+    OPT_OUT_USERS,
+    RANDOM_REPLY_CHANCE,
+    STICKER_COOLDOWN_SECONDS,
+    STICKERS,
+)
+from services.anime import enrich_context, search_anime
+from services.llm import ask_yuko, ask_yuko_about_image
+from services.memory import append_chat_log, format_chat_log
+from services.moderation import can_nudge, get_moderation_nudge
 
 router = Router()
 
@@ -23,34 +32,116 @@ _bot_messages: dict[int, str] = {}
 
 TRIGGER_KEYWORDS = [
     # Ukrainian
-    "аніме", "дивитись", "серія", "серіал", "манга", "рекомендуй", "порадь",
-    "каву", "меню", "напій", "замовити", "чай", "що взяти", "що випити",
-    "вже подивився", "вже подивилась", "дропнув", "дропнула", "10 з 10", "шедевр", "мотлох",
+    "аніме",
+    "дивитись",
+    "серія",
+    "серіал",
+    "манга",
+    "рекомендуй",
+    "порадь",
+    "каву",
+    "меню",
+    "напій",
+    "замовити",
+    "чай",
+    "що взяти",
+    "що випити",
+    "вже подивився",
+    "вже подивилась",
+    "дропнув",
+    "дропнула",
+    "10 з 10",
+    "шедевр",
+    "мотлох",
     # English fallback
-    "anime", "watch", "episode", "manga", "recommend",
-    "coffee", "menu", "drink", "order", "tea",
-    "anyone seen", "just finished", "dropped", "10/10", "mid",
-    "google", "search", "news", "latest",
-    "гугл", "пошукай", "новини",
+    "anime",
+    "watch",
+    "episode",
+    "manga",
+    "recommend",
+    "coffee",
+    "menu",
+    "drink",
+    "order",
+    "tea",
+    "anyone seen",
+    "just finished",
+    "dropped",
+    "10/10",
+    "mid",
+    "google",
+    "search",
+    "news",
+    "latest",
+    "гугл",
+    "пошукай",
+    "новини",
 ]
 
-COFFEE_KEYWORDS = ["menu", "coffee", "drink", "order", "recommend", "what's good", "tea", "matcha", "latte"]
+COFFEE_KEYWORDS = [
+    "menu",
+    "coffee",
+    "drink",
+    "order",
+    "recommend",
+    "what's good",
+    "tea",
+    "matcha",
+    "latte",
+]
 ANIME_IMAGE_KEYWORDS = [
-    "аніме", "anime", "манга", "manga", "сері", "епізод", "episode",
-    "дивит", "watch", "season", "сезон", "дроп", "recommend anime",
+    "аніме",
+    "anime",
+    "манга",
+    "manga",
+    "сері",
+    "епізод",
+    "episode",
+    "дивит",
+    "watch",
+    "season",
+    "сезон",
+    "дроп",
+    "recommend anime",
 ]
 NAME_ONLY_PATTERNS = {
-    "юко", "yuko", "yoko", "юка", "йоко",
-    "привіт юко", "юко привіт", "hi yuko", "hey yuko", "hello yuko",
+    "юко",
+    "yuko",
+    "yoko",
+    "юка",
+    "йоко",
+    "привіт юко",
+    "юко привіт",
+    "hi yuko",
+    "hey yuko",
+    "hello yuko",
 }
 VISION_INTENT_KEYWORDS = [
-    "що на фото", "що на фотці", "що це на фото", "опиши фото", "опиши картинку",
-    "що на картинці", "що тут зображено", "що це", "що думаєш про це фото",
-    "what is in this image", "what is in this photo", "describe the image", "describe this photo",
+    "що на фото",
+    "що на фотці",
+    "що це на фото",
+    "опиши фото",
+    "опиши картинку",
+    "що на картинці",
+    "що тут зображено",
+    "що це",
+    "що думаєш про це фото",
+    "what is in this image",
+    "what is in this photo",
+    "describe the image",
+    "describe this photo",
 ]
 VISION_REPLY_FOLLOWUPS = [
-    "що скажеш", "як тобі", "що думаєш", "ну як", "і що це", "що це",
-    "what do you think", "how is it", "what is this", "what do you see",
+    "що скажеш",
+    "як тобі",
+    "що думаєш",
+    "ну як",
+    "і що це",
+    "що це",
+    "what do you think",
+    "how is it",
+    "what is this",
+    "what do you see",
 ]
 
 
@@ -145,7 +236,9 @@ def _should_reply(message: Message, bot_id: int) -> tuple[bool, str]:
     has_trigger = any(kw in lower for kw in TRIGGER_KEYWORDS)
     if has_trigger:
         last = _last_reply.get(message.chat.id)
-        if not last or datetime.now() - last > timedelta(seconds=BOT_REPLY_COOLDOWN_SECONDS):
+        if not last or datetime.now() - last > timedelta(
+            seconds=BOT_REPLY_COOLDOWN_SECONDS
+        ):
             return True, ""
 
     return False, ""
@@ -189,17 +282,33 @@ def _wants_image_analysis(message_text: str, message: Message) -> bool:
     if any(keyword in lower for keyword in VISION_INTENT_KEYWORDS):
         return True
 
-    if message.reply_to_message and (message.reply_to_message.photo or _is_image_document(message.reply_to_message)):
+    if message.reply_to_message and (
+        message.reply_to_message.photo or _is_image_document(message.reply_to_message)
+    ):
         if any(keyword in lower for keyword in VISION_REPLY_FOLLOWUPS):
             return True
-        question_markers = ["?", "що", "what", "це", "this", "photo", "image", "картин", "фото"]
+        question_markers = [
+            "?",
+            "що",
+            "what",
+            "це",
+            "this",
+            "photo",
+            "image",
+            "картин",
+            "фото",
+        ]
         return any(marker in lower for marker in question_markers)
 
     return False
 
 
 def _is_image_document(message: Message) -> bool:
-    return bool(message.document and message.document.mime_type and message.document.mime_type.startswith("image/"))
+    return bool(
+        message.document
+        and message.document.mime_type
+        and message.document.mime_type.startswith("image/")
+    )
 
 
 async def _download_telegram_file(bot: Bot, file_id: str) -> tuple[bytes, str] | None:
@@ -279,10 +388,18 @@ async def handle_message(message: Message, bot: Bot):
     message_text = _extract_message_text(message)
     if not message_text:
         return
-    
+
     user_id = message.from_user.id
     bot_info = await bot.get_me()
     username = message.from_user.first_name or f"user{user_id}"
+
+    # moderation check
+    nudge = await get_moderation_nudge(message_text, username)
+    if nudge and can_nudge(user_id):
+        await message.reply(nudge)
+        if random.random() >= 0.7:
+            await message.answer_sticker(STICKERS["kso"])
+        return
 
     # privacy filter — opted-out users are invisible to Yuko entirely
     if user_id in OPT_OUT_USERS:
@@ -293,13 +410,9 @@ async def handle_message(message: Message, bot: Bot):
 
     should_reply, context = _should_reply(message, bot_info.id)
     if not should_reply:
-        print(f"Not replying to message {message.message_id} in chat {message.chat.id} - no triggers or mentions")
-        return
-
-    # moderation check
-    nudge = await get_moderation_nudge(message_text, username)
-    if nudge and can_nudge(user_id):
-        await message.reply(nudge)
+        print(
+            f"Not replying to message {message.message_id} in chat {message.chat.id} - no triggers or mentions"
+        )
         return
 
     # call LLM — show typing indicator while waiting
@@ -314,7 +427,10 @@ async def handle_message(message: Message, bot: Bot):
         )
 
     full_context = "\n\n".join(
-        filter(None, [chat_context, anime_context, context, reply_context, direct_ping_context])
+        filter(
+            None,
+            [chat_context, anime_context, context, reply_context, direct_ping_context],
+        )
     )
 
     vision_target = None
@@ -324,8 +440,18 @@ async def handle_message(message: Message, bot: Bot):
     async with typing(bot, message.chat.id):
         if vision_target:
             image_bytes, mime_type = vision_target
-            vision_context = "\n\n".join(filter(None, [full_context, "[User explicitly asked about an image. Analyze the image directly.] "]))
-            reply = await ask_yuko_about_image(message_text, user_id, image_bytes, mime_type, vision_context)
+            vision_context = "\n\n".join(
+                filter(
+                    None,
+                    [
+                        full_context,
+                        "[User explicitly asked about an image. Analyze the image directly.] ",
+                    ],
+                )
+            )
+            reply = await ask_yuko_about_image(
+                message_text, user_id, image_bytes, mime_type, vision_context
+            )
         else:
             reply = await ask_yuko(message_text, user_id, full_context)
 

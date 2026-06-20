@@ -1,9 +1,11 @@
-import json
 import base64
+import json
+
 from openai import AsyncOpenAI
+
 from config import OPENAI_API_KEY
 from persona import build_system_prompt
-from services.memory import load_history, append_history, load_facts, update_facts
+from services.memory import append_history, load_facts, load_history, update_facts
 
 _client = AsyncOpenAI(api_key=OPENAI_API_KEY)
 
@@ -109,4 +111,3 @@ async def ask_yuko_about_image(
     except Exception as e:
         print(f"LLM image error: {e}")
         return {"text": "", "sticker": None, "anime_image": None}
-

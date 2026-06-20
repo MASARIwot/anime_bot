@@ -1,9 +1,10 @@
-from aiogram import Router, Bot
+from aiogram import Bot, Router
 from aiogram.filters import Command
 from aiogram.types import Message
+
+from config import FEEDBACK_CHAT_ID, MODERATION_CHAT_ID, OPT_OUT_USERS, STICKERS
+from services.anime import format_airing, get_currently_airing
 from services.coffee import format_menu
-from services.anime import get_currently_airing, format_airing
-from config import OPT_OUT_USERS, STICKERS, FEEDBACK_CHAT_ID, MODERATION_CHAT_ID
 from services.moderation import analyze_report
 from services.web_search import search_web
 
@@ -65,15 +66,15 @@ async def cmd_search(message: Message):
     query = parts[1].strip()
     results = await search_web(query, limit=5)
     if not results:
-        await message.reply("Нічого чіткого не знайшла 😿 Спробуй переформулювати запит.")
+        await message.reply(
+            "Нічого чіткого не знайшла 😿 Спробуй переформулювати запит."
+        )
         return
 
     lines = [f"<b>🔎 Результати для:</b> {query}"]
     for i, item in enumerate(results, start=1):
         lines.append(
-            f"\n<b>{i}. {item['title']}</b>\n"
-            f"{item['snippet']}\n"
-            f"{item['url']}"
+            f"\n<b>{i}. {item['title']}</b>\n" f"{item['snippet']}\n" f"{item['url']}"
         )
 
     await message.reply("\n".join(lines), disable_web_page_preview=True)
@@ -102,7 +103,10 @@ async def cmd_idea(message: Message, bot: Bot):
         )
         return
 
-    await bot.send_message(FEEDBACK_CHAT_ID, f"💡 Новий відгук від {message.from_user.first_name} (@{message.from_user.username}):")
+    await bot.send_message(
+        FEEDBACK_CHAT_ID,
+        f"💡 Новий відгук від {message.from_user.first_name} (@{message.from_user.username}):",
+    )
     await bot.forward_message(FEEDBACK_CHAT_ID, message.chat.id, message.message_id)
     await message.answer_sticker(STICKERS["shy"])
     await message.reply(
@@ -131,7 +135,9 @@ async def cmd_report(message: Message, bot: Bot):
 
     analysis = await analyze_report(reported_text, reason)
 
-    severity_emoji = {"high": "🔴", "medium": "🟡", "low": "🟢"}.get(analysis["severity"], "⚪")
+    severity_emoji = {"high": "🔴", "medium": "🟡", "low": "🟢"}.get(
+        analysis["severity"], "⚪"
+    )
     action_labels = {
         "warn": "⚠️ Попередити",
         "add_to_blocklist": "🚫 Блок-лист",
@@ -155,7 +161,10 @@ async def cmd_report(message: Message, bot: Bot):
     keyboard = {
         "inline_keyboard": [
             [
-                {"text": "⚠️ Попередити", "callback_data": f"rep_warn|{reported_user_id}|{reported_user[:20]}"},
+                {
+                    "text": "⚠️ Попередити",
+                    "callback_data": f"rep_warn|{reported_user_id}|{reported_user[:20]}",
+                },
                 {"text": "🚫 Блок-лист", "callback_data": f"rep_block|{keyword}"},
             ],
             [
@@ -164,7 +173,9 @@ async def cmd_report(message: Message, bot: Bot):
         ]
     }
 
-    await bot.send_message(MODERATION_CHAT_ID, report_text, parse_mode="HTML", reply_markup=keyboard)
+    await bot.send_message(
+        MODERATION_CHAT_ID, report_text, parse_mode="HTML", reply_markup=keyboard
+    )
     await bot.forward_message(MODERATION_CHAT_ID, message.chat.id, reported.message_id)
 
 

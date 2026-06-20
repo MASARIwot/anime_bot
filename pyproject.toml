@@ -11,6 +11,8 @@ dependencies = [
     "openai>=1.0",
     "aiohttp",
     "python-dotenv",
+    "pymorphy3",
+    "pymorphy3-dicts-uk"
 ]
 
 [project.optional-dependencies]

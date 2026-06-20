@@ -1,8 +1,10 @@
 import json
-import aiohttp
 from datetime import datetime
 from typing import Literal, TypedDict
+
+import aiohttp
 from openai import AsyncOpenAI
+
 from config import OPENAI_API_KEY
 from services.web_search import build_web_context, normalize_query
 
@@ -10,9 +12,19 @@ JIKAN_BASE = "https://api.jikan.moe/v4"
 _client = AsyncOpenAI(api_key=OPENAI_API_KEY)
 
 _WEB_FALLBACK_KEYWORDS = [
-    "google", "search", "find", "look up",
-    "пошукай", "погугли", "гугл", "знайди",
-    "новини", "news", "latest", "сьогодні", "цього тижня",
+    "google",
+    "search",
+    "find",
+    "look up",
+    "пошукай",
+    "погугли",
+    "гугл",
+    "знайди",
+    "новини",
+    "news",
+    "latest",
+    "сьогодні",
+    "цього тижня",
 ]
 
 _CLASSIFIER_PROMPT = """\
@@ -166,10 +178,9 @@ async def search_anime(query: str) -> dict | None:
                 return None
             a = results[0]
             images = a.get("images", {})
-            image_url = (
-                images.get("jpg", {}).get("large_image_url")
-                or images.get("jpg", {}).get("image_url")
-            )
+            image_url = images.get("jpg", {}).get("large_image_url") or images.get(
+                "jpg", {}
+            ).get("image_url")
             return {
                 "title": a["title"],
                 "score": a.get("score", "N/A"),
