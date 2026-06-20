@@ -1,11 +1,12 @@
 import asyncio
+import aiohttp
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from aiogram import Router, Bot
 from aiogram.enums import ChatAction
 from aiogram.types import Message
-from config import OPT_OUT_USERS, STICKERS, STICKER_COOLDOWN_SECONDS, BOT_REPLY_COOLDOWN_SECONDS, RANDOM_REPLY_CHANCE
-from services.llm import ask_yuko
+from config import BOT_TOKEN, OPT_OUT_USERS, STICKERS, STICKER_COOLDOWN_SECONDS, BOT_REPLY_COOLDOWN_SECONDS, RANDOM_REPLY_CHANCE
+from services.llm import ask_yuko, ask_yuko_about_image
 from services.moderation import get_moderation_nudge, can_nudge
 from services.memory import append_chat_log, format_chat_log
 from services.anime import search_anime, enrich_context
@@ -42,6 +43,15 @@ NAME_ONLY_PATTERNS = {
     "юко", "yuko", "yoko", "юка", "йоко",
     "привіт юко", "юко привіт", "hi yuko", "hey yuko", "hello yuko",
 }
+VISION_INTENT_KEYWORDS = [
+    "що на фото", "що на фотці", "що це на фото", "опиши фото", "опиши картинку",
+    "що на картинці", "що тут зображено", "що це", "що думаєш про це фото",
+    "what is in this image", "what is in this photo", "describe the image", "describe this photo",
+]
+VISION_REPLY_FOLLOWUPS = [
+    "що скажеш", "як тобі", "що думаєш", "ну як", "і що це", "що це",
+    "what do you think", "how is it", "what is this", "what do you see",
+]
 
 
 def _media_marker(message: Message) -> str:
@@ -174,6 +184,72 @@ def _is_name_only_ping(message_text: str) -> bool:
     return lower in NAME_ONLY_PATTERNS
 
 
+def _wants_image_analysis(message_text: str, message: Message) -> bool:
+    lower = " ".join((message_text or "").lower().strip().split())
+    if any(keyword in lower for keyword in VISION_INTENT_KEYWORDS):
+        return True
+
+    if message.reply_to_message and (message.reply_to_message.photo or _is_image_document(message.reply_to_message)):
+        if any(keyword in lower for keyword in VISION_REPLY_FOLLOWUPS):
+            return True
+        question_markers = ["?", "що", "what", "це", "this", "photo", "image", "картин", "фото"]
+        return any(marker in lower for marker in question_markers)
+
+    return False
+
+
+def _is_image_document(message: Message) -> bool:
+    return bool(message.document and message.document.mime_type and message.document.mime_type.startswith("image/"))
+
+
+async def _download_telegram_file(bot: Bot, file_id: str) -> tuple[bytes, str] | None:
+    telegram_file = await bot.get_file(file_id)
+    if not telegram_file.file_path:
+        return None
+
+    file_url = f"https://api.telegram.org/file/bot{BOT_TOKEN}/{telegram_file.file_path}"
+    async with aiohttp.ClientSession() as session:
+        async with session.get(file_url) as response:
+            response.raise_for_status()
+            data = await response.read()
+
+    file_path = telegram_file.file_path.lower()
+    if file_path.endswith(".png"):
+        mime_type = "image/png"
+    elif file_path.endswith(".webp"):
+        mime_type = "image/webp"
+    else:
+        mime_type = "image/jpeg"
+
+    return data, mime_type
+
+
+async def _extract_target_image(bot: Bot, message: Message) -> tuple[bytes, str] | None:
+    if message.photo:
+        return await _download_telegram_file(bot, message.photo[-1].file_id)
+
+    if _is_image_document(message):
+        result = await _download_telegram_file(bot, message.document.file_id)
+        if result and message.document.mime_type:
+            return result[0], message.document.mime_type
+        return result
+
+    replied = message.reply_to_message
+    if not replied:
+        return None
+
+    if replied.photo:
+        return await _download_telegram_file(bot, replied.photo[-1].file_id)
+
+    if _is_image_document(replied):
+        result = await _download_telegram_file(bot, replied.document.file_id)
+        if result and replied.document.mime_type:
+            return result[0], replied.document.mime_type
+        return result
+
+    return None
+
+
 @asynccontextmanager
 async def typing(bot: Bot, chat_id: int):
     """Show typing indicator continuously until the context exits."""
@@ -240,8 +316,18 @@ async def handle_message(message: Message, bot: Bot):
     full_context = "\n\n".join(
         filter(None, [chat_context, anime_context, context, reply_context, direct_ping_context])
     )
+
+    vision_target = None
+    if _wants_image_analysis(message_text, message):
+        vision_target = await _extract_target_image(bot, message)
+
     async with typing(bot, message.chat.id):
-        reply = await ask_yuko(message_text, user_id, full_context)
+        if vision_target:
+            image_bytes, mime_type = vision_target
+            vision_context = "\n\n".join(filter(None, [full_context, "[User explicitly asked about an image. Analyze the image directly.] "]))
+            reply = await ask_yuko_about_image(message_text, user_id, image_bytes, mime_type, vision_context)
+        else:
+            reply = await ask_yuko(message_text, user_id, full_context)
 
     if not reply.get("text") and not reply.get("sticker"):
         return
