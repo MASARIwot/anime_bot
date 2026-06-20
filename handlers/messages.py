@@ -396,6 +396,7 @@ async def handle_message(message: Message, bot: Bot):
     # moderation check
     nudge = await get_moderation_nudge(message_text, username)
     if nudge and can_nudge(user_id):
+        print(f"Sending nudge to user {user_id} in chat {message.chat.id}")
         await message.reply(nudge)
         if random.random() >= 0.7:
             await message.answer_sticker(STICKERS["kso"])
