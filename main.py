@@ -10,6 +10,7 @@ from aiohttp import web
 
 from config import BOT_TOKEN, HEALTHCHECK_HOST, HEALTHCHECK_PORT
 from handlers import admin, commands, messages
+from services.db import init_db
 
 logging.basicConfig(level=logging.INFO)
 
@@ -37,6 +38,8 @@ async def run_health_server() -> None:
 
 
 async def main():
+    await init_db()
+
     bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher()
 

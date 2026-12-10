@@ -1,198 +1,211 @@
-import json
-from datetime import datetime
-from typing import Literal, TypedDict
+import asyncio
+import logging
+import re
+from datetime import datetime, timedelta
 
 import aiohttp
-from openai import AsyncOpenAI
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from config import OPENAI_API_KEY
-from services.web_search import build_web_context, normalize_query
+logger = logging.getLogger(__name__)
 
 JIKAN_BASE = "https://api.jikan.moe/v4"
-_client = AsyncOpenAI(api_key=OPENAI_API_KEY)
 
-_WEB_FALLBACK_KEYWORDS = [
-    "google",
-    "search",
-    "find",
-    "look up",
-    "пошукай",
-    "погугли",
-    "гугл",
-    "знайди",
-    "новини",
-    "news",
-    "latest",
-    "сьогодні",
-    "цього тижня",
-]
+# Jikan's listing/search endpoints are known to be intermittently slow (504
+# Gateway Time-out) even when the API is otherwise up, so a couple of quick
+# retries smooth over most transient failures without masking a real outage.
+_MAX_ATTEMPTS = 3
+_RETRY_DELAY_SECONDS = 1.5
 
-_CLASSIFIER_PROMPT = """\
-You are a classifier. The user message may be in Ukrainian or English.
-Decide the primary intent of the message.
-
-Return JSON only — no extra text:
-{"intent": "airing", "query": null}              — asking what's currently airing / new this season
-{"intent": "search", "query": "<title>"}         — asking about a specific anime (extract English or romaji title)
-{"intent": "web_search", "query": "<query>"}     — asking to search/google something, find news, or get current info NOT about a specific anime title
-{"intent": "none", "query": null}                — casual chat, coffee, opinions — no lookup needed
-
-Examples:
-"що зараз виходить?" → {"intent": "airing", "query": null}
-"що нового з Demon Slayer?" → {"intent": "search", "query": "Demon Slayer"}
-"розкажи про Атаку Титанів" → {"intent": "search", "query": "Attack on Titan"}
-"яка кава смачніша?" → {"intent": "none", "query": null}
-"погугли новини аніме цього тижня" → {"intent": "web_search", "query": "anime news this week"}
-"що нового в світі" → {"intent": "web_search", "query": "latest world news"}
-"знайди інформацію про v60 каву" → {"intent": "web_search", "query": "v60 coffee brewing"}
-"""
+# Short-lived cache of the last fetched "currently airing" list. This both
+# avoids re-hitting Jikan for every message and lets follow-up questions
+# about a title just shown (e.g. tapping a button, or typing its name)
+# resolve instantly instead of risking another flaky live search call.
+_AIRING_CACHE_TTL_SECONDS = 600
+_airing_cache: dict | None = None  # {"shows": [...], "fetched_at": datetime}
 
 
-LookupIntent = Literal["airing", "search", "web_search", "none"]
-RouteSource = Literal["llm", "fallback"]
+def _extract_trailer_url(trailer: dict | None) -> str | None:
+    """Jikan's trailer.url/youtube_id are often null even when a trailer
+    exists — embed_url usually still has the YouTube id in its path."""
+    if not trailer:
+        return None
+    if trailer.get("url"):
+        return trailer["url"]
+    if trailer.get("youtube_id"):
+        return f"https://www.youtube.com/watch?v={trailer['youtube_id']}"
+    embed_url = trailer.get("embed_url") or ""
+    match = re.search(r"/embed/([\w-]+)", embed_url)
+    if match:
+        return f"https://www.youtube.com/watch?v={match.group(1)}"
+    return None
 
 
-class RouteDecision(TypedDict):
-    intent: LookupIntent
-    query: str | None
-    source: RouteSource
-
-
-async def _classify(text: str) -> tuple[str, str | None]:
-    """Returns (intent, query). Intent: 'airing' | 'search' | 'none'."""
-    try:
-        resp = await _client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[
-                {"role": "system", "content": _CLASSIFIER_PROMPT},
-                {"role": "user", "content": text},
-            ],
-            response_format={"type": "json_object"},
-            max_tokens=600,
-        )
-        raw = (resp.choices[0].message.content or "").strip()
-        data = json.loads(raw)
-        return data.get("intent", "none"), data.get("query")
-    except Exception as e:
-        print(f"[anime classifier] error: {e}")
-        return "none", None
-
-
-def _should_fallback_to_web_search(text: str) -> bool:
-    lower = text.lower()
-    return any(kw in lower for kw in _WEB_FALLBACK_KEYWORDS)
-
-
-async def route_lookup(text: str) -> RouteDecision:
-    """Unified router for lookup actions used by enrich_context."""
-    intent, query = await _classify(text)
-
-    if intent in {"airing", "search", "web_search", "none"}:
-        clean_query = (query or "").strip() or None
-        if intent == "web_search" and clean_query:
-            clean_query = normalize_query(clean_query) or clean_query
-        decision: RouteDecision = {
-            "intent": intent,
-            "query": clean_query,
-            "source": "llm",
-        }
-    else:
-        decision = {
-            "intent": "none",
-            "query": None,
-            "source": "llm",
-        }
-
-    # Safety net: if classifier missed but user clearly asks to search, do web lookup anyway.
-    if decision["intent"] == "none" and _should_fallback_to_web_search(text):
-        decision = {
-            "intent": "web_search",
-            "query": normalize_query(text) or text,
-            "source": "fallback",
-        }
-
-    print(
-        f"[lookup route] intent={decision['intent']} source={decision['source']} query={decision['query']}"
-    )
-    return decision
-
-
-async def enrich_context(text: str) -> str | None:
-    """Route the message and inject live data context when needed."""
-    decision = await route_lookup(text)
-    intent = decision["intent"]
-    query = decision["query"]
-    today = datetime.now().strftime("%B %Y")
-
-    try:
-        if intent == "airing":
-            shows = await get_currently_airing(limit=8)
-            if not shows:
-                return None
-            lines = [f"[Live currently-airing anime from Jikan API, {today}:]"]
-            for s in shows:
-                lines.append(f"• {s['title']} — ⭐ {s['score']} | {s['synopsis']}")
-            return "\n".join(lines)
-
-        if intent == "search" and query:
-            anime = await search_anime(query)
-            if not anime:
-                return None
-            return (
-                f"[Live anime data from Jikan API, {today}:]\n"
-                f"Title: {anime['title']}\n"
-                f"Score: {anime['score']} | Status: {anime['status']}\n"
-                f"Synopsis: {anime['synopsis']}\n"
-                f"URL: {anime['url']}"
-            )
-
-        if intent == "web_search" and query:
-            return await build_web_context(query)
-
-    except Exception as e:
-        print(f"[anime enrich] error: {e}")
-
+async def _get_json(url: str, log_label: str) -> dict | None:
+    """GET a Jikan URL, retrying transient 5xx/connection errors. Returns the
+    parsed JSON body on success, or None if every attempt failed."""
+    for attempt in range(1, _MAX_ATTEMPTS + 1):
+        try:
+            # Jikan's edge cache is keyed on Accept-Encoding (Vary header); aiohttp's
+            # default "gzip, deflate" header lands on an uncached bucket that forces a
+            # live (currently flaky) upstream fetch, while omitting it hits the cache.
+            async with aiohttp.ClientSession(
+                skip_auto_headers=["Accept-Encoding"]
+            ) as session:
+                async with session.get(url) as r:
+                    data = await r.json()
+                    if r.status == 200:
+                        return data
+                    if r.status >= 500 and attempt < _MAX_ATTEMPTS:
+                        logger.info(
+                            "[anime] %s returned %s (attempt %s/%s), retrying: %s",
+                            log_label,
+                            r.status,
+                            attempt,
+                            _MAX_ATTEMPTS,
+                            data,
+                        )
+                        await asyncio.sleep(_RETRY_DELAY_SECONDS)
+                        continue
+                    logger.warning("[anime] %s returned %s: %s", log_label, r.status, data)
+                    return None
+        except Exception as e:
+            if attempt < _MAX_ATTEMPTS:
+                logger.info(
+                    "[anime] %s request error (attempt %s/%s), retrying: %s",
+                    log_label,
+                    attempt,
+                    _MAX_ATTEMPTS,
+                    e,
+                )
+                await asyncio.sleep(_RETRY_DELAY_SECONDS)
+                continue
+            logger.warning("[anime] %s request error: %s", log_label, e)
+            return None
     return None
 
 
 async def get_currently_airing(limit: int = 5) -> list[dict]:
-    async with aiohttp.ClientSession() as session:
-        async with session.get(f"{JIKAN_BASE}/seasons/now?limit={limit}") as r:
-            data = await r.json()
-            return [
-                {
-                    "title": a["title"],
-                    "score": a.get("score", "N/A"),
-                    "synopsis": (a.get("synopsis") or "")[:120] + "...",
-                }
-                for a in data.get("data", [])[:limit]
-            ]
+    global _airing_cache
+
+    now = datetime.now()
+    if _airing_cache and (now - _airing_cache["fetched_at"]) < timedelta(
+        seconds=_AIRING_CACHE_TTL_SECONDS
+    ):
+        return _airing_cache["shows"][:limit]
+
+    # No query string on purpose: Jikan serves a cached (occasionally stale)
+    # response for the bare URL, but any query string (e.g. ?limit=) is a
+    # distinct cache key that forces a live MyAnimeList fetch — which is far
+    # less reliable. Slice to `limit` client-side instead.
+    data = await _get_json(f"{JIKAN_BASE}/seasons/now", "seasons/now")
+    if data is None:
+        # Fall back to a stale cache rather than nothing, if we have one.
+        return _airing_cache["shows"][:limit] if _airing_cache else []
+
+    shows = []
+    for a in data.get("data", []):
+        images = a.get("images", {})
+        image_url = images.get("jpg", {}).get("large_image_url") or images.get(
+            "jpg", {}
+        ).get("image_url")
+        shows.append(
+            {
+                "mal_id": a.get("mal_id"),
+                "title": a["title"],
+                "score": a.get("score", "N/A"),
+                "synopsis": (a.get("synopsis") or "")[:120] + "...",
+                "url": a.get("url", ""),
+                "image_url": image_url,
+                "trailer_url": _extract_trailer_url(a.get("trailer")),
+            }
+        )
+
+    _airing_cache = {"shows": shows, "fetched_at": now}
+    return shows[:limit]
+
+
+def _find_cached_show(predicate) -> dict | None:
+    if not _airing_cache:
+        return None
+    return next((s for s in _airing_cache["shows"] if predicate(s)), None)
+
+
+def get_cached_show_by_id(mal_id: str | int) -> dict | None:
+    """Look up a show from the last fetched airing list by its MAL id."""
+    return _find_cached_show(lambda s: str(s.get("mal_id")) == str(mal_id))
+
+
+def _find_cached_show_by_title(query: str) -> dict | None:
+    """Loose title match against the last fetched airing list."""
+    query_lower = query.strip().lower()
+    if not query_lower:
+        return None
+    return _find_cached_show(
+        lambda s: query_lower in s["title"].lower() or s["title"].lower() in query_lower
+    )
+
+
+def build_airing_keyboard(shows: list[dict]) -> InlineKeyboardMarkup | None:
+    """One button per show so users can tap to pick instead of retyping titles."""
+    buttons = [s for s in shows if s.get("mal_id") is not None]
+    if not buttons:
+        return None
+    rows = [
+        [
+            InlineKeyboardButton(
+                text=s["title"][:40], callback_data=f"anime_pick|{s['mal_id']}"
+            )
+        ]
+        for s in buttons
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def search_anime(query: str) -> dict | None:
-    async with aiohttp.ClientSession() as session:
-        async with session.get(f"{JIKAN_BASE}/anime?q={query}&limit=1") as r:
-            data = await r.json()
-            results = data.get("data", [])
-            if not results:
-                return None
-            a = results[0]
-            images = a.get("images", {})
-            image_url = images.get("jpg", {}).get("large_image_url") or images.get(
-                "jpg", {}
-            ).get("image_url")
-            return {
-                "title": a["title"],
-                "score": a.get("score", "N/A"),
-                "status": a.get("status", ""),
-                "synopsis": (a.get("synopsis") or "")[:200] + "...",
-                "url": a.get("url", ""),
-                "image_url": image_url,
-            }
+    # Check the recently-fetched airing list first — it's already cached and
+    # already has poster images, so this avoids an extra (and flakier) live
+    # search call entirely when the title was just shown to the user.
+    cached = _find_cached_show_by_title(query)
+    if cached:
+        return {
+            "title": cached["title"],
+            "score": cached["score"],
+            "status": "Currently Airing",
+            "synopsis": cached["synopsis"],
+            "url": cached["url"],
+            "image_url": cached["image_url"],
+            "trailer_url": cached.get("trailer_url"),
+        }
+
+    data = await _get_json(f"{JIKAN_BASE}/anime?q={query}&limit=1", "search")
+    if data is None:
+        return None
+    results = data.get("data", [])
+    if not results:
+        return None
+    a = results[0]
+    images = a.get("images", {})
+    image_url = images.get("jpg", {}).get("large_image_url") or images.get(
+        "jpg", {}
+    ).get("image_url")
+    return {
+        "title": a["title"],
+        "score": a.get("score", "N/A"),
+        "status": a.get("status", ""),
+        "synopsis": (a.get("synopsis") or "")[:200] + "...",
+        "url": a.get("url", ""),
+        "image_url": image_url,
+        "trailer_url": _extract_trailer_url(a.get("trailer")),
+    }
 
 
 def format_airing(shows: list[dict]) -> str:
-    lines = ["*Currently Airing* 📺\n"]
-    for s in shows:
-        lines.append(f"*{s['title']}* — ⭐ {s['score']}\n_{s['synopsis']}_\n")
-    return "\n".join(lines)
+    if not shows:
+        return (
+            "*Аніме цього сезону* 📺\n\n"
+            "Зараз немає свіжих даних (Jikan/MyAnimeList, здається, тимчасово "
+            "недоступний). Спробуй ще раз трохи пізніше!"
+        )
+    # Titles/scores are listed on the buttons below, so the text stays short
+    # instead of repeating the same list twice.
+    return "*Аніме цього сезону* 📺\n\nОбери, що тебе цікавить 👇"

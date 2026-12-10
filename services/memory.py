@@ -1,88 +1,104 @@
-import json
-from pathlib import Path
+from services import db
 
-DATA_DIR = Path("data")
-HISTORY_MAX = 20  # messages (10 exchanges)
+HISTORY_MAX = 20  # messages (10 exchanges) kept per user for short-term context
 CHAT_LOG_MAX = 30  # recent group messages fed as context
 
 
-def _history_path(user_id: int) -> Path:
-    return DATA_DIR / f"history_{user_id}.json"
+async def load_facts(user_id: int) -> dict:
+    async with db.get_db() as conn:
+        async with conn.execute(
+            "SELECT key, value FROM facts WHERE user_id = ?", (user_id,)
+        ) as cur:
+            rows = await cur.fetchall()
+    return {key: value for key, value in rows}
 
 
-def _facts_path(user_id: int) -> Path:
-    return DATA_DIR / f"facts_{user_id}.json"
-
-
-def load_history(user_id: int) -> list[dict]:
-    path = _history_path(user_id)
-    if path.exists():
-        return json.loads(path.read_text(encoding="utf-8"))
-    return []
-
-
-def save_history(user_id: int, history: list[dict]):
-    DATA_DIR.mkdir(exist_ok=True)
-    # keep only the last HISTORY_MAX messages
-    trimmed = history[-HISTORY_MAX:]
-    _history_path(user_id).write_text(
-        json.dumps(trimmed, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-
-
-def append_history(user_id: int, role: str, content: str):
-    history = load_history(user_id)
-    history.append({"role": role, "content": content})
-    save_history(user_id, history)
-
-
-def load_facts(user_id: int) -> dict:
-    path = _facts_path(user_id)
-    if path.exists():
-        return json.loads(path.read_text(encoding="utf-8"))
-    return {}
-
-
-def save_facts(user_id: int, facts: dict):
-    DATA_DIR.mkdir(exist_ok=True)
-    _facts_path(user_id).write_text(
-        json.dumps(facts, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-
-
-def update_facts(user_id: int, new_facts: dict):
+async def update_facts(user_id: int, new_facts: dict) -> None:
     """Merge new facts into existing ones."""
-    facts = load_facts(user_id)
-    facts.update(new_facts)
-    save_facts(user_id, facts)
+    async with db.get_db() as conn:
+        for key, value in new_facts.items():
+            await conn.execute(
+                """
+                INSERT INTO facts (user_id, key, value, updated_at)
+                VALUES (?, ?, ?, datetime('now'))
+                ON CONFLICT(user_id, key)
+                DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                """,
+                (user_id, key, str(value)),
+            )
+        await conn.commit()
+
+
+async def append_history(
+    user_id: int,
+    chat_id: int | None,
+    role: str,
+    content: str,
+    embedding: list[float] | None = None,
+) -> int:
+    """Insert a message row (doubles as short-term history and the semantic
+    memory corpus). Returns the new row id."""
+    async with db.get_db() as conn:
+        cur = await conn.execute(
+            "INSERT INTO messages (user_id, chat_id, role, content, embedding) VALUES (?, ?, ?, ?, ?)",
+            (
+                user_id,
+                chat_id,
+                role,
+                content,
+                db.pack_embedding(embedding) if embedding is not None else None,
+            ),
+        )
+        await conn.commit()
+        return cur.lastrowid
+
+
+async def load_history(user_id: int, limit: int = HISTORY_MAX) -> list[dict]:
+    async with db.get_db() as conn:
+        async with conn.execute(
+            "SELECT role, content FROM messages WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+            (user_id, limit),
+        ) as cur:
+            rows = await cur.fetchall()
+    return [{"role": role, "content": content} for role, content in reversed(rows)]
 
 
 # --- Group chat log (all messages, regardless of whether Yuko replied) ---
 
 
-def _chat_log_path(chat_id: int) -> Path:
-    return DATA_DIR / f"chatlog_{chat_id}.json"
+async def append_chat_log(
+    chat_id: int, user_id: int | None, username: str, text: str
+) -> None:
+    async with db.get_db() as conn:
+        await conn.execute(
+            "INSERT INTO group_messages (chat_id, user_id, username, text) VALUES (?, ?, ?, ?)",
+            (chat_id, user_id, username, text),
+        )
+        # keep only the most recent CHAT_LOG_MAX rows per chat
+        await conn.execute(
+            """
+            DELETE FROM group_messages
+            WHERE chat_id = ? AND id NOT IN (
+                SELECT id FROM group_messages WHERE chat_id = ? ORDER BY id DESC LIMIT ?
+            )
+            """,
+            (chat_id, chat_id, CHAT_LOG_MAX),
+        )
+        await conn.commit()
 
 
-def load_chat_log(chat_id: int) -> list[dict]:
-    path = _chat_log_path(chat_id)
-    if path.exists():
-        return json.loads(path.read_text(encoding="utf-8"))
-    return []
+async def load_chat_log(chat_id: int, limit: int = CHAT_LOG_MAX) -> list[dict]:
+    async with db.get_db() as conn:
+        async with conn.execute(
+            "SELECT username, text FROM group_messages WHERE chat_id = ? ORDER BY id DESC LIMIT ?",
+            (chat_id, limit),
+        ) as cur:
+            rows = await cur.fetchall()
+    return [{"username": username, "text": text} for username, text in reversed(rows)]
 
 
-def append_chat_log(chat_id: int, username: str, text: str):
-    DATA_DIR.mkdir(exist_ok=True)
-    log = load_chat_log(chat_id)
-    log.append({"username": username, "text": text})
-    log = log[-CHAT_LOG_MAX:]
-    _chat_log_path(chat_id).write_text(
-        json.dumps(log, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-
-
-def format_chat_log(chat_id: int) -> str:
-    log = load_chat_log(chat_id)
+async def format_chat_log(chat_id: int) -> str:
+    log = await load_chat_log(chat_id)
     if not log:
         return ""
     lines = [f"{e['username']}: {e['text']}" for e in log]

@@ -9,22 +9,23 @@ OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 HEALTHCHECK_HOST = os.getenv("HEALTHCHECK_HOST", "0.0.0.0")
 HEALTHCHECK_PORT = int(os.getenv("PORT", "8080"))
 
-# Telegram user IDs allowed to use admin commands
+
+def _parse_ids(env_value: str | None, default: list[int]) -> list[int]:
+    if not env_value:
+        return default
+    return [int(part) for part in env_value.split(",") if part.strip()]
+
+
+# Telegram user IDs allowed to use admin commands (comma-separated in ADMIN_IDS env var)
 # Get yours by forwarding a message to @userinfobot
-ADMIN_IDS = [
-    277742269,  # replace with real IDs
-]
+ADMIN_IDS = _parse_ids(os.getenv("ADMIN_IDS"), [277742269])
 
 # Chat ID where /idea feedback gets forwarded (group or private chat)
 # Get it by adding @userinfobot to the group, or forwarding a message from it
-FEEDBACK_CHAT_ID = -160257393  # replace with your feedback group ID
+FEEDBACK_CHAT_ID = int(os.getenv("FEEDBACK_CHAT_ID", "-160257393"))
 
 # Chat ID where moderation reports are sent (can be same as FEEDBACK_CHAT_ID or a separate group)
-MODERATION_CHAT_ID = -5413452603  # replace with your moderation group ID
-
-# Bot will NOT read messages from users in this set
-# Populated at runtime via /dontreadme command
-OPT_OUT_USERS: set[int] = set()
+MODERATION_CHAT_ID = int(os.getenv("MODERATION_CHAT_ID", "-5413452603"))
 
 # Sticker file IDs
 STICKERS = {
@@ -39,3 +40,4 @@ STICKERS = {
 STICKER_COOLDOWN_SECONDS = 120  # max 1 sticker per 2 min per chat
 BOT_REPLY_COOLDOWN_SECONDS = 30  # min gap between unprompted replies
 RANDOM_REPLY_CHANCE = 0.07  # 7% chance to chime in on trigger keywords
+

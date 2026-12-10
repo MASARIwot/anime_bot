@@ -1,4 +1,4 @@
-.PHONY: help up down logs rebuild restart pull deploy ps config build-image push-image publish release buildx-publish buildx-release
+.PHONY: help up down logs rebuild restart pull deploy ps config build-image push-image publish release buildx-publish buildx-release test
 
 SERVICE ?= hana
 IMAGE ?= oleksandrtretiak/anime-bot
@@ -22,6 +22,7 @@ help:
 	@echo "  make deploy   - pull and restart in background"
 	@echo "  make ps       - show compose status"
 	@echo "  make config   - print resolved compose config"
+	@echo "  make test     - run the pytest suite"
 
 up:
 	docker compose up -d
@@ -50,6 +51,9 @@ ps:
 
 config:
 	docker compose config
+
+test:
+	.venv/bin/pytest
 
 build-image:
 	docker build -t $(IMAGE):$(TAG) .

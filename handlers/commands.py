@@ -1,11 +1,19 @@
 from aiogram import Bot, Router
 from aiogram.filters import Command
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, Message
 
-from config import FEEDBACK_CHAT_ID, MODERATION_CHAT_ID, OPT_OUT_USERS, STICKERS
-from services.anime import format_airing, get_currently_airing
+from config import FEEDBACK_CHAT_ID, MODERATION_CHAT_ID, STICKERS
+from services.anime import (
+    build_airing_keyboard,
+    format_airing,
+    get_cached_show_by_id,
+    get_currently_airing,
+)
 from services.coffee import format_menu
+from services.memory import append_chat_log
 from services.moderation import analyze_report
+from services.translate import translate_to_uk
+from services.users import set_opted_out
 from services.web_search import search_web
 
 router = Router()
@@ -44,13 +52,51 @@ async def cmd_help(message: Message):
 
 @router.message(Command("menu"))
 async def cmd_menu(message: Message):
-    await message.answer(format_menu(), parse_mode="Markdown")
+    await message.answer(await format_menu(), parse_mode="Markdown")
 
 
 @router.message(Command("news"))
 async def cmd_news(message: Message):
     shows = await get_currently_airing(5)
-    await message.answer(format_airing(shows), parse_mode="Markdown")
+    await message.answer(
+        format_airing(shows),
+        parse_mode="Markdown",
+        reply_markup=build_airing_keyboard(shows),
+    )
+
+
+@router.callback_query(lambda c: c.data and c.data.startswith("anime_pick|"))
+async def handle_anime_pick(callback: CallbackQuery):
+    mal_id = callback.data.split("|", 1)[1]
+    show = get_cached_show_by_id(mal_id)
+    if not show:
+        await callback.answer(
+            "Дані застаріли, спробуй /news ще раз", show_alert=True
+        )
+        return
+
+    # Log the selection to the same short-term chat context the agent reads,
+    # so a follow-up like "tell me more about it" knows which anime this is.
+    user = callback.from_user
+    username = user.first_name or f"user{user.id}"
+    await append_chat_log(
+        callback.message.chat.id,
+        user.id,
+        username,
+        f"[обрав(ла) з кнопок аніме: {show['title']}]",
+    )
+
+    synopsis_uk = await translate_to_uk(show["synopsis"])
+    caption = f"<b>{show['title']}</b> — ⭐ {show['score']}\n{synopsis_uk}"
+    if show.get("trailer_url"):
+        caption += f"\n\n🎬 Трейлер: {show['trailer_url']}"
+    if show.get("image_url"):
+        await callback.message.answer_photo(
+            show["image_url"], caption=caption, parse_mode="HTML"
+        )
+    else:
+        await callback.message.answer(caption, parse_mode="HTML")
+    await callback.answer()
 
 
 @router.message(Command("search"))
@@ -82,13 +128,13 @@ async def cmd_search(message: Message):
 
 @router.message(Command("dontreadme"))
 async def cmd_optout(message: Message):
-    OPT_OUT_USERS.add(message.from_user.id)
-    await message.reply("Зрозуміла, ігноруватиму твої повідомлення 🙈")  # Юко
+    await set_opted_out(message.from_user.id, True, message.from_user.first_name)
+    await message.reply("Зрозуміла, ігноруватиму твої повідомлення 🙈")
 
 
 @router.message(Command("readmeplease"))
 async def cmd_optin(message: Message):
-    OPT_OUT_USERS.discard(message.from_user.id)
+    await set_opted_out(message.from_user.id, False, message.from_user.first_name)
     await message.reply("З поверненням! Тепер я знову тебе бачу 👀")
 
 
