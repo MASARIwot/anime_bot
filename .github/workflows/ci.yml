@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: pytest
+    runs-on: ubuntu-latest
+
+    env:
+      # Dummy values so config imports succeed; tests do not call live APIs.
+      BOT_TOKEN: ci-dummy-telegram-token
+      OPENAI_API_KEY: sk-ci-dummy-openai-key
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # Runtime deps are pinned in requirements.txt (pip install . is
+          # currently blocked by a nonstandard setuptools build-backend).
+          pip install -r requirements.txt
+          pip install pytest pytest-asyncio
+
+      - name: Run tests
+        run: pytest -q
+        # Suite uses aiosqlite against per-test temp files (see tests/conftest.py).
+        # No Postgres/MySQL service or Docker Compose needed for CI today.
