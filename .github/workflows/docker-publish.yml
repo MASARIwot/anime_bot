@@ -1,0 +1,86 @@
+# Build and push the runtime image to Docker Hub.
+# Image name matches Makefile IMAGE default: oleksandrtretiak/anime-bot
+# (hyphenated; compose service is "hana" and builds locally from Dockerfile.)
+name: Docker Publish
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+# Cancel in-progress publishes for the same ref (e.g. rapid pushes to main).
+concurrency:
+  group: docker-publish-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Gate the push on the same pytest suite as .github/workflows/ci.yml.
+  # Separate file keeps PR CI unchanged; on main/tags we re-run tests here
+  # so publish never depends on workflow_run (simpler for a private repo).
+  test:
+    name: pytest
+    runs-on: ubuntu-latest
+
+    env:
+      BOT_TOKEN: ci-dummy-telegram-token
+      OPENAI_API_KEY: sk-ci-dummy-openai-key
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-asyncio
+
+      - name: Run tests
+        run: pytest -q
+
+  docker:
+    name: build and push
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: oleksandrtretiak/anime-bot
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=,format=short
+            type=ref,event=tag
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
