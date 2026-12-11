@@ -1,0 +1,82 @@
+# Yuko architecture (code on `main`)
+
+Short map for humans and coding agents. Prefer this file over older planning notes when they disagree with the tree.
+
+## Product intent
+
+- **Yuko** is a multi-chat anime café Telegram bot (Ukrainian + English).
+- Milder persona in groups, freer in DMs; public tone roughly PG-13 unless the user steers it.
+- Durable state is **chat-scoped** (personal state is chat + user).
+- Postgres is the production store for the rewrite. The legacy SQLite bot (`main.py`) remains until cutover.
+
+## Two entrypoints
+
+| Path | Command | Store | Status |
+|---|---|---|---|
+| **Rewrite** | `python -m yuko.main` (Compose default) | Postgres via SQLAlchemy async + asyncpg; Alembic on startup | Preferred for new work |
+| **Legacy** | `python main.py` (Docker image `CMD`) | SQLite `data/yuko.db` + LangGraph | Still shipped and tested |
+
+Do not delete `main.py`, `agent/`, `handlers/`, `services/`, `config.py`, or `persona.py` while Dockerfile `CMD`, CI, or production still use them.
+
+## Stack defaults (rewrite)
+
+- **Python 3.13** with the GIL (`requires-python = ">=3.13,<3.14"`). Docker and CI match.
+- **aiogram ≥ 3.34** — Telegram handlers under `yuko/telegram/`.
+- **PydanticAI** (`pydantic-ai-slim[openai]`) — model calls and validated outputs under `yuko/agents/`.
+- **Application services** (`yuko/services/`) own the turn pipeline, commands, watch jobs, reports, retention.
+- **SQLAlchemy 2 async + asyncpg + Alembic** — repositories in `yuko/repositories/`; migrations in `yuko/db/migrations/`.
+- **One injected config** — `yuko.settings.ConfigLoader` (built once at startup from env). No hardcoded admin/chat IDs in the rewrite.
+- **OpenAI** — default chat model `gpt-4o-mini`; embeddings `text-embedding-3-small`. Model names are settings.
+- **Integrations** — Jikan (anime), DuckDuckGo (search), ffmpeg keyframes (video) under `yuko/integrations/`.
+
+Dependency ranges live in **`pyproject.toml`**. Docker/CI install the pinned **`requirements.txt`** (`pip-compile` output). There is no `project.toml`.
+
+## Runtime shape
+
+```text
+Telegram update
+  → aiogram dispatcher / handlers (yuko/telegram)
+      → services (turn, commands, callbacks, watch, …)
+          → PydanticAI agents (model I/O only)
+          → repositories (Postgres)
+          → integrations (Jikan, search, media, ModelClient)
+  → scheduler (watch, summaries, retention, pending expiry)
+```
+
+Startup (`yuko/main.py`): load `ConfigLoader` → open engine/pool → run Alembic → wire `yuko/app.py` → register command scopes → poll. Compose sets `DATABASE_URL` to the in-stack `postgres` service.
+
+## Package map (`yuko/`)
+
+| Area | Responsibility |
+|---|---|
+| `settings.py` | Env validation; single `ConfigLoader` |
+| `domain/` | Plain dataclasses/enums; no I/O |
+| `repositories/` | SQLAlchemy sessions; SQL stays here |
+| `services/` | Turn pipeline, gate, memory, menu, reports, watch, scheduler, … |
+| `agents/` | PydanticAI agents (reply, vibe, intent, triage, …) |
+| `telegram/` | Handlers, middleware, presenters, delivery |
+| `integrations/` | External HTTP / media / OpenAI client wrapper |
+| `db/` | Engine/pool, Alembic env, blocklist seed |
+| `importer/` | One-shot SQLite → Postgres cutover helper |
+| `i18n/` / `data/` | Strings and static menu/sticker data |
+
+**Boundary rule:** handlers depend on services; services depend on repository protocols, agent facades, and clients. Layers below handlers should not import aiogram types.
+
+## Config surface (rewrite)
+
+Required env: `BOT_TOKEN`, `OPENAI_API_KEY`, `DATABASE_URL` (Compose-provided), `ADMIN_IDS`, `MODERATION_CHAT_ID`, `MAINTENANCE_CHAT_ID`, `ALARM_CHAT_ID`.  
+`FEEDBACK_CHAT_ID` defaults to `MAINTENANCE_CHAT_ID`.  
+**Only numeric Telegram IDs matter**; chat display names are irrelevant to config.
+
+## Tests and ops
+
+- `tests/yuko/` — rewrite (needs Postgres `DATABASE_URL`).
+- `tests/test_*.py` — legacy bot.
+- CI: `.github/workflows/ci.yml` (Python 3.13 + Postgres 16 + `requirements.txt`).
+- Local/VPS stack: `docker-compose.yml` (service `yuko` + `postgres`).
+
+## Out of scope for drive-by changes
+
+- Do not port legacy LangGraph nodes into `yuko/` one-for-one; reimplement behind services.
+- Do not read env ad hoc outside `ConfigLoader` / legacy `config.py` loaders.
+- Do not introduce free-threaded Python or a second ORM beside SQLAlchemy async for the rewrite.

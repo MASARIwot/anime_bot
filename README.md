@@ -1,84 +1,117 @@
 # Yuko — Anime Café Telegram Bot
 
-Yuko is a Japanese-themed anime fan bot for a Telegram group, tied to a real anime-themed coffee shop. She chats casually, knows the menu, fetches anime news, remembers regulars long-term, and can look at photos and short video clips — all orchestrated by a LangGraph agent using OpenAI GPT-4o-mini as her brain.
+Yuko is a **Postgres-backed, multi-chat** anime café Telegram bot (Ukrainian + English). The production-shaped path is the rewrite under `yuko/`: **PydanticAI** for model calls, **aiogram 3** for Telegram, and application services for the turn pipeline.
+
+She chats casually, knows the café menu, fetches anime info, remembers regulars per chat, and can look at photos and short video clips.
+
+> Coding agents: start with [`docs/architecture.md`](docs/architecture.md).
 
 ---
 
 ## Requirements
 
-- Python 3.13
-- [ffmpeg](https://ffmpeg.org/) on PATH (used to extract keyframes from video clips)
-- A Telegram bot token ([create one via @BotFather](https://t.me/BotFather))
+- Python **3.13** (GIL; see `requires-python` in `pyproject.toml`)
+- [ffmpeg](https://ffmpeg.org/) on `PATH` (video keyframes)
+- A Telegram bot token ([@BotFather](https://t.me/BotFather))
 - An OpenAI API key
+- Docker Compose (recommended) **or** a local Postgres 16 for host-side runs
 
 ---
 
-## Setup
+## How to run (recommended): Compose
 
-### 1. Clone / navigate to the project
-
-```bash
-cd anime_bot
-```
-
-### 2. Create a virtual environment (recommended)
+Compose runs the rewrite (`python -m yuko.main`) beside **Postgres 16**. Compose injects `DATABASE_URL` for the `postgres` service — you do **not** need an external database URL for the default stack.
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
+cp .env.example .env
+# fill required vars (see below)
+docker compose up -d --build
+docker compose logs -f yuko
 ```
 
-### 3. Install dependencies
+Stop (keeps the Postgres volume):
 
 ```bash
-pip install .
+docker compose down
 ```
 
-This reads all dependencies from `pyproject.toml` automatically.
-
-### 4. Configure environment
-
-Copy the example env file and fill in your tokens:
+On a server with the published image (`oleksandrtretiak/anime-bot:latest`):
 
 ```bash
-cp .env .env.local  # optional — or just edit .env directly
+cp .env.example .env   # secrets on the server only
+docker compose pull && docker compose up -d
+# or: make deploy
 ```
-
-Edit `.env` (see `.env.example`):
-
-```
-BOT_TOKEN=your_telegram_bot_token_here
-OPENAI_API_KEY=your_openai_api_key_here
-ADMIN_IDS=123456789
-FEEDBACK_CHAT_ID=-100123456789
-MODERATION_CHAT_ID=-100123456789
-```
-
-### 5. Set your Telegram admin ID
-
-`ADMIN_IDS` accepts a comma-separated list of Telegram user IDs (e.g. `ADMIN_IDS=123456789,987654321`).
-To find your ID, forward any message to [@userinfobot](https://t.me/userinfobot).
-
-`FEEDBACK_CHAT_ID` and `MODERATION_CHAT_ID` are the chat IDs where `/idea` feedback and
-`/report` moderation cases get forwarded, respectively.
 
 ---
 
-## Run
+## Environment
+
+Copy `.env.example` → `.env`. **Chat titles/names are free-form and ignored for routing — only numeric Telegram IDs matter.**
+
+### Required for the rewrite (Compose / `python -m yuko.main`)
+
+| Variable | Purpose |
+|---|---|
+| `BOT_TOKEN` | Telegram bot token |
+| `OPENAI_API_KEY` | OpenAI API key |
+| `ADMIN_IDS` | Comma-separated Telegram **user** IDs (admins) |
+| `MODERATION_CHAT_ID` | Numeric chat ID for `/report` cases |
+| `MAINTENANCE_CHAT_ID` | Numeric chat ID for maintenance notices |
+| `ALARM_CHAT_ID` | Numeric chat ID for alarm / membership notices |
+
+### Optional
+
+| Variable | Purpose |
+|---|---|
+| `FEEDBACK_CHAT_ID` | `/idea` destination; defaults to `MAINTENANCE_CHAT_ID` |
+| `CHAT_MODEL` / `CLASSIFY_MODEL` / `TRANSLATE_MODEL` / `EMBEDDING_MODEL` | Model overrides (defaults: `gpt-4o-mini`, `text-embedding-3-small`) |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | Compose Postgres credentials (default `yuko`); keep in sync if changed |
+| `STICKER_CATALOG_OVERRIDE` | Optional path to a sticker catalog JSON |
+| `IMPORT_ORIGIN_CHAT_ID` / `IMPORT_SOURCE_PATH` | One-shot SQLite→Postgres importer |
+
+`DATABASE_URL` is set by Compose to the in-stack Postgres. Set it yourself only for host-side rewrite runs, pytest, or the importer (example in `.env.example`).
+
+Find a user ID by forwarding a message to [@userinfobot](https://t.me/userinfobot). For a group/channel ID, use a bot that reports chat IDs or check Telegram client APIs — the title string alone is not enough.
+
+Missing required rewrite settings fail startup (validated in `yuko.settings.ConfigLoader`).
+
+---
+
+## Install / dependency source of truth
+
+| File | Role |
+|---|---|
+| **`pyproject.toml`** | Source of truth for project metadata and dependency ranges (`requires-python = ">=3.13,<3.14"`). There is no `project.toml`. |
+| **`requirements.txt`** | Pinned lockfile from `pip-compile pyproject.toml -o requirements.txt`. **Docker and CI install from this file.** |
 
 ```bash
-python main.py
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt          # runtime (matches Docker/CI)
+pip install -r requirements.txt && pip install pytest pytest-asyncio   # tests
+# optional editable/dev extras when the setuptools backend allows:
+# pip install -e ".[dev]"
 ```
 
-Yuko will print `Yuko is online 🌸` and start polling Telegram.
-
-The rewrite stays beside this process. Start it only when Postgres settings are present:
+Refresh the lockfile after changing `pyproject.toml`:
 
 ```bash
+pip install pip-tools
+pip-compile pyproject.toml -o requirements.txt
+```
+
+---
+
+## Host-side rewrite (without Compose)
+
+You need Postgres reachable at `DATABASE_URL`, plus the required env vars above.
+
+```bash
+pip install -r requirements.txt
 python -m yuko.main
 ```
 
-Copy the current SQLite history into Postgres once, before the rewrite takes over. Set `IMPORT_ORIGIN_CHAT_ID` to the café chat where old warns were recorded. The source may be `data/yuko.db` or a JSON export of the same tables. A second run leaves the imported rows unchanged.
+One-shot import from the old SQLite DB (optional, before cutover):
 
 ```bash
 python -m yuko.importer data/yuko.db
@@ -86,231 +119,73 @@ python -m yuko.importer data/yuko.db
 
 ---
 
-## Project structure
+## Legacy SQLite bot (still in tree)
+
+Until cutover, the pre-rewrite process remains:
+
+- Entrypoint: `python main.py` (LangGraph + SQLite under `data/yuko.db`)
+- Image default `CMD` is still `python main.py`; **Compose overrides** it to `python -m yuko.main`
+- Covered by `tests/test_*.py` and still copied into the Docker image
+
+Prefer Compose + `yuko/` for new work. Do not remove the legacy tree while Dockerfile `CMD`, CI tests, or production still depend on it.
+
+---
+
+## Tests
+
+```bash
+pip install -r requirements.txt
+pip install pytest pytest-asyncio
+# Repo/migration tests need Postgres, e.g.:
+export DATABASE_URL=postgresql+asyncpg://yuko:yuko@localhost:5432/yuko_test
+export BOT_TOKEN=dummy OPENAI_API_KEY=sk-dummy
+pytest -q
+# or: make test   # expects .venv/bin/pytest
+```
+
+CI (`.github/workflows/ci.yml`) uses Python 3.13, installs `requirements.txt`, and runs pytest against a Postgres 16 service.
+
+---
+
+## Project layout (short)
 
 ```
 anime_bot/
-├── main.py               # entry point, initializes the SQLite DB on startup
-├── config.py             # env-driven tokens, admin IDs, rate limits, sticker IDs
-├── persona.py            # system prompt builder (persona + vibe + long-term memories)
-├── pyproject.toml        # project metadata and dependencies
-├── .env                  # secrets (never commit this)
-├── agent/                # LangGraph agent: routes, gates, and answers every message
-│   ├── graph.py          # builds and compiles the StateGraph
-│   ├── state.py          # AgentState TypedDict passed between nodes
-│   ├── runtime_state.py  # in-memory sticker/reply cooldown trackers
-│   ├── text_utils.py     # trigger keywords, message/media text extraction
-│   ├── telegram_media.py # photo/video download helpers
-│   └── nodes/            # moderate → gate → recall → vibe → route_intent → tools → respond → persist
-├── handlers/
-│   ├── commands.py       # /start /menu /news /search /dontreadme /readmeplease /idea /report /privacy
-│   ├── admin.py          # /menu_add /menu_remove /menu_price /menu_show_admin + report actions
-│   └── messages.py       # thin Telegram plumbing — delegates to agent/graph.py
-├── services/
-│   ├── db.py             # SQLite schema + connection helper (data/yuko.db)
-│   ├── coffee.py / coffee_data.py       # menu (DB-backed) + static pairings/extras
-│   ├── moderation.py / moderation_data.py  # blocklist/warns (DB-backed) + lemma matching
-│   ├── memory.py         # facts, chat history and group log (DB-backed)
-│   ├── vector_memory.py  # OpenAI embeddings + cosine-similarity long-term recall
-│   ├── video.py          # ffmpeg keyframe extraction for video understanding
-│   ├── anime.py          # Jikan API fetcher for anime search/airing shows
-│   ├── web_search.py     # DuckDuckGo web search
-│   └── users.py          # opt-out state (DB-backed)
-└── tests/                # pytest suite for db, memory, moderation, gate/routing
+├── pyproject.toml          # dependency ranges (source of truth)
+├── requirements.txt        # pinned install for Docker/CI
+├── docker-compose.yml      # rewrite bot + Postgres 16
+├── Dockerfile              # default CMD = legacy main.py; Compose overrides
+├── docs/architecture.md    # product intent, stack, boundaries (for humans + LLMs)
+├── yuko/                   # rewrite: settings, domain, repos, services, telegram, agents
+├── main.py                 # legacy SQLite bot entry
+├── agent/ handlers/ services/  # legacy LangGraph + SQLite stack
+└── tests/                  # legacy tests + tests/yuko/
 ```
 
 ---
 
-## User commands
+## Commands (product)
 
 | Command | Description |
 |---|---|
-| `/start` | Intro message + your Telegram ID |
-| `/help` | Full explanation of what Yuko can do |
-| `/menu` | Full menu with prices |
-| `/news` | Currently airing anime (via Jikan API) |
-| `/search <query>` | Web search (current info/news with sources) |
-| `/dontreadme` | Opt out — Yuko ignores your messages |
-| `/readmeplease` | Opt back in |
-| `/idea <text>` | Send feedback or an idea to the café team |
-| `/privacy` | Privacy policy — what is collected and how to opt out |
+| `/start` | Intro + your Telegram ID |
+| `/help` | What Yuko can do |
+| `/menu` | Café menu |
+| `/news` | Currently airing anime (Jikan) |
+| `/search <query>` | Web search with sources |
+| `/dontreadme` / `/readmeplease` | Privacy opt-out / opt-in |
+| `/idea <text>` | Feedback to the café team |
+| `/privacy` | Privacy policy |
+| `/report` | Report a message for moderation |
 
-## Admin commands
-
-> Only users listed in `ADMIN_IDS` can use these.
-
-| Command | Format | Example |
-|---|---|---|
-| Add item | `/menu_add section \| Name \| price \| desc` | `/menu_add cold \| Iced Raf \| 115 \| Cream espresso, chilled` |
-| Remove item | `/menu_remove section \| Name` | `/menu_remove coffee \| Hot Milk` |
-| Update price | `/menu_price section \| Name \| new_price` | `/menu_price coffee \| Espresso \| 55` |
-| View full menu | `/menu_show_admin` | — |
-
-Sections: `coffee` · `tea` · `cold`
+Admin menu CRUD (`/menu_add`, `/menu_remove`, `/menu_price`, …) is limited to `ADMIN_IDS`.
 
 ---
 
-## Production deployment
+## Deeper docs
 
-There are two practical options depending on your setup.
-
----
-
-### Option A — systemd on a Linux VPS (simplest)
-
-Best if you have a cheap VPS (Hetzner, DigitalOcean, etc.) and don't need containers.
-
-**1. Copy files to the server**
-
-```bash
-scp -r anime_bot ubuntu@your-server-ip:/home/ubuntu/
-```
-
-**2. Set up the environment**
-
-```bash
-ssh ubuntu@your-server-ip
-cd anime_bot
-sudo apt-get update && sudo apt-get install -y ffmpeg
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt   # generated by pip-compile, see below
-cp .env.example .env              # fill in BOT_TOKEN, OPENAI_API_KEY, ADMIN_IDS, etc.
-```
-
-**3. Create `/etc/systemd/system/yuko.service`**
-
-```ini
-[Unit]
-Description=Yuko Telegram Bot
-After=network.target
-
-[Service]
-User=ubuntu
-WorkingDirectory=/home/ubuntu/anime_bot
-EnvironmentFile=/home/ubuntu/anime_bot/.env
-ExecStart=/home/ubuntu/anime_bot/.venv/bin/python main.py
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-```
-
-**4. Enable and start**
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable yuko
-sudo systemctl start yuko
-sudo systemctl status yuko
-```
-
-**View logs:**
-
-```bash
-journalctl -u yuko -f
-```
-
-**Deploy an update:**
-
-```bash
-git pull          # or scp new files
-sudo systemctl restart yuko
-```
-
----
-
-### Option B — Docker Compose (bot + Postgres)
-
-`Dockerfile` and `docker-compose.yml` run the **Yuko rewrite** (`python -m yuko.main`)
-together with **Postgres 16**. The bot image defaults to Docker Hub
-`oleksandrtretiak/anime-bot`; local builds still work via `build: .`.
-
-Postgres data lives in the `postgres_data` named volume. Postgres is **not**
-published to the host (the bot uses hostname `postgres` on the compose network).
-`./data` is still mounted for the SQLite importer source and local files.
-
-**Required env vars** (copy `.env.example` → `.env`):
-
-| Variable | Notes |
-|---|---|
-| `BOT_TOKEN` | Telegram bot token |
-| `OPENAI_API_KEY` | OpenAI key |
-| `ADMIN_IDS` | Comma-separated Telegram user ids |
-| `MODERATION_CHAT_ID` | Moderation / report chat |
-| `MAINTENANCE_CHAT_ID` | Maintenance notices |
-| `ALARM_CHAT_ID` | Alarm / membership notices |
-| `FEEDBACK_CHAT_ID` | Optional; defaults to `MAINTENANCE_CHAT_ID` |
-
-Compose sets `DATABASE_URL` to the `postgres` service automatically. Optional
-`POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` (defaults `yuko`) must
-stay in sync if you change them.
-
-#### B1) Local build and start
-
-```bash
-cp .env.example .env   # fill in the required vars above
-docker compose up -d --build
-docker compose logs -f yuko
-```
-
-**Stop** (keeps the Postgres volume):
-
-```bash
-docker compose down
-```
-
-#### B2) Pull Hub image on a server
-
-Compose already names `oleksandrtretiak/anime-bot:latest`. On the server:
-
-```bash
-cp .env.example .env   # fill secrets on the server only
-docker compose pull
-docker compose up -d
-docker compose logs -f yuko
-```
-
-Or: `make deploy`. Keep `.env` only on the server. Do not commit secrets.
-
----
-
-### Locking dependencies before deploy
-
-Always compile a pinned lockfile before deploying so the server installs exact versions:
-
-```bash
-pip install pip-tools
-pip-compile pyproject.toml -o requirements.txt
-```
-
-Commit `requirements.txt`. To update later:
-
-```bash
-pip-compile --upgrade pyproject.toml -o requirements.txt
-```
-
----
-
-## Notes
-
-- All persistent state (menu, blocklist, warns, opt-outs, per-user facts/history, group chat
-  log, and long-term memory embeddings) lives in `data/yuko.db` (SQLite), created automatically
-  on first run with default menu/blocklist seeded.
-- To add stickers: forward a sticker to [@idstickerbot](https://t.me/idstickerbot) to get its file ID, then add it to `STICKERS` in `config.py`.
-- Jikan API is free with no key required (~3 req/sec rate limit).
-- Video understanding (frame extraction) requires `ffmpeg` on PATH; clips over 15MB or 45s are
-  skipped to bound cost/latency — see `services/video.py`.
-
-## Running tests
-
-```bash
-pip install -e ".[dev]"
-make test        # or: pytest
-```
-
-Repository and migration tests for the `yuko` package need Postgres. Set
-`DATABASE_URL` to a Postgres database, for example
-`postgresql+asyncpg://yuko:yuko@localhost:5432/yuko_test`. The current bot
-still starts with `python main.py`.
+- [`docs/architecture.md`](docs/architecture.md) — rewrite intent, stack defaults, module boundaries
+- [`AGENTS.md`](AGENTS.md) — short pointer for coding agents
+- `.env.example` — full env template with comments
+- `yuko/settings.py` — validated settings and `ConfigLoader`
+- `docker-compose.yml` — bot + Postgres wiring
