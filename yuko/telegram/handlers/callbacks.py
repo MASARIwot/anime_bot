@@ -7,10 +7,11 @@ import logging
 from aiogram import Bot, Router
 from aiogram.types import CallbackQuery
 
+from yuko.repositories.ops import OpsRepository
 from yuko.services.callbacks import CallbackService
-from yuko.telegram.context import BotIdentity
-from yuko.telegram.presenters.keyboards import markup_for
+from yuko.telegram.context import BotIdentity, thread_id_of
 from yuko.telegram.presenters.escaping import prepared_text
+from yuko.telegram.presenters.keyboards import markup_for
 
 logger = logging.getLogger(__name__)
 
@@ -23,11 +24,22 @@ async def handle_callback(
     bot: Bot,
     callbacks: CallbackService,
     bot_identity: BotIdentity,
+    ops: OpsRepository | None = None,
 ) -> None:
     if query.from_user is None:
         await query.answer()
         return
-    outcome = await callbacks.handle(query.data, query.from_user.id)
+    chat_id = query.message.chat.id if query.message is not None else None
+    thread_id = 0
+    if query.message is not None:
+        thread_id = thread_id_of(query.message)
+    outcome = await callbacks.handle(
+        query.data,
+        query.from_user.id,
+        language_code=query.from_user.language_code,
+        chat_id=chat_id,
+        thread_id=thread_id,
+    )
     try:
         await query.answer(outcome.toast or None, show_alert=outcome.alert)
     except Exception:
@@ -42,8 +54,59 @@ async def handle_callback(
                 await query.message.answer(body, reply_markup=markup)
             except Exception:
                 logger.warning("Callback edit failed")
+    if query.message is not None and (outcome.photo_url or outcome.photo_file_id or outcome.post is not None):
+        await _post_detail(query, bot, outcome, ops)
     for copy in outcome.copies_to_delete:
         try:
             await bot.delete_message(copy.chat_id, copy.message_id)
         except Exception:
             logger.info("Could not delete a stored Telegram copy")
+
+
+async def _post_detail(query: CallbackQuery, bot: Bot, outcome, ops: OpsRepository | None) -> None:
+    message = query.message
+    if message is None:
+        return
+    thread_id = thread_id_of(message) or None
+    kwargs: dict = {}
+    if thread_id:
+        kwargs["message_thread_id"] = thread_id
+    if outcome.photo_url or outcome.photo_file_id:
+        photo = outcome.photo_file_id or outcome.photo_url
+        if outcome.photo_file_id is None and outcome.cache_key and ops is not None:
+            cached = await ops.get_media(outcome.cache_key)
+            if cached is not None:
+                photo = cached.file_id
+        caption = (outcome.photo_caption or "")[:1024]
+        try:
+            sent = await message.answer_photo(photo, caption=caption, **kwargs)
+            if (
+                ops is not None
+                and outcome.cache_key
+                and sent is not None
+                and getattr(sent, "photo", None)
+            ):
+                await ops.put_media(outcome.cache_key, sent.photo[-1].file_id)
+        except Exception:
+            logger.warning("Anime poster send failed")
+            try:
+                await message.answer(caption or "", **kwargs)
+            except Exception:
+                logger.warning("Anime detail send failed")
+        if outcome.follow_up:
+            try:
+                await message.answer(outcome.follow_up, **kwargs)
+            except Exception:
+                logger.warning("Anime detail overflow send failed")
+        return
+    if outcome.post is not None:
+        body = prepared_text(outcome.post.text, already_html=outcome.post.html)
+        try:
+            await message.answer(body, reply_markup=markup_for(outcome.post), **kwargs)
+        except Exception:
+            logger.warning("Callback post failed")
+        if outcome.follow_up:
+            try:
+                await message.answer(outcome.follow_up, **kwargs)
+            except Exception:
+                logger.warning("Callback follow-up failed")

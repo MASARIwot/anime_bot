@@ -10,6 +10,8 @@ from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.repositories.users import UserRepository
 from yuko.services.language import choose_language
 from yuko.services.memory import MemoryService
+from yuko.services.menu import MenuService
+from yuko.services.picker import AnimePickerService
 from yuko.services.privacy import PrivacyService
 
 
@@ -32,22 +34,43 @@ class CallbackService:
         memory: MemoryService,
         privacy: PrivacyService,
         users: UserRepository,
+        menu: MenuService | None = None,
+        picker: AnimePickerService | None = None,
     ) -> None:
         self._pending = pending
         self._memory = memory
         self._privacy = privacy
         self._users = users
+        self._menu = menu
+        self._picker = picker
 
-    async def _language(self, user_id: int, payload_language: str | None) -> str:
-        if payload_language in {"uk", "en"}:
-            user = await self._users.get(user_id)
-            if user and user.preferred_language in {"uk", "en"} and payload_language:
-                return payload_language
-            return payload_language
+    async def _language(
+        self,
+        user_id: int,
+        payload_language: str | None,
+        language_code: str | None = None,
+        *,
+        prefer_payload: bool = False,
+    ) -> str:
         user = await self._users.get(user_id)
-        return choose_language("", preferred=user.preferred_language if user else None, language_code=None)
+        preferred = user.preferred_language if user else None
+        if prefer_payload and payload_language in {"uk", "en"}:
+            return payload_language
+        if preferred in {"uk", "en"}:
+            return preferred
+        if payload_language in {"uk", "en"} and not language_code:
+            return payload_language
+        return choose_language("", preferred=preferred, language_code=language_code)
 
-    async def handle(self, data: str | None, actor_id: int) -> CallbackOutcome:
+    async def handle(
+        self,
+        data: str | None,
+        actor_id: int,
+        *,
+        language_code: str | None = None,
+        chat_id: int | None = None,
+        thread_id: int = 0,
+    ) -> CallbackOutcome:
         parsed = parse_callback(data)
         if parsed is None:
             return CallbackOutcome()
@@ -55,7 +78,12 @@ class CallbackService:
         action = await self._pending.get(token)
         language = "uk"
         if action is not None:
-            language = await self._language(actor_id, str(action.payload.get("language") or "") or None)
+            language = await self._language(
+                actor_id,
+                str(action.payload.get("language") or "") or None,
+                language_code,
+                prefer_payload=action.kind == "menu_action",
+            )
         strings = catalog(language)
         if action is None:
             return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
@@ -63,6 +91,11 @@ class CallbackService:
             return CallbackOutcome(toast=strings.CALLBACK_NOT_YOURS, alert=True)
         if action.consumed_at is not None or action.expires_at <= datetime.now(timezone.utc):
             return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
+        if chat_id is not None and action.chat_id != chat_id:
+            return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
+
+        if action.owner_user_id is None:
+            return await self._public(action, verb, actor_id, language, chat_id, thread_id)
 
         consumed = await self._pending.consume_if_owner(token, actor_id)
         if consumed is None:
@@ -92,6 +125,31 @@ class CallbackService:
             return CallbackOutcome(edit=screen, changed=True)
         if consumed.kind == "settings_action":
             return await self._settings(payload, actor_id, language, verb)
+        return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
+
+    async def _public(
+        self,
+        action,
+        verb: str,
+        actor_id: int,
+        language: str,
+        chat_id: int | None,
+        thread_id: int,
+    ) -> CallbackOutcome:
+        strings = catalog(language)
+        where_chat = chat_id if chat_id is not None else action.chat_id
+        where_thread = thread_id if thread_id else action.thread_id
+        if action.kind == "pick" and verb == "pick" and self._picker is not None:
+            return await self._picker.choose(
+                action.payload,
+                language=language,
+                user_id=actor_id,
+                chat_id=where_chat,
+                thread_id=where_thread,
+            )
+        if action.kind == "menu_action" and verb == "open" and self._menu is not None:
+            menu_language = str(action.payload.get("language") or language)
+            return await self._menu.open(action.payload | {"language": menu_language}, where_chat, where_thread)
         return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
 
     async def _settings(self, payload: dict, actor_id: int, language: str, verb: str) -> CallbackOutcome:

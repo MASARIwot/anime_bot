@@ -1,0 +1,96 @@
+"""Menu administration. Allowed only for configured admin ids."""
+
+from __future__ import annotations
+
+from aiogram import Router
+from aiogram.filters import Command, CommandObject
+from aiogram.types import Message
+
+from yuko.services.commands import CommandService
+from yuko.services.menu import MenuService
+from yuko.telegram.context import BotIdentity, command_target
+
+router = Router()
+
+
+def _aimed_elsewhere(message: Message, bot: BotIdentity) -> bool:
+    _, target = command_target(message.text or "")
+    if not target:
+        return False
+    return target != (bot.username or "").lower()
+
+
+async def _language(commands: CommandService, message: Message) -> str:
+    user = message.from_user
+    return await commands.language_for(
+        user.id if user else 0,
+        message.text or "",
+        user.language_code if user else None,
+    )
+
+
+@router.message(Command("menu_add"))
+async def menu_add(
+    message: Message,
+    command: CommandObject,
+    commands: CommandService,
+    menu_board: MenuService,
+    bot_identity: BotIdentity,
+) -> None:
+    if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
+        return
+    language = await _language(commands, message)
+    reply = await menu_board.admin_add(message.from_user.id, command.args or "", language)
+    if reply is None:
+        return
+    await message.reply(reply)
+
+
+@router.message(Command("menu_remove"))
+async def menu_remove(
+    message: Message,
+    command: CommandObject,
+    commands: CommandService,
+    menu_board: MenuService,
+    bot_identity: BotIdentity,
+) -> None:
+    if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
+        return
+    language = await _language(commands, message)
+    reply = await menu_board.admin_remove(message.from_user.id, command.args or "", language)
+    if reply is None:
+        return
+    await message.reply(reply)
+
+
+@router.message(Command("menu_price"))
+async def menu_price(
+    message: Message,
+    command: CommandObject,
+    commands: CommandService,
+    menu_board: MenuService,
+    bot_identity: BotIdentity,
+) -> None:
+    if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
+        return
+    language = await _language(commands, message)
+    reply = await menu_board.admin_price(message.from_user.id, command.args or "", language)
+    if reply is None:
+        return
+    await message.reply(reply)
+
+
+@router.message(Command("menu_show_admin"))
+async def menu_show_admin(
+    message: Message,
+    commands: CommandService,
+    menu_board: MenuService,
+    bot_identity: BotIdentity,
+) -> None:
+    if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
+        return
+    language = await _language(commands, message)
+    reply = await menu_board.admin_show(message.from_user.id, language)
+    if reply is None:
+        return
+    await message.reply(reply)

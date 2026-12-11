@@ -175,11 +175,14 @@ async def send_turn_result(
             if not outgoing.text:
                 continue
             body = prepared_text(outgoing.text, already_html=outgoing.html)
+            reply_kwargs = dict(send_kwargs)
+            if result.screen is not None:
+                reply_kwargs["reply_markup"] = markup_for(result.screen, bot_username=bot_username)
             try:
                 sent = await message.reply(
                     body,
                     disable_web_page_preview=outgoing.disable_preview,
-                    **send_kwargs,
+                    **reply_kwargs,
                 )
             except Exception:
                 logger.warning("Reply send failed for chat %s", message.chat.id)

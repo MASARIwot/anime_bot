@@ -6,7 +6,10 @@ from dataclasses import dataclass
 
 from aiogram.types import Message
 
+from dataclasses import replace
+
 from yuko.domain.turn import Mention, TurnRequest
+from yuko.telegram.media import PreparedMedia
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +26,9 @@ def _media_marker(message: Message) -> tuple[str, str | None]:
     if message.animation:
         return "[animation]", "animation"
     if message.document:
+        mime = message.document.mime_type or ""
+        if mime.startswith("image/"):
+            return "[photo]", "photo"
         return "[document]", "document"
     if message.audio:
         return "[audio]", "audio"
@@ -109,6 +115,19 @@ def turn_request_from_message(
         bot_id=bot.id,
         bot_username=bot.username,
         media_mime=media_mime,
+    )
+
+
+def apply_prepared_media(request: TurnRequest, prepared: PreparedMedia) -> TurnRequest:
+    if prepared.kind is None:
+        return request
+    return replace(
+        request,
+        media_kind=prepared.kind,
+        media_bytes=prepared.data,
+        media_bytes_list=prepared.frames,
+        media_mime=prepared.mime or request.media_mime,
+        media_marker=request.media_marker or ("[photo]" if prepared.kind == "photo" else "[video]"),
     )
 
 

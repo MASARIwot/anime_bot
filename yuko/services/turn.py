@@ -14,7 +14,7 @@ from yuko.agents.intent import IntentClassifier, IntentResult
 from yuko.agents.reply import ReplyGenerator
 from yuko.agents.vibe import VibeClassifier
 from yuko.domain.turn import OutgoingMessage, ReplyDraft, TurnRequest, TurnResult
-from yuko.domain.view import ConfirmationPrompt
+from yuko.domain.view import ConfirmationPrompt, Screen
 from yuko.i18n import catalog
 from yuko.integrations.anime import AnimeLookup
 from yuko.integrations.web_search import WebSearch, normalize_query
@@ -115,6 +115,8 @@ class _TurnState:
     draft: ReplyDraft | None = None
     preferred_language: str | None = None
     confirmations: tuple[ConfirmationPrompt, ...] = ()
+    airing_shows: list[dict] = field(default_factory=list)
+    picker_screen: Screen | None = None
 
 
 class ChatTurnLock:
@@ -190,6 +192,7 @@ class TurnService:
         nudge_cooldown: NudgeCooldown | None = None,
         reply_clock: ReplyClock | None = None,
         locks: ChatTurnLock | None = None,
+        picker: object | None = None,
     ) -> None:
         self._messages = messages
         self._users = users
@@ -209,6 +212,7 @@ class TurnService:
         self._nudges = nudge_cooldown or NudgeCooldown()
         self._clock = reply_clock or ReplyClock()
         self._locks = locks or ChatTurnLock()
+        self._picker = picker
 
     async def handle(self, request: TurnRequest) -> TurnResult:
         lock = await self._locks.lock_for(request.chat_id)
@@ -427,11 +431,19 @@ class TurnService:
             if state.intent == "anime_airing" and self._anime is not None:
                 shows = await self._anime.currently_airing(limit=8)
                 if shows:
+                    state.airing_shows = list(shows)
                     lines = [f"[Live currently-airing anime from Jikan API, {today}:]"]
                     for show in shows:
                         lines.append(f"• {show.get('title')} — {show.get('score')} | {show.get('synopsis')}")
                     state.tool_context = "\n".join(lines)
                     state.anime_context = state.tool_context
+                    if self._picker is not None:
+                        state.picker_screen = await self._picker.airing_screen(
+                            shows,
+                            language=state.language,
+                            chat_id=state.request.chat_id,
+                            thread_id=state.request.thread_id,
+                        )
             elif state.intent == "anime_search" and state.query and self._anime is not None:
                 anime = await self._anime.search(state.query)
                 if anime:
@@ -465,7 +477,9 @@ class TurnService:
                 images = state.request.media_bytes_list
             elif state.request.media_bytes:
                 images = (state.request.media_bytes,)
-            if state.intent == "vision":
+            if not images:
+                user_text += "\n\n[Media could not be prepared. Answer from the caption and say the picture was unavailable.]"
+            elif state.intent == "vision":
                 user_text += "\n\n[User asked about an image. Analyze the image when bytes are present.]"
             else:
                 user_text += "\n\n[User asked about a short video. Analyze the frames when bytes are present.]"
@@ -524,6 +538,7 @@ class TurnService:
             (OutgoingMessage(text=draft.text, sticker_mood=mood),),
             sticker_mood=mood,
             poster_title=poster_title,
+            screen=state.picker_screen,
         )
 
     async def record_sent_reply(

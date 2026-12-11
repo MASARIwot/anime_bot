@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from yuko.agents.intent import PydanticIntentAgent
 from yuko.agents.reply import PydanticReplyAgent
 from yuko.agents.sensitivity import PydanticSensitivityAgent
+from yuko.agents.translate import PydanticTranslateAgent
 from yuko.agents.vibe import PydanticVibeAgent
 from yuko.integrations.anime import JikanClient
 from yuko.integrations.models import ModelClient
@@ -32,7 +33,9 @@ from yuko.repositories.users import PostgresUserRepository
 from yuko.services.callbacks import CallbackService
 from yuko.services.commands import CommandService
 from yuko.services.memory import MemoryService
+from yuko.services.menu import MenuService
 from yuko.services.menu_seed import seed_menu_if_empty
+from yuko.services.picker import AnimePickerService
 from yuko.services.persona import PersonaBuilder
 from yuko.services.privacy import PrivacyService
 from yuko.services.recall import RecallService
@@ -40,7 +43,7 @@ from yuko.services.stickers import StickerCatalog, StickerCooldown
 from yuko.services.turn import TurnService
 from yuko.settings import ConfigLoader
 from yuko.telegram.context import BotIdentity
-from yuko.telegram.handlers import callbacks, commands, messages
+from yuko.telegram.handlers import admin, callbacks, commands, messages
 from yuko.telegram.middleware import IdentityMiddleware
 
 
@@ -61,6 +64,9 @@ class RewriteRuntime:
     chats: PostgresChatRepository
     users: PostgresUserRepository
     identity: BotIdentity
+    menu_board: MenuService
+    picker: AnimePickerService
+    ops: PostgresOpsRepository
 
 
 class _Embedder:
@@ -111,6 +117,8 @@ async def build_runtime(
     recall = RecallService(messages_repo, facts, summaries, users)
     memory = MemoryService(facts, pending, PydanticSensitivityAgent(models), chats)
     persona = PersonaBuilder(rules, menu, stickers)
+    picker = AnimePickerService(pending, anime, PydanticTranslateAgent(models), messages_repo)
+    menu_board = MenuService(menu, pending, config)
     turns = TurnService(
         messages=messages_repo,
         users=users,
@@ -127,6 +135,7 @@ async def build_runtime(
         anime=anime,
         web=web,
         embedder=_Embedder(models),
+        picker=picker,
     )
     commands_service = CommandService(
         users=users,
@@ -139,7 +148,7 @@ async def build_runtime(
         config=config,
         privacy_service=privacy,
     )
-    callback_service = CallbackService(pending, memory, privacy, users)
+    callback_service = CallbackService(pending, memory, privacy, users, menu=menu_board, picker=picker)
     return RewriteRuntime(
         config=config,
         engine=engine,
@@ -156,6 +165,9 @@ async def build_runtime(
         chats=chats,
         users=users,
         identity=identity or BotIdentity(id=0, username=""),
+        menu_board=menu_board,
+        picker=picker,
+        ops=ops,
     )
 
 
@@ -170,8 +182,13 @@ def build_dispatcher(runtime: RewriteRuntime) -> Dispatcher:
     dispatcher["sticker_cooldown"] = runtime.sticker_cooldown
     dispatcher["bot_identity"] = runtime.identity
     dispatcher["anime"] = runtime.anime
+    dispatcher["menu_board"] = runtime.menu_board
+    dispatcher["picker"] = runtime.picker
+    dispatcher["ops"] = runtime.ops
+    dispatcher["config"] = runtime.config
     dispatcher.message.middleware(IdentityMiddleware(runtime.chats, runtime.users))
     dispatcher.include_router(commands.router)
+    dispatcher.include_router(admin.router)
     dispatcher.include_router(callbacks.router)
     dispatcher.include_router(messages.router)
     return dispatcher
