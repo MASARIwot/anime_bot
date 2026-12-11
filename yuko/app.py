@@ -1,0 +1,178 @@
+"""Wire repositories, services, and Telegram handlers for the rewrite."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from aiogram import Bot, Dispatcher
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from aiogram.types import BotCommand, BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+from yuko.agents.intent import PydanticIntentAgent
+from yuko.agents.reply import PydanticReplyAgent
+from yuko.agents.sensitivity import PydanticSensitivityAgent
+from yuko.agents.vibe import PydanticVibeAgent
+from yuko.integrations.anime import JikanClient
+from yuko.integrations.models import ModelClient
+from yuko.integrations.web_search import DuckDuckGoSearch
+from yuko.repositories.chats import PostgresChatRepository
+from yuko.repositories.facts import PostgresFactRepository
+from yuko.repositories.menu import PostgresMenuRepository
+from yuko.repositories.messages import PostgresMessageRepository
+from yuko.repositories.moderation import PostgresModerationRepository
+from yuko.repositories.ops import PostgresOpsRepository
+from yuko.repositories.pending_actions import PostgresPendingActionRepository
+from yuko.repositories.prompt_rules import PostgresPromptRuleRepository
+from yuko.repositories.summaries import PostgresSummaryRepository
+from yuko.repositories.users import PostgresUserRepository
+from yuko.services.commands import CommandService
+from yuko.services.memory import MemoryService
+from yuko.services.menu_seed import seed_menu_if_empty
+from yuko.services.persona import PersonaBuilder
+from yuko.services.privacy import PrivacyService
+from yuko.services.recall import RecallService
+from yuko.services.stickers import StickerCatalog, StickerCooldown
+from yuko.services.turn import TurnService
+from yuko.settings import Settings
+from yuko.telegram.context import BotIdentity
+from yuko.telegram.handlers import commands, messages
+from yuko.telegram.middleware import IdentityMiddleware
+
+
+@dataclass
+class RewriteRuntime:
+    settings: Settings
+    engine: AsyncEngine
+    sessions: async_sessionmaker[AsyncSession]
+    models: ModelClient
+    turns: TurnService
+    commands: CommandService
+    stickers: StickerCatalog
+    sticker_cooldown: StickerCooldown
+    anime: JikanClient
+    chats: PostgresChatRepository
+    users: PostgresUserRepository
+    identity: BotIdentity
+
+
+class _Embedder:
+    def __init__(self, models: ModelClient) -> None:
+        self._models = models
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        return await self._models.embed(texts)
+
+
+async def build_runtime(
+    settings: Settings,
+    engine: AsyncEngine,
+    sessions: async_sessionmaker[AsyncSession],
+    models: ModelClient,
+    *,
+    identity: BotIdentity | None = None,
+) -> RewriteRuntime:
+    chats = PostgresChatRepository(sessions)
+    users = PostgresUserRepository(sessions)
+    messages_repo = PostgresMessageRepository(sessions)
+    facts = PostgresFactRepository(sessions)
+    summaries = PostgresSummaryRepository(sessions)
+    pending = PostgresPendingActionRepository(sessions)
+    moderation = PostgresModerationRepository(sessions)
+    menu = PostgresMenuRepository(sessions)
+    ops = PostgresOpsRepository(sessions)
+    rules = PostgresPromptRuleRepository(sessions)
+    await seed_menu_if_empty(menu)
+
+    stickers = StickerCatalog.load(settings.sticker_catalog_override)
+    anime = JikanClient()
+    web = DuckDuckGoSearch()
+    privacy = PrivacyService(users)
+    recall = RecallService(messages_repo, facts, summaries, users)
+    memory = MemoryService(facts, pending, PydanticSensitivityAgent(models))
+    persona = PersonaBuilder(rules, menu, stickers)
+    turns = TurnService(
+        messages=messages_repo,
+        users=users,
+        moderation=moderation,
+        pending=pending,
+        privacy=privacy,
+        recall=recall,
+        memory=memory,
+        persona=persona,
+        stickers=stickers,
+        vibe=PydanticVibeAgent(models),
+        intent=PydanticIntentAgent(models),
+        reply=PydanticReplyAgent(models),
+        anime=anime,
+        web=web,
+        embedder=_Embedder(models),
+    )
+    commands_service = CommandService(
+        users=users,
+        privacy=privacy,
+        menu=menu,
+        ops=ops,
+        moderation=moderation,
+        anime=anime,
+        web=web,
+        feedback_chat_id=settings.feedback_chat_id,
+        moderation_chat_id=settings.moderation_chat_id,
+    )
+    return RewriteRuntime(
+        settings=settings,
+        engine=engine,
+        sessions=sessions,
+        models=models,
+        turns=turns,
+        commands=commands_service,
+        stickers=stickers,
+        sticker_cooldown=StickerCooldown(),
+        anime=anime,
+        chats=chats,
+        users=users,
+        identity=identity or BotIdentity(id=0, username=""),
+    )
+
+
+def build_dispatcher(runtime: RewriteRuntime) -> Dispatcher:
+    dispatcher = Dispatcher()
+    dispatcher["commands"] = runtime.commands
+    dispatcher["turns"] = runtime.turns
+    dispatcher["stickers"] = runtime.stickers
+    dispatcher["sticker_cooldown"] = runtime.sticker_cooldown
+    dispatcher["bot_identity"] = runtime.identity
+    dispatcher["anime"] = runtime.anime
+    dispatcher.message.middleware(IdentityMiddleware(runtime.chats, runtime.users))
+    dispatcher.include_router(commands.router)
+    dispatcher.include_router(messages.router)
+    return dispatcher
+
+
+async def register_command_scopes(bot: Bot) -> None:
+    private = [
+        BotCommand(command="start", description="Почати / Start"),
+        BotCommand(command="help", description="Допомога / Help"),
+        BotCommand(command="menu", description="Меню / Menu"),
+        BotCommand(command="news", description="Аніме / Anime"),
+        BotCommand(command="search", description="Пошук / Search"),
+        BotCommand(command="privacy", description="Конфіденційність / Privacy"),
+        BotCommand(command="language", description="Мова / Language"),
+        BotCommand(command="idea", description="Ідея / Idea"),
+    ]
+    groups = [
+        BotCommand(command="help", description="Допомога / Help"),
+        BotCommand(command="menu", description="Меню / Menu"),
+        BotCommand(command="news", description="Аніме / Anime"),
+        BotCommand(command="search", description="Пошук / Search"),
+        BotCommand(command="report", description="Скарга / Report"),
+        BotCommand(command="privacy", description="Конфіденційність / Privacy"),
+        BotCommand(command="idea", description="Ідея / Idea"),
+    ]
+    await bot.set_my_commands(private, scope=BotCommandScopeAllPrivateChats())
+    await bot.set_my_commands(groups, scope=BotCommandScopeAllGroupChats())
+
+
+def make_bot(settings: Settings) -> Bot:
+    return Bot(token=settings.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))

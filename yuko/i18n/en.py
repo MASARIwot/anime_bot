@@ -1,0 +1,73 @@
+"""English strings."""
+
+START_PRIVATE = (
+    "Hi. I'm Yuko, the café barista and anime fan.\n"
+    "Ask about the menu, anime, or just talk with me.\n\n"
+    "Send /help to see the commands."
+)
+START_GROUP = "Hi. I'm Yuko. Send /help if you want the command list."
+HELP_PRIVATE = (
+    "<b>What I can do</b>\n\n"
+    "Write to me in this chat and I will answer.\n"
+    "/menu — café menu.\n"
+    "/news — what is airing now.\n"
+    "/search query — search the web.\n"
+    "/privacy — what I store.\n"
+    "/language uk or /language en — reply language when the message is unclear.\n"
+    "/dontreadme — stop reading your messages.\n"
+    "/readmeplease — start reading again.\n"
+    "/idea text — send feedback.\n"
+    "/report — report a message by replying to it."
+)
+HELP_GROUP = (
+    "<b>Group commands</b>\n\n"
+    "/help, /menu, /news, /search, /report, /privacy, /idea\n\n"
+    "Personal commands, including /settings and /memory, are available in the direct chat.\n"
+    "Mention me, reply to my message, or say my name, and I will answer."
+)
+PRIVACY = (
+    "<b>Privacy</b>\n\n"
+    "In groups I read messages because privacy mode is off, so I can follow the conversation. "
+    "If you opted out with /dontreadme, I do not store ordinary messages or send them to the model.\n\n"
+    "I store your name, Telegram ID, chat messages, replies, and facts you share. "
+    "A remembered preference is used only in the chat where it was shared.\n\n"
+    "Messages may be sent to OpenAI to write a reply. "
+    "Data stays in the bot database and is not sold.\n\n"
+    "Raw messages are kept for 30 days, including chats that never reach a summary. "
+    "Summaries, reports, warnings, and feedback stay for 180 days. "
+    "Facts stay until you delete them.\n\n"
+    "/dontreadme stops reading and does not by itself erase earlier data. "
+    "/readmeplease turns reading back on.\n\n"
+    "A report can show the reported message to moderators. "
+    "Deletion cannot remove a copy already delivered to a moderation or feedback chat "
+    "once Telegram no longer lets the bot delete it."
+)
+OPT_OUT = "Understood. I will ignore your messages."
+OPT_IN = "Welcome back. I can see you again."
+IDEA_PROMPT = "Write your idea or feedback after the command:\n<code>/idea your text</code>"
+IDEA_THANKS = "Thank you. Your message was saved."
+LANGUAGE_SET = "Language saved: {language}."
+LANGUAGE_USAGE = "Send /language uk or /language en."
+MENU_EMPTY = "The menu is empty for now."
+MENU_TITLE = "<b>Menu</b>"
+NEWS_EMPTY = "I have no fresh airing data right now. Try again later."
+NEWS_TITLE = "<b>Airing this season</b>"
+SEARCH_USAGE = "Write a search query after the command:\n<code>/search anime news this week</code>"
+SEARCH_EMPTY = "I found nothing clear. Try a different query."
+SEARCH_TITLE = "<b>Results for:</b> {query}"
+REPORT_NEED_REPLY = (
+    "Reply with /report to the message you want to report.\n"
+    "You can add a reason: <code>/report reason</code>"
+)
+REPORT_ACK = "Got it. I am looking into this."
+REPORT_STAFF = (
+    "<b>New report</b>\n\n"
+    "<b>Reporter:</b> {reporter}\n"
+    "<b>Reported:</b> {reported}\n"
+    "<b>Reason:</b> {reason}\n\n"
+    "<b>Message:</b>\n{excerpt}"
+)
+NUDGE = "hey {name}, let's skip that, okay?"
+FALLBACK = "Give me a second, my thoughts wandered. Say that again?"
+WATCH_LATER = "I am not setting up scheduled watches from this message yet. You can just ask."
+PENDING_WAIT = "Please finish the earlier question first."

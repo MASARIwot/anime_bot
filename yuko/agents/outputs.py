@@ -1,0 +1,44 @@
+"""Validated model outputs."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class VibeOutput(BaseModel):
+    vibe: Literal["excited", "chill", "sad", "chaotic", "serious", "playful"] = "chill"
+
+
+class IntentOutput(BaseModel):
+    intent: Literal[
+        "anime_search",
+        "anime_airing",
+        "web_search",
+        "vision",
+        "video",
+        "watch_create",
+        "none",
+    ] = "none"
+    query: str | None = None
+    ambiguous: bool = False
+
+
+class RememberItem(BaseModel):
+    key: str
+    value: str
+    sensitivity: Literal["ordinary", "sensitive", "uncertain"] | None = None
+
+
+class ReplyOutput(BaseModel):
+    text: str = ""
+    sticker: str | None = None
+    remember: list[RememberItem] = Field(default_factory=list)
+    anime_image: str | None = None
+    language: Literal["uk", "en"] = "uk"
+
+
+class SensitivityOutput(BaseModel):
+    sensitivity: Literal["ordinary", "sensitive", "uncertain"] = "uncertain"
+    reason: str = ""

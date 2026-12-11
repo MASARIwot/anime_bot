@@ -1,1 +1,1 @@
-"""External clients used by the rewrite."""
+"""Integration clients constructed once and injected."""

@@ -1,0 +1,66 @@
+from __future__ import annotations
+
+from yuko.domain.turn import TurnRequest
+from yuko.repositories.facts import PostgresFactRepository
+from yuko.repositories.menu import PostgresMenuRepository
+from yuko.repositories.messages import PostgresMessageRepository
+from yuko.repositories.moderation import PostgresModerationRepository
+from yuko.repositories.pending_actions import PostgresPendingActionRepository
+from yuko.repositories.prompt_rules import PostgresPromptRuleRepository
+from yuko.repositories.summaries import PostgresSummaryRepository
+from yuko.repositories.users import PostgresUserRepository
+from yuko.services.memory import MemoryService
+from yuko.services.persona import PersonaBuilder
+from yuko.services.privacy import PrivacyService
+from yuko.services.recall import RecallService
+from yuko.services.stickers import StickerCatalog
+from yuko.services.turn import TurnService
+from tests.yuko.fakes import FakeAnime, FakeEmbedder, FakeIntent, FakeReply, FakeSensitivity, FakeVibe, FakeWeb
+
+
+async def build_turns(sessions, *, reply: FakeReply | None = None, intent: FakeIntent | None = None) -> tuple[TurnService, FakeReply, FakeIntent, FakeVibe]:
+    users = PostgresUserRepository(sessions)
+    messages = PostgresMessageRepository(sessions)
+    facts = PostgresFactRepository(sessions)
+    pending = PostgresPendingActionRepository(sessions)
+    moderation = PostgresModerationRepository(sessions)
+    await moderation.seed_defaults_if_empty()
+    stickers = StickerCatalog.load()
+    reply_agent = reply or FakeReply()
+    intent_agent = intent or FakeIntent()
+    vibe = FakeVibe()
+    turns = TurnService(
+        messages=messages,
+        users=users,
+        moderation=moderation,
+        pending=pending,
+        privacy=PrivacyService(users),
+        recall=RecallService(messages, facts, summaries=PostgresSummaryRepository(sessions), users=users),
+        memory=MemoryService(facts, pending, FakeSensitivity()),
+        persona=PersonaBuilder(PostgresPromptRuleRepository(sessions), PostgresMenuRepository(sessions), stickers),
+        stickers=stickers,
+        vibe=vibe,
+        intent=intent_agent,
+        reply=reply_agent,
+        anime=FakeAnime(),
+        web=FakeWeb(),
+        embedder=FakeEmbedder(),
+    )
+    return turns, reply_agent, intent_agent, vibe
+
+
+def turn(**overrides) -> TurnRequest:
+    base = dict(
+        chat_id=-100,
+        user_id=7,
+        chat_type="supergroup",
+        thread_id=0,
+        text="Юко, привіт",
+        telegram_message_id=10,
+        display_name="Оля",
+        language_code="uk",
+        bot_id=99,
+        bot_username="yuko_bot",
+    )
+    base.update(overrides)
+    return TurnRequest(**base)

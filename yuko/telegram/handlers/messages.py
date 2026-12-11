@@ -1,0 +1,87 @@
+"""Ordinary messages, photos, stickers, and short videos. Registered last."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
+from aiogram import Bot, Router
+from aiogram.enums import ChatAction
+from aiogram.types import Message
+
+from yuko.integrations.anime import AnimeLookup
+from yuko.services.stickers import StickerCatalog, StickerCooldown
+from yuko.services.turn import TurnService
+from yuko.telegram.context import BotIdentity, command_target, turn_request_from_message
+from yuko.telegram.presenters.send import send_turn_result
+
+logger = logging.getLogger(__name__)
+
+router = Router()
+
+
+@asynccontextmanager
+async def typing(bot: Bot, chat_id: int, media_kind: str | None):
+    action = ChatAction.TYPING
+    if media_kind == "photo":
+        action = ChatAction.UPLOAD_PHOTO
+    elif media_kind in {"video", "animation"}:
+        action = ChatAction.UPLOAD_VIDEO
+    stop = asyncio.Event()
+
+    async def keep() -> None:
+        while not stop.is_set():
+            try:
+                await bot.send_chat_action(chat_id, action)
+            except Exception as exc:
+                logger.debug("chat action failed: %s", type(exc).__name__)
+            await asyncio.sleep(4)
+
+    try:
+        await bot.send_chat_action(chat_id, action)
+    except Exception:
+        pass
+    task = asyncio.create_task(keep())
+    try:
+        yield
+    finally:
+        stop.set()
+        task.cancel()
+
+
+@router.message()
+async def handle_message(
+    message: Message,
+    bot: Bot,
+    bot_identity: BotIdentity,
+    turns: TurnService,
+    stickers: StickerCatalog,
+    sticker_cooldown: StickerCooldown,
+    anime: AnimeLookup | None = None,
+) -> None:
+    if message.from_user is None:
+        return
+    if str(message.chat.type) not in {"private", "group", "supergroup"}:
+        return
+    text = message.text or message.caption or ""
+    if text.startswith("/"):
+        # Unknown commands stay ignored. A command aimed at another bot is ignored.
+        _name, target = command_target(text)
+        _ = target
+        return
+
+    request = turn_request_from_message(message, bot=bot_identity)
+    async with typing(bot, message.chat.id, request.media_kind):
+        result = await turns.handle(request)
+
+    lookup = anime.search if anime is not None else None
+    await send_turn_result(
+        bot=bot,
+        message=message,
+        result=result,
+        catalog=stickers,
+        cooldown=sticker_cooldown,
+        turns=turns,
+        poster_lookup=lookup,
+    )

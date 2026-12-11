@@ -70,6 +70,7 @@ class Settings(BaseSettings):
 
     db_pool_size: int = Field(default=5, alias="DB_POOL_SIZE")
     db_max_overflow: int = Field(default=10, alias="DB_MAX_OVERFLOW")
+    sticker_catalog_override: str | None = Field(default=None, alias="STICKER_CATALOG_OVERRIDE")
 
     @field_validator("bot_token", "openai_api_key", mode="before")
     @classmethod
@@ -89,6 +90,13 @@ class Settings(BaseSettings):
         if value is None:
             raise SettingsError("DATABASE_URL is required")
         return normalize_database_url(str(value))
+
+    @field_validator("sticker_catalog_override", mode="before")
+    @classmethod
+    def _optional_path(cls, value: Any) -> Any:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        return value
 
     @field_validator("feedback_chat_id", mode="before")
     @classmethod
