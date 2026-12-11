@@ -2,17 +2,14 @@ import base64
 import json
 import logging
 
-from openai import AsyncOpenAI
-
 from agent.state import AgentState
 from agent.text_utils import is_name_only_ping
-from config import OPENAI_API_KEY
+from config import openai_client
 from persona import build_system_prompt
 from services.memory import load_history
 
 logger = logging.getLogger(__name__)
 
-_client = AsyncOpenAI(api_key=OPENAI_API_KEY)
 MODEL = "gpt-4o-mini"
 
 _EMPTY_RESPONSE = {"text": "", "sticker": None, "remember": None, "anime_image": None}
@@ -107,7 +104,7 @@ async def respond(state: AgentState) -> AgentState:
     ]
 
     try:
-        completion = await _client.chat.completions.create(
+        completion = await openai_client().chat.completions.create(
             model=MODEL,
             messages=messages,
             response_format={"type": "json_object"},

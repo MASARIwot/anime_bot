@@ -5,7 +5,7 @@ from aiogram import Bot
 from aiogram.types import Message
 
 from agent.text_utils import is_image_document
-from config import BOT_TOKEN
+from config import current_config
 
 
 async def download_telegram_file(bot: Bot, file_id: str) -> tuple[bytes, str] | None:
@@ -13,7 +13,7 @@ async def download_telegram_file(bot: Bot, file_id: str) -> tuple[bytes, str] | 
     if not telegram_file.file_path:
         return None
 
-    file_url = f"https://api.telegram.org/file/bot{BOT_TOKEN}/{telegram_file.file_path}"
+    file_url = f"https://api.telegram.org/file/bot{current_config().bot_token}/{telegram_file.file_path}"
     async with aiohttp.ClientSession() as session:
         async with session.get(file_url) as response:
             response.raise_for_status()

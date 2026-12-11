@@ -2,7 +2,7 @@ from aiogram import Bot, Router
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
-from config import ADMIN_IDS
+from config import AppConfig, current_config
 from services.coffee import (
     SECTION_LABELS,
     add_menu_item,
@@ -15,13 +15,14 @@ from services.moderation import add_to_blocklist, add_warn
 router = Router()
 
 
-def is_admin(message: Message) -> bool:
-    return message.from_user.id in ADMIN_IDS
+def is_admin(message: Message, app_config: AppConfig | None = None) -> bool:
+    config = app_config or current_config()
+    return message.from_user.id in config.admin_ids
 
 
 @router.message(Command("menu_add"))
-async def menu_add(message: Message):
-    if not is_admin(message):
+async def menu_add(message: Message, app_config: AppConfig):
+    if not is_admin(message, app_config):
         return
     try:
         _, rest = message.text.split(" ", 1)
@@ -41,8 +42,8 @@ async def menu_add(message: Message):
 
 
 @router.message(Command("menu_remove"))
-async def menu_remove(message: Message):
-    if not is_admin(message):
+async def menu_remove(message: Message, app_config: AppConfig):
+    if not is_admin(message, app_config):
         return
     try:
         _, rest = message.text.split(" ", 1)
@@ -59,8 +60,8 @@ async def menu_remove(message: Message):
 
 
 @router.message(Command("menu_price"))
-async def menu_price(message: Message):
-    if not is_admin(message):
+async def menu_price(message: Message, app_config: AppConfig):
+    if not is_admin(message, app_config):
         return
     try:
         _, rest = message.text.split(" ", 1)
@@ -79,8 +80,8 @@ async def menu_price(message: Message):
 
 
 @router.message(Command("menu_show_admin"))
-async def menu_show_admin(message: Message):
-    if not is_admin(message):
+async def menu_show_admin(message: Message, app_config: AppConfig):
+    if not is_admin(message, app_config):
         return
     await message.reply(await format_menu(), parse_mode="Markdown")
 

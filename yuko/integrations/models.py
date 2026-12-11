@@ -10,7 +10,7 @@ from openai import AsyncOpenAI
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
-from yuko.settings import Settings
+from yuko.settings import ConfigLoader
 
 
 class ModelRole(StrEnum):
@@ -40,31 +40,31 @@ class ModelClient:
 
     def __init__(
         self,
-        settings: Settings,
+        config: ConfigLoader,
         *,
         provider: OpenAIProvider | None = None,
         openai_client: AsyncOpenAI | None = None,
     ) -> None:
-        self._settings = settings
-        self._provider = provider or OpenAIProvider(api_key=settings.openai_api_key)
-        self._openai = openai_client or AsyncOpenAI(api_key=settings.openai_api_key)
+        self._config = config
+        self._provider = provider or OpenAIProvider(api_key=config.openai_api_key)
+        self._openai = openai_client or AsyncOpenAI(api_key=config.openai_api_key)
         self._models: dict[str, OpenAIChatModel] = {}
 
     def model_name_for(self, role: str, model_name: str | None = None) -> str:
         if model_name:
             return model_name
         if role == ModelRole.CHAT:
-            return self._settings.chat_model
+            return self._config.chat_model
         if role == ModelRole.CLASSIFY:
-            return self._settings.classify_model or self._settings.chat_model
+            return self._config.classify_model or self._config.chat_model
         if role == ModelRole.TRANSLATE:
             return (
-                self._settings.translate_model
-                or self._settings.classify_model
-                or self._settings.chat_model
+                self._config.translate_model
+                or self._config.classify_model
+                or self._config.chat_model
             )
         if role == ModelRole.EMBEDDING:
-            return self._settings.embedding_model
+            return self._config.embedding_model
         raise ValueError(f"unknown model role: {role}")
 
     def model_for(self, role: str, model_name: str | None = None) -> OpenAIChatModel:

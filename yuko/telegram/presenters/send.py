@@ -7,14 +7,118 @@ import logging
 
 from aiogram import Bot
 from aiogram.enums import ChatAction
+from aiogram.methods import SendMessage
 from aiogram.types import Message
 
 from yuko.domain.turn import TurnResult
+from yuko.domain.view import Screen
+from yuko.services.memory import MemoryService
+from yuko.services.privacy import PrivacyService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
 from yuko.services.turn import TurnService
 from yuko.telegram.presenters.escaping import prepared_text
+from yuko.telegram.presenters.keyboards import markup_for
 
 logger = logging.getLogger(__name__)
+
+
+def ephemeral_supported() -> bool:
+    fields = SendMessage.model_fields
+    return "ephemeral" in fields or "receiver_user_id" in fields
+
+
+async def try_ephemeral(
+    bot: Bot,
+    *,
+    chat_id: int,
+    user_id: int,
+    text: str,
+    markup,
+    thread_id: int | None,
+) -> Message | None:
+    """Send an ephemeral group message when the Bot API method accepts it."""
+    if not ephemeral_supported():
+        return None
+    kwargs: dict = {"reply_markup": markup}
+    if thread_id:
+        kwargs["message_thread_id"] = thread_id
+    if "receiver_user_id" in SendMessage.model_fields:
+        kwargs["receiver_user_id"] = user_id
+    if "ephemeral" in SendMessage.model_fields:
+        kwargs["ephemeral"] = True
+    try:
+        return await bot.send_message(chat_id, text, **kwargs)
+    except Exception:
+        logger.info("Ephemeral send failed for chat %s", chat_id)
+        return None
+
+
+async def send_screen(
+    message: Message,
+    screen: Screen,
+    *,
+    bot_username: str = "",
+    edit: bool = False,
+) -> Message | None:
+    body = prepared_text(screen.text, already_html=screen.html)
+    markup = markup_for(screen, bot_username=bot_username)
+    thread_id = None
+    if getattr(message, "is_topic_message", False) and message.message_thread_id:
+        thread_id = message.message_thread_id
+    kwargs: dict = {"reply_markup": markup}
+    if thread_id:
+        kwargs["message_thread_id"] = thread_id
+    if edit:
+        try:
+            edited = await message.edit_text(body, reply_markup=markup)
+            return edited if isinstance(edited, Message) else message
+        except Exception:
+            logger.warning("Screen edit failed for chat %s", message.chat.id)
+    return await message.answer(body, **kwargs)
+
+
+async def send_confirmations(
+    *,
+    bot: Bot,
+    message: Message,
+    result: TurnResult,
+    memory: MemoryService | None,
+    privacy: PrivacyService | None,
+    bot_username: str,
+) -> None:
+    if memory is None or not result.confirmations or result.user_id is None:
+        return
+    thread_id = result.thread_id or None
+    group = result.chat_type in {"group", "supergroup"}
+    for prompt in result.confirmations:
+        if group:
+            screen = memory.confirmation_screen(prompt)
+            markup = markup_for(screen, bot_username=bot_username)
+            sent = await try_ephemeral(
+                bot,
+                chat_id=message.chat.id,
+                user_id=result.user_id,
+                text=prepared_text(screen.text, already_html=True),
+                markup=markup,
+                thread_id=thread_id,
+            )
+            if sent is None:
+                notice = memory.group_confirmation_notice(prompt.language or result.language)
+                sent = await send_screen(message, notice, bot_username=bot_username)
+        else:
+            screen = memory.confirmation_screen(prompt)
+            sent = await send_screen(message, screen, bot_username=bot_username)
+        if sent is None:
+            continue
+        await memory.bind_prompt(prompt, sent.message_id)
+        if privacy is not None:
+            await privacy.record_copy(
+                chat_id=message.chat.id,
+                message_id=sent.message_id,
+                user_id=result.user_id,
+                kind="confirmation",
+            )
+        await memory._pending.set_prompt_message_id(prompt.save_action_id, sent.message_id)
 
 
 async def send_turn_result(
@@ -26,8 +130,11 @@ async def send_turn_result(
     cooldown: StickerCooldown,
     turns: TurnService,
     poster_lookup=None,
+    memory: MemoryService | None = None,
+    privacy: PrivacyService | None = None,
+    bot_username: str = "",
 ) -> None:
-    if result.kind == "silence" or not result.messages:
+    if (result.kind == "silence" or not result.messages) and not result.confirmations:
         return
 
     thread_id = result.thread_id or None
@@ -35,51 +142,61 @@ async def send_turn_result(
     if thread_id:
         send_kwargs["message_thread_id"] = thread_id
 
-    mood = result.sticker_mood
-    file_id = catalog.file_id_for(mood)
-    if file_id and cooldown.allow(message.chat.id):
-        try:
-            await bot.send_sticker(message.chat.id, file_id, **send_kwargs)
-            await asyncio.sleep(0.2)
-        except Exception:
-            logger.warning("Sticker send failed for chat %s", message.chat.id)
-
-    if result.poster_title and poster_lookup is not None:
-        try:
-            anime = await poster_lookup(result.poster_title)
-        except Exception:
-            anime = None
-        if anime and anime.get("image_url"):
-            caption = prepared_text(
-                f"{anime.get('title')} — {anime.get('score')}",
-                already_html=False,
-            )
-            if anime.get("trailer_url"):
-                caption += "\n" + prepared_text(str(anime["trailer_url"]), already_html=False)
-            caption = caption[:1024]
+    if result.messages:
+        mood = result.sticker_mood
+        file_id = catalog.file_id_for(mood)
+        if file_id and cooldown.allow(message.chat.id):
             try:
-                await bot.send_chat_action(message.chat.id, ChatAction.UPLOAD_PHOTO)
-                await message.answer_photo(anime["image_url"], caption=caption, **send_kwargs)
+                await bot.send_sticker(message.chat.id, file_id, **send_kwargs)
+                await asyncio.sleep(0.2)
             except Exception:
-                logger.warning("Poster send failed for chat %s", message.chat.id)
+                logger.warning("Sticker send failed for chat %s", message.chat.id)
 
-    for outgoing in result.messages:
-        if not outgoing.text:
-            continue
-        body = prepared_text(outgoing.text, already_html=outgoing.html)
-        try:
-            sent = await message.reply(
-                body,
-                disable_web_page_preview=outgoing.disable_preview,
-                **send_kwargs,
-            )
-        except Exception:
-            logger.warning("Reply send failed for chat %s", message.chat.id)
-            continue
-        if result.kind in {"reply", "fallback"} and result.user_id is not None:
-            await turns.record_sent_reply(
-                chat_id=message.chat.id,
-                message_id=sent.message_id,
-                user_id=result.user_id,
-                snippet=outgoing.text,
-            )
+        if result.poster_title and poster_lookup is not None:
+            try:
+                anime = await poster_lookup(result.poster_title)
+            except Exception:
+                anime = None
+            if anime and anime.get("image_url"):
+                caption = prepared_text(
+                    f"{anime.get('title')} — {anime.get('score')}",
+                    already_html=False,
+                )
+                if anime.get("trailer_url"):
+                    caption += "\n" + prepared_text(str(anime["trailer_url"]), already_html=False)
+                caption = caption[:1024]
+                try:
+                    await bot.send_chat_action(message.chat.id, ChatAction.UPLOAD_PHOTO)
+                    await message.answer_photo(anime["image_url"], caption=caption, **send_kwargs)
+                except Exception:
+                    logger.warning("Poster send failed for chat %s", message.chat.id)
+
+        for outgoing in result.messages:
+            if not outgoing.text:
+                continue
+            body = prepared_text(outgoing.text, already_html=outgoing.html)
+            try:
+                sent = await message.reply(
+                    body,
+                    disable_web_page_preview=outgoing.disable_preview,
+                    **send_kwargs,
+                )
+            except Exception:
+                logger.warning("Reply send failed for chat %s", message.chat.id)
+                continue
+            if result.kind in {"reply", "fallback"} and result.user_id is not None:
+                await turns.record_sent_reply(
+                    chat_id=message.chat.id,
+                    message_id=sent.message_id,
+                    user_id=result.user_id,
+                    snippet=outgoing.text,
+                )
+
+    await send_confirmations(
+        bot=bot,
+        message=message,
+        result=result,
+        memory=memory,
+        privacy=privacy,
+        bot_username=bot_username,
+    )

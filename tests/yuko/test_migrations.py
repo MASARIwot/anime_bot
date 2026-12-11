@@ -7,7 +7,7 @@ from sqlalchemy import text
 
 from yuko.db.migrate import downgrade_base, prepare_schema, upgrade_head
 from yuko.db.pool import create_engine, dispose_engine
-from yuko.settings import Settings
+from yuko.settings import ConfigLoader
 
 EXPECTED_TABLES = {
     "chats",
@@ -29,11 +29,12 @@ EXPECTED_TABLES = {
     "ops_events",
     "prompt_rules",
     "media_files",
+    "deletable_messages",
 }
 
 
 @pytest.mark.asyncio
-async def test_migrations_create_schema_and_are_idempotent(settings: Settings) -> None:
+async def test_migrations_create_schema_and_are_idempotent(settings: ConfigLoader) -> None:
     engine = create_engine(settings)
     try:
         await asyncio.to_thread(downgrade_base, settings.database_url)
@@ -50,7 +51,7 @@ async def test_migrations_create_schema_and_are_idempotent(settings: Settings) -
             names = {row[0] for row in rows}
             assert EXPECTED_TABLES <= names
             version = await connection.scalar(text("SELECT version_num FROM alembic_version"))
-            assert version == "0001_initial_schema"
+            assert version == "0002_deletable_messages"
             indexes = (
                 await connection.execute(
                     text("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'")

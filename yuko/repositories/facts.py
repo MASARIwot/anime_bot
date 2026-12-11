@@ -24,11 +24,15 @@ class FactRepository(Protocol):
 
     async def get(self, user_id: int, origin_chat_id: int, key: str) -> Fact | None: ...
 
+    async def get_by_id(self, fact_id: int, user_id: int) -> Fact | None: ...
+
     async def list_for_chat(self, user_id: int, origin_chat_id: int, *, confirmed_only: bool = True) -> list[Fact]: ...
 
     async def list_for_user(self, user_id: int) -> list[Fact]: ...
 
     async def delete(self, fact_id: int, user_id: int) -> bool: ...
+
+    async def delete_unconfirmed(self, user_id: int, origin_chat_id: int, key: str) -> int: ...
 
     async def delete_for_user(self, user_id: int) -> int: ...
 
@@ -117,6 +121,16 @@ class PostgresFactRepository(SessionOwner):
             ).first()
             return _fact(row) if row else None
 
+    async def get_by_id(self, fact_id: int, user_id: int) -> Fact | None:
+        async with self.session_scope() as session:
+            row = (
+                await session.execute(
+                    text("SELECT * FROM facts WHERE id = :id AND user_id = :user_id"),
+                    {"id": fact_id, "user_id": user_id},
+                )
+            ).first()
+            return _fact(row) if row else None
+
     async def list_for_chat(
         self, user_id: int, origin_chat_id: int, *, confirmed_only: bool = True
     ) -> list[Fact]:
@@ -153,6 +167,22 @@ class PostgresFactRepository(SessionOwner):
                 {"id": fact_id, "user_id": user_id},
             )
             return bool(result.rowcount)
+
+    async def delete_unconfirmed(self, user_id: int, origin_chat_id: int, key: str) -> int:
+        async with self.session_scope() as session:
+            result = await session.execute(
+                text(
+                    """
+                    DELETE FROM facts
+                    WHERE user_id = :user_id
+                      AND origin_chat_id = :origin_chat_id
+                      AND key = :key
+                      AND confirmed = false
+                    """
+                ),
+                {"user_id": user_id, "origin_chat_id": origin_chat_id, "key": key},
+            )
+            return int(result.rowcount or 0)
 
     async def delete_for_user(self, user_id: int) -> int:
         async with self.session_scope() as session:

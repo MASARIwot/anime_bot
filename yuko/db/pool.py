@@ -9,15 +9,15 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from yuko.settings import Settings
+from yuko.settings import ConfigLoader
 
 
-def create_engine(settings: Settings) -> AsyncEngine:
+def create_engine(config: ConfigLoader) -> AsyncEngine:
     """Open the async engine and connection pool for this process."""
     return create_async_engine(
-        settings.sqlalchemy_url,
-        pool_size=settings.db_pool_size,
-        max_overflow=settings.db_max_overflow,
+        config.sqlalchemy_url,
+        pool_size=config.db_pool_size,
+        max_overflow=config.db_max_overflow,
         pool_pre_ping=True,
     )
 

@@ -43,6 +43,16 @@ class ModerationRepository(Protocol):
         self, *, report_id: int, action: str, actor_user_id: int, detail: str | None = None
     ) -> ModerationAction: ...
 
+    async def blank_excerpts_for_user(self, user_id: int) -> int: ...
+
+    async def clear_warn_usernames(self, user_id: int) -> int: ...
+
+    async def staff_copies_for_user(self, user_id: int) -> list[tuple[int, int]]: ...
+
+    async def set_staff_message(
+        self, report_id: int, moderation_chat_id: int, moderation_message_id: int
+    ) -> None: ...
+
 
 def _keyword(row: object) -> BlocklistKeyword:
     data = row._mapping  # type: ignore[attr-defined]
@@ -287,3 +297,52 @@ class PostgresModerationRepository(SessionOwner):
                 )
             ).one()
             return _action(row)
+
+    async def blank_excerpts_for_user(self, user_id: int) -> int:
+        async with self.session_scope() as session:
+            result = await session.execute(
+                text("UPDATE reports SET reported_excerpt = NULL WHERE reported_user_id = :user_id"),
+                {"user_id": user_id},
+            )
+            return int(result.rowcount or 0)
+
+    async def clear_warn_usernames(self, user_id: int) -> int:
+        async with self.session_scope() as session:
+            result = await session.execute(
+                text("UPDATE warns SET username = NULL WHERE user_id = :user_id"),
+                {"user_id": user_id},
+            )
+            return int(result.rowcount or 0)
+
+    async def staff_copies_for_user(self, user_id: int) -> list[tuple[int, int]]:
+        async with self.session_scope() as session:
+            rows = (
+                await session.execute(
+                    text(
+                        """
+                        SELECT moderation_chat_id, moderation_message_id
+                        FROM reports
+                        WHERE reported_user_id = :user_id
+                          AND moderation_chat_id IS NOT NULL
+                          AND moderation_message_id IS NOT NULL
+                        """
+                    ),
+                    {"user_id": user_id},
+                )
+            ).all()
+            return [(int(row[0]), int(row[1])) for row in rows]
+
+    async def set_staff_message(
+        self, report_id: int, moderation_chat_id: int, moderation_message_id: int
+    ) -> None:
+        async with self.session_scope() as session:
+            await session.execute(
+                text(
+                    """
+                    UPDATE reports
+                    SET moderation_chat_id = :chat_id, moderation_message_id = :message_id
+                    WHERE id = :id
+                    """
+                ),
+                {"id": report_id, "chat_id": moderation_chat_id, "message_id": moderation_message_id},
+            )

@@ -1,4 +1,4 @@
-from typing import Literal, TypedDict
+from typing import Any, Literal, TypedDict
 
 from aiogram import Bot
 from aiogram.types import Message
@@ -14,6 +14,7 @@ class AgentState(TypedDict, total=False):
     user_id: int
     chat_id: int
     username: str
+    app_config: Any
 
     # ingest / moderation / gating
     text: str

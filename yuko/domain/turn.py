@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from yuko.domain.view import ConfirmationPrompt
+
 
 @dataclass(frozen=True, slots=True)
 class Mention:
@@ -82,3 +84,5 @@ class TurnResult:
     poster_caption: str | None = None
     steps: tuple[str, ...] = ()
     reply_to_user_message: bool = True
+    confirmations: tuple[ConfirmationPrompt, ...] = ()
+    chat_type: str = ""

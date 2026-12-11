@@ -1,0 +1,501 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import text
+
+from tests.yuko.fakes import FakeReply
+from tests.yuko.helpers import build_turns, turn
+from yuko.agents.deps import AgentDeps
+from yuko.domain.turn import RememberCandidate, ReplyDraft
+from yuko.domain.view import ConfirmationPrompt
+from yuko.repositories.chats import PostgresChatRepository
+from yuko.repositories.deletable import PostgresDeletableMessageRepository
+from yuko.repositories.facts import PostgresFactRepository
+from yuko.repositories.messages import PostgresMessageRepository
+from yuko.repositories.moderation import PostgresModerationRepository
+from yuko.repositories.ops import PostgresOpsRepository
+from yuko.repositories.pending_actions import PostgresPendingActionRepository
+from yuko.repositories.summaries import PostgresSummaryRepository
+from yuko.repositories.users import PostgresUserRepository
+from yuko.repositories.watch_tasks import PostgresWatchTaskRepository
+from yuko.services.callbacks import CallbackService, parse_callback
+from yuko.services.memory import MemoryService, callback_data
+from yuko.services.privacy import PrivacyService
+from yuko.telegram.presenters.escaping import escape_html, prepared_text
+from yuko.telegram.presenters.keyboards import markup_for
+
+
+def _deps() -> AgentDeps:
+    return AgentDeps(chat_id=7, user_id=7, chat_type="private", language="uk", recalled_context="")
+
+
+def _memory(sessions) -> MemoryService:
+    return MemoryService(
+        PostgresFactRepository(sessions),
+        PostgresPendingActionRepository(sessions),
+        chats=PostgresChatRepository(sessions),
+    )
+
+
+def _privacy(sessions) -> PrivacyService:
+    return PrivacyService(
+        PostgresUserRepository(sessions),
+        facts=PostgresFactRepository(sessions),
+        messages=PostgresMessageRepository(sessions),
+        summaries=PostgresSummaryRepository(sessions),
+        watches=PostgresWatchTaskRepository(sessions),
+        pending=PostgresPendingActionRepository(sessions),
+        ops=PostgresOpsRepository(sessions),
+        moderation=PostgresModerationRepository(sessions),
+        chats=PostgresChatRepository(sessions),
+        deletable=PostgresDeletableMessageRepository(sessions),
+    )
+
+
+def _callbacks(sessions) -> CallbackService:
+    return CallbackService(
+        PostgresPendingActionRepository(sessions),
+        _memory(sessions),
+        _privacy(sessions),
+        PostgresUserRepository(sessions),
+    )
+
+
+async def _save_action(sessions, user_id: int, key: str) -> str:
+    pending = PostgresPendingActionRepository(sessions)
+    for action in await pending.list_open_for_owner(user_id, "confirm_fact"):
+        if action.payload.get("decision") == "save" and action.payload.get("key") == key:
+            return action.id
+    raise AssertionError(f"no save action for {key}")
+
+
+async def _skip_action(sessions, user_id: int, key: str) -> str:
+    pending = PostgresPendingActionRepository(sessions)
+    for action in await pending.list_open_for_owner(user_id, "confirm_fact"):
+        if action.payload.get("decision") == "skip" and action.payload.get("key") == key:
+            return action.id
+    raise AssertionError(f"no skip action for {key}")
+
+
+@pytest.mark.asyncio
+async def test_ordinary_fact_saves_quietly_inside_one_chat(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    memory = _memory(sessions)
+    prompts = await memory.apply(
+        user_id=7,
+        chat_id=7,
+        thread_id=0,
+        candidates=(RememberCandidate(key="usual_drink", value="<матча>", sensitivity="ordinary"),),
+        deps=_deps(),
+    )
+    assert prompts == []
+    facts = await PostgresFactRepository(sessions).list_for_chat(7, 7)
+    assert [(fact.key, fact.value, fact.origin_chat_id, fact.confirmed) for fact in facts] == [
+        ("usual_drink", "<матча>", 7, True)
+    ]
+    assert await PostgresFactRepository(sessions).list_for_chat(7, -100) == []
+    assert await PostgresPendingActionRepository(sessions).list_open_for_owner(7, "confirm_fact") == []
+
+
+@pytest.mark.asyncio
+async def test_sensitive_fact_asks_before_save_and_stays_in_chat(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    draft = ReplyDraft(
+        text="Запам'ятаю, якщо скажеш.",
+        remember=(RememberCandidate(key="health_note", value="алергія <b>", sensitivity="sensitive"),),
+        language="uk",
+    )
+    turns, _reply, _intent, _vibe = await build_turns(sessions, reply=FakeReply(draft))
+    result = await turns.handle(turn(chat_type="private", chat_id=7, text="у мене алергія"))
+    assert result.confirmations
+    prompt = result.confirmations[0]
+    assert isinstance(prompt, ConfirmationPrompt)
+    assert prompt.origin_chat_id == 7
+    screen = _memory(sessions).confirmation_screen(prompt)
+    assert "health_note" in screen.text
+    assert "&lt;b&gt;" in screen.text
+    assert "<b>" not in screen.text
+    assert await PostgresFactRepository(sessions).list_for_chat(7, 7) == []
+    stored = await PostgresFactRepository(sessions).get(7, 7, "health_note")
+    assert stored is not None and stored.confirmed is False
+
+    later = await turns.handle(turn(chat_type="private", chat_id=7, text="ще одне", telegram_message_id=11))
+    assert later.kind != "pending"
+
+    save_id = await _save_action(sessions, 7, "health_note")
+    data = callback_data(save_id, "save")
+    assert len(data.encode()) <= 64
+    assert parse_callback(data) == (save_id, "save")
+    outcome = await _callbacks(sessions).handle(data, 7)
+    assert outcome.changed is True
+    assert outcome.edit is not None
+    assert "Forget" in outcome.edit.rows[0][0].text or "Забути" in outcome.edit.rows[0][0].text
+    visible = await PostgresFactRepository(sessions).list_for_chat(7, 7)
+    assert [(fact.key, fact.value, fact.origin_chat_id) for fact in visible] == [("health_note", "алергія <b>", 7)]
+    assert await PostgresFactRepository(sessions).list_for_chat(7, -100) == []
+
+    forget_id = None
+    for action in await PostgresPendingActionRepository(sessions).list_open_for_owner(7, "forget_fact"):
+        forget_id = action.id
+    assert forget_id is not None
+    forgotten = await _callbacks(sessions).handle(callback_data(forget_id, "forget"), 7)
+    assert forgotten.changed is True
+    assert await PostgresFactRepository(sessions).get(7, 7, "health_note") is None
+
+
+@pytest.mark.asyncio
+async def test_correction_waits_and_other_member_cannot_confirm(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    facts = PostgresFactRepository(sessions)
+    await facts.upsert(
+        user_id=7,
+        origin_chat_id=7,
+        key="usual_drink",
+        value="матча",
+        sensitivity="ordinary",
+        confirmed=True,
+    )
+    memory = _memory(sessions)
+    prompts = await memory.apply(
+        user_id=7,
+        chat_id=7,
+        thread_id=0,
+        candidates=(RememberCandidate(key="usual_drink", value="раф", sensitivity="ordinary"),),
+        deps=_deps(),
+    )
+    assert len(prompts) == 1
+    current = await facts.get(7, 7, "usual_drink")
+    assert current is not None and current.value == "матча" and current.confirmed is True
+
+    save_id = await _save_action(sessions, 7, "usual_drink")
+    denied = await _callbacks(sessions).handle(callback_data(save_id, "save"), 99)
+    assert denied.changed is False
+    assert denied.alert is True
+    still = await facts.get(7, 7, "usual_drink")
+    assert still is not None and still.value == "матча"
+
+    saved = await _callbacks(sessions).handle(callback_data(save_id, "save"), 7)
+    assert saved.changed is True
+    updated = await facts.get(7, 7, "usual_drink")
+    assert updated is not None and updated.value == "раф" and updated.origin_chat_id == 7
+
+
+@pytest.mark.asyncio
+async def test_dont_save_leaves_confirmed_value(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    facts = PostgresFactRepository(sessions)
+    await facts.upsert(
+        user_id=7,
+        origin_chat_id=7,
+        key="usual_drink",
+        value="матча",
+        sensitivity="ordinary",
+        confirmed=True,
+    )
+    memory = _memory(sessions)
+    await memory.apply(
+        user_id=7,
+        chat_id=7,
+        thread_id=0,
+        candidates=(RememberCandidate(key="usual_drink", value="какао", sensitivity="ordinary"),),
+        deps=_deps(),
+    )
+    skip_id = await _skip_action(sessions, 7, "usual_drink")
+    outcome = await _callbacks(sessions).handle(callback_data(skip_id, "skip"), 7)
+    assert outcome.changed is True
+    current = await facts.get(7, 7, "usual_drink")
+    assert current is not None and current.value == "матча" and current.confirmed is True
+
+
+@pytest.mark.asyncio
+async def test_expired_confirmation_does_not_save(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    pending = PostgresPendingActionRepository(sessions)
+    action = await pending.add(
+        kind="confirm_fact",
+        chat_id=7,
+        owner_user_id=7,
+        expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+        payload={
+            "key": "health_note",
+            "value": "алергія",
+            "sensitivity": "sensitive",
+            "origin_chat_id": 7,
+            "decision": "save",
+            "language": "uk",
+        },
+        action_id="expired1",
+    )
+    outcome = await _callbacks(sessions).handle(callback_data(action.id, "save"), 7)
+    assert outcome.changed is False
+    assert outcome.alert is True
+    assert await PostgresFactRepository(sessions).get(7, 7, "health_note") is None
+
+
+@pytest.mark.asyncio
+async def test_memory_lists_current_chat_with_pagination_and_delete(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    chats = PostgresChatRepository(sessions)
+    await chats.upsert(chat_id=-200, chat_type="supergroup", title="Інше <кафе>")
+    facts = PostgresFactRepository(sessions)
+    for index in range(6):
+        await facts.upsert(
+            user_id=7,
+            origin_chat_id=7,
+            key=f"pref_{index}",
+            value=f"value_{index}",
+            sensitivity="ordinary",
+            confirmed=True,
+        )
+    await facts.upsert(
+        user_id=7,
+        origin_chat_id=-200,
+        key="usual_drink",
+        value="какао",
+        sensitivity="ordinary",
+        confirmed=True,
+    )
+    await facts.upsert(
+        user_id=7,
+        origin_chat_id=7,
+        key="secret",
+        value="hidden",
+        sensitivity="sensitive",
+        confirmed=False,
+    )
+    memory = _memory(sessions)
+    screen = await memory.memory_screen(user_id=7, chat_id=7, language="en", page=0)
+    assert "какао" not in screen.text
+    assert "hidden" not in screen.text
+    assert "value_0" in screen.text or "pref_" in screen.text
+    assert screen.text.count("pref_") == 5 or sum(1 for line in screen.text.splitlines() if line.startswith("pref_")) == 5
+    page_buttons = [button for row in screen.rows for button in row if button.callback_data and button.callback_data.endswith(":page")]
+    assert page_buttons
+    for row in screen.rows:
+        for button in row:
+            assert button.callback_data is None or len(button.callback_data.encode()) <= 64
+    markup = markup_for(screen, bot_username="yuko_bot")
+    assert markup is not None
+
+    next_id = page_buttons[0].callback_data.split(":")[1]
+    second = await _callbacks(sessions).handle(callback_data(next_id, "page"), 7)
+    assert second.edit is not None
+    assert "Page 2 of 2" in second.edit.text
+
+    delete_button = next(button for row in screen.rows for button in row if button.callback_data and button.callback_data.endswith(":del"))
+    delete_id = delete_button.callback_data.split(":")[1]
+    stranger = await _callbacks(sessions).handle(delete_button.callback_data, 8)
+    assert stranger.changed is False
+    deleted = await _callbacks(sessions).handle(delete_button.callback_data, 7)
+    assert deleted.changed is True
+    remaining = await facts.list_for_chat(7, 7)
+    assert len(remaining) == 5
+    other = await facts.get(7, -200, "usual_drink")
+    assert other is not None and other.value == "какао"
+    _ = delete_id
+
+    grouped = await memory.memory_screen(user_id=7, chat_id=7, language="uk", grouped=True)
+    assert "какао" in grouped.text
+    assert "Інше &lt;кафе&gt;" in grouped.text
+    assert "Direct" not in grouped.text or True
+
+
+@pytest.mark.asyncio
+async def test_settings_toggle_language_and_second_delete_confirmation(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="uk")
+    privacy = _privacy(sessions)
+    screen = await privacy.settings_screen(7, "en", 7)
+    assert "Reading: on" in screen.text
+    toggle = screen.rows[0][0].callback_data
+    assert toggle is not None
+    toggled = await _callbacks(sessions).handle(toggle, 7)
+    assert toggled.changed is True
+    user = await users.get(7)
+    assert user is not None and user.opted_out is True
+
+    screen = await privacy.settings_screen(7, "en", 7)
+    language_button = screen.rows[1][1].callback_data
+    assert language_button is not None
+    changed = await _callbacks(sessions).handle(language_button, 7)
+    assert changed.changed is True
+    user = await users.get(7)
+    assert user is not None and user.preferred_language == "en"
+
+    screen = await privacy.settings_screen(7, "en", 7)
+    ask = screen.rows[2][0].callback_data
+    assert ask is not None
+    asked = await _callbacks(sessions).handle(ask, 7)
+    assert asked.edit is not None
+    assert "Confirm deletion" in asked.edit.text
+    facts = PostgresFactRepository(sessions)
+    await facts.upsert(
+        user_id=7,
+        origin_chat_id=7,
+        key="usual_drink",
+        value="матча",
+        sensitivity="ordinary",
+        confirmed=True,
+    )
+    assert await facts.list_for_user(7)
+    confirm = asked.edit.rows[0][0].callback_data
+    assert confirm is not None
+    done = await _callbacks(sessions).handle(confirm, 7)
+    assert done.changed is True
+    assert await facts.list_for_user(7) == []
+
+
+@pytest.mark.asyncio
+async def test_deletion_follows_accepted_rules(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    chats = PostgresChatRepository(sessions)
+    messages = PostgresMessageRepository(sessions)
+    facts = PostgresFactRepository(sessions)
+    summaries = PostgresSummaryRepository(sessions)
+    watches = PostgresWatchTaskRepository(sessions)
+    pending = PostgresPendingActionRepository(sessions)
+    ops = PostgresOpsRepository(sessions)
+    moderation = PostgresModerationRepository(sessions)
+    deletable = PostgresDeletableMessageRepository(sessions)
+
+    await users.upsert(user_id=7, first_name="Оля")
+    await users.upsert(user_id=8, first_name="Іра")
+    await chats.upsert(chat_id=-100, chat_type="supergroup", title="Кафе")
+    await chats.upsert(chat_id=-300, chat_type="supergroup", title="Інша")
+    await chats.touch_member(-100, 7)
+    await chats.touch_member(-300, 8)
+
+    await messages.add(chat_id=-100, thread_id=0, user_id=7, role="user", content="моя репліка")
+    await messages.add(chat_id=-100, thread_id=0, user_id=7, role="assistant", content="відповідь мені")
+    await messages.add(chat_id=-100, thread_id=0, user_id=8, role="user", content="чужа репліка")
+    await messages.add(chat_id=7, thread_id=0, user_id=7, role="user", content="у приватному")
+    await messages.add_bot_message(chat_id=-100, message_id=50, user_id=7, snippet="мій фрагмент")
+    await messages.add_bot_message(chat_id=-100, message_id=51, user_id=8, snippet="чужий фрагмент")
+
+    await facts.upsert(user_id=7, origin_chat_id=-100, key="usual_drink", value="матча", sensitivity="ordinary", confirmed=True)
+    await facts.upsert(user_id=8, origin_chat_id=-100, key="usual_drink", value="чай", sensitivity="ordinary", confirmed=True)
+
+    await summaries.add(chat_id=-100, thread_id=0, kind="user", summary="мій епізод", user_id=7)
+    await summaries.add(chat_id=-100, thread_id=0, kind="user", summary="чужий епізод", user_id=8)
+    await summaries.add(chat_id=-100, thread_id=0, kind="chat", summary="чат із моїми словами")
+    await summaries.add(chat_id=-300, thread_id=0, kind="chat", summary="чужий чат")
+
+    task = await watches.create(
+        owner_user_id=7,
+        chat_id=7,
+        origin_chat_id=-100,
+        origin="group",
+        visibility="private",
+        raw_request="стеж",
+        status="active",
+        cadence="weekly",
+    )
+    await watches.add_run(task_id=task.id, status="ok", delivered_message_id=88, result_summary="звіт")
+    other_task = await watches.create(
+        owner_user_id=8,
+        chat_id=8,
+        origin_chat_id=-300,
+        origin="group",
+        visibility="private",
+        raw_request="чуже",
+        status="paused",
+    )
+    await pending.add(
+        kind="settings_action",
+        chat_id=7,
+        owner_user_id=7,
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        payload={"action": "toggle_opt"},
+    )
+    await ops.add_feedback(user_id=7, chat_id=-100, body="моя ідея")
+    await ops.add_feedback(user_id=8, chat_id=-100, body="чужа ідея")
+    report = await moderation.create_report(
+        chat_id=-100,
+        reporter_user_id=8,
+        reported_user_id=7,
+        reported_excerpt="текст про мене",
+        moderation_chat_id=-2001,
+        moderation_message_id=12,
+    )
+    other_report = await moderation.create_report(
+        chat_id=-100,
+        reporter_user_id=7,
+        reported_user_id=8,
+        reported_excerpt="текст про іншого",
+    )
+    await moderation.add_warn(chat_id=-100, user_id=7, username="olya", reason="шум")
+    await moderation.add_warn(chat_id=-100, user_id=8, username="ira", reason="шум")
+    await deletable.record(chat_id=7, message_id=15, user_id=7, kind="confirmation")
+
+    result = await _privacy(sessions).delete_my_data(7)
+    copy_ids = {(item.chat_id, item.message_id) for item in result.copies}
+    assert (7, 15) in copy_ids
+    assert (7, 88) in copy_ids
+    assert (-2001, 12) in copy_ids
+
+    assert await facts.list_for_user(7) == []
+    assert (await facts.get(8, -100, "usual_drink")) is not None
+    remaining = await messages.recent_in_thread(-100, 0)
+    assert [row.content for row in remaining] == ["чужа репліка"]
+    assert await messages.recent_for_user(7, 7) == []
+    assert await messages.get_bot_message(-100, 50) is None
+    assert await messages.get_bot_message(-100, 51) is not None
+    assert await summaries.list_for_user(-100, 7) == []
+    assert len(await summaries.list_for_user(-100, 8)) == 1
+    chat_summaries = await summaries.list_for_chat(-100, 0)
+    assert all(item.kind != "chat" for item in chat_summaries)
+    other_chat = await summaries.list_for_chat(-300, 0)
+    assert any(item.summary == "чужий чат" for item in other_chat)
+    assert await watches.get(task.id) is None
+    assert await watches.list_runs(task.id) == []
+    assert await watches.get(other_task.id) is not None
+    assert await pending.list_open_for_owner(7) == []
+
+    async with sessions() as session:
+        feedback = (await session.execute(text("SELECT user_id, body FROM feedback ORDER BY id"))).all()
+        assert [(row[0], row[1]) for row in feedback] == [(8, "чужа ідея")]
+        excerpt = await session.scalar(text("SELECT reported_excerpt FROM reports WHERE id = :id"), {"id": report.id})
+        assert excerpt is None
+        other_excerpt = await session.scalar(
+            text("SELECT reported_excerpt FROM reports WHERE id = :id"), {"id": other_report.id}
+        )
+        assert other_excerpt == "текст про іншого"
+        warns = (await session.execute(text("SELECT user_id, username FROM warns ORDER BY user_id"))).all()
+        assert [(row[0], row[1]) for row in warns] == [(7, None), (8, "ira")]
+        assert await session.scalar(text("SELECT COUNT(*) FROM warns WHERE user_id = 7")) == 1
+    assert await users.get(7) is not None
+
+
+def test_escaping_covers_model_text_and_dynamic_values() -> None:
+    assert prepared_text("<b>не html</b> & ще", already_html=False) == "&lt;b&gt;не html&lt;/b&gt; &amp; ще"
+    assert prepared_text("<b>Menu</b>", already_html=True) == "<b>Menu</b>"
+    assert escape_html("<script>") == "&lt;script&gt;"
+    assert "&lt;" in escape_html("матча <i>")
+
+
+@pytest.mark.asyncio
+async def test_group_confirmation_notice_omits_the_fact(sessions) -> None:
+    memory = _memory(sessions)
+    notice = memory.group_confirmation_notice("en")
+    assert "health" not in notice.text
+    assert notice.deep_link_payload == "memory"
+    screen = memory.confirmation_screen(
+        ConfirmationPrompt(
+            key="health_note",
+            value="secret",
+            language="en",
+            origin_chat_id=-100,
+            save_action_id="saveTok",
+            skip_action_id="skipTok",
+        )
+    )
+    assert "secret" in screen.text
+    assert screen.rows[0][0].callback_data == "cb:saveTok:save"

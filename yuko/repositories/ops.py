@@ -23,6 +23,8 @@ class OpsRepository(Protocol):
 
     async def put_media(self, content_key: str, file_id: str) -> MediaFile: ...
 
+    async def delete_feedback_for_user(self, user_id: int) -> int: ...
+
 
 def _feedback(row: object) -> Feedback:
     data = row._mapping  # type: ignore[attr-defined]
@@ -74,6 +76,14 @@ class PostgresOpsRepository(SessionOwner):
                 )
             ).one()
             return _feedback(row)
+
+    async def delete_feedback_for_user(self, user_id: int) -> int:
+        async with self.session_scope() as session:
+            result = await session.execute(
+                text("DELETE FROM feedback WHERE user_id = :user_id"),
+                {"user_id": user_id},
+            )
+            return int(result.rowcount or 0)
 
     async def add_event(self, *, kind: str, chat_id: int | None = None, detail: str | None = None) -> OpsEvent:
         async with self.session_scope() as session:

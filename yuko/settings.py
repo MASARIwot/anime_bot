@@ -128,3 +128,82 @@ def load_settings(**overrides: Any) -> Settings:
         raise
     except Exception as exc:
         raise SettingsError(str(exc)) from exc
+
+
+class ConfigLoader:
+    """One runtime configuration object, constructed at startup and injected.
+
+    Environment reads and validation stay inside this loader. Application
+    code asks the loader for values instead of reading the environment.
+    """
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+
+    @classmethod
+    def from_environment(cls, **overrides: Any) -> ConfigLoader:
+        return cls(load_settings(**overrides))
+
+    @property
+    def bot_token(self) -> str:
+        return self._settings.bot_token
+
+    @property
+    def openai_api_key(self) -> str:
+        return self._settings.openai_api_key
+
+    @property
+    def database_url(self) -> str:
+        return self._settings.database_url
+
+    @property
+    def sqlalchemy_url(self) -> str:
+        return self._settings.sqlalchemy_url
+
+    @property
+    def admin_ids(self) -> list[int]:
+        return list(self._settings.admin_ids)
+
+    @property
+    def moderation_chat_id(self) -> int:
+        return self._settings.moderation_chat_id
+
+    @property
+    def maintenance_chat_id(self) -> int:
+        return self._settings.maintenance_chat_id
+
+    @property
+    def alarm_chat_id(self) -> int:
+        return self._settings.alarm_chat_id
+
+    @property
+    def feedback_chat_id(self) -> int | None:
+        return self._settings.feedback_chat_id
+
+    @property
+    def chat_model(self) -> str:
+        return self._settings.chat_model
+
+    @property
+    def classify_model(self) -> str | None:
+        return self._settings.classify_model
+
+    @property
+    def translate_model(self) -> str | None:
+        return self._settings.translate_model
+
+    @property
+    def embedding_model(self) -> str:
+        return self._settings.embedding_model
+
+    @property
+    def db_pool_size(self) -> int:
+        return self._settings.db_pool_size
+
+    @property
+    def db_max_overflow(self) -> int:
+        return self._settings.db_max_overflow
+
+    @property
+    def sticker_catalog_override(self) -> str | None:
+        return self._settings.sticker_catalog_override

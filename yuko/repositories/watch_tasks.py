@@ -55,6 +55,10 @@ class WatchTaskRepository(Protocol):
 
     async def list_runs(self, task_id: int) -> list[WatchRun]: ...
 
+    async def delivered_for_owner(self, owner_user_id: int) -> list[tuple[int, int]]: ...
+
+    async def delete_for_owner(self, owner_user_id: int) -> int: ...
+
 
 def _task(row: object) -> WatchTask:
     data = row._mapping  # type: ignore[attr-defined]
@@ -323,3 +327,29 @@ class PostgresWatchTaskRepository(SessionOwner):
                 )
             ).all()
             return [_run(row) for row in rows]
+
+    async def delivered_for_owner(self, owner_user_id: int) -> list[tuple[int, int]]:
+        async with self.session_scope() as session:
+            rows = (
+                await session.execute(
+                    text(
+                        """
+                        SELECT t.chat_id, r.delivered_message_id
+                        FROM watch_runs AS r
+                        JOIN watch_tasks AS t ON t.id = r.task_id
+                        WHERE t.owner_user_id = :owner
+                          AND r.delivered_message_id IS NOT NULL
+                        """
+                    ),
+                    {"owner": owner_user_id},
+                )
+            ).all()
+            return [(int(row[0]), int(row[1])) for row in rows]
+
+    async def delete_for_owner(self, owner_user_id: int) -> int:
+        async with self.session_scope() as session:
+            result = await session.execute(
+                text("DELETE FROM watch_tasks WHERE owner_user_id = :owner"),
+                {"owner": owner_user_id},
+            )
+            return int(result.rowcount or 0)

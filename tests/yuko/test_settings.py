@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from yuko.settings import SettingsError, load_settings, normalize_database_url
+from yuko.settings import ConfigLoader, SettingsError, load_settings, normalize_database_url
 
 
 def _base_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -72,3 +72,21 @@ def test_missing_required_setting_fails(monkeypatch: pytest.MonkeyPatch, missing
 def test_sqlite_url_is_rejected() -> None:
     with pytest.raises(SettingsError):
         normalize_database_url("sqlite+aiosqlite:///tmp/test.db")
+
+
+def test_config_loader_keeps_validated_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    _base_env(monkeypatch)
+    config = ConfigLoader.from_environment(_env_file=None)
+    assert config.bot_token == "token"
+    assert config.admin_ids == [11, 22]
+    assert config.feedback_chat_id == -2
+    assert config.classify_model == "gpt-4o-mini"
+    assert config.database_url.startswith("postgresql+asyncpg://")
+    assert config.sqlalchemy_url == config.database_url
+
+
+def test_config_loader_rejects_missing_required_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    _base_env(monkeypatch)
+    monkeypatch.delenv("BOT_TOKEN", raising=False)
+    with pytest.raises(SettingsError):
+        ConfigLoader.from_environment(_env_file=None)

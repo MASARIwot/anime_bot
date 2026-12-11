@@ -36,6 +36,12 @@ class MessageRepository(Protocol):
 
     async def get_bot_message(self, chat_id: int, message_id: int) -> BotMessage | None: ...
 
+    async def chat_ids_for_user(self, user_id: int) -> list[int]: ...
+
+    async def delete_for_user(self, user_id: int) -> int: ...
+
+    async def delete_bot_messages_for_user(self, user_id: int) -> int: ...
+
 
 def _message(row: object) -> Message:
     data = row._mapping  # type: ignore[attr-defined]
@@ -211,3 +217,29 @@ class PostgresMessageRepository(SessionOwner):
                 )
             ).first()
             return _bot_message(row) if row else None
+
+    async def chat_ids_for_user(self, user_id: int) -> list[int]:
+        async with self.session_scope() as session:
+            rows = (
+                await session.execute(
+                    text("SELECT DISTINCT chat_id FROM messages WHERE user_id = :user_id"),
+                    {"user_id": user_id},
+                )
+            ).all()
+            return [int(row[0]) for row in rows]
+
+    async def delete_for_user(self, user_id: int) -> int:
+        async with self.session_scope() as session:
+            result = await session.execute(
+                text("DELETE FROM messages WHERE user_id = :user_id"),
+                {"user_id": user_id},
+            )
+            return int(result.rowcount or 0)
+
+    async def delete_bot_messages_for_user(self, user_id: int) -> int:
+        async with self.session_scope() as session:
+            result = await session.execute(
+                text("DELETE FROM bot_messages WHERE user_id = :user_id"),
+                {"user_id": user_id},
+            )
+            return int(result.rowcount or 0)

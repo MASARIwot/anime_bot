@@ -9,7 +9,7 @@ from pathlib import Path
 import aiohttp
 from aiogram import Bot
 
-from config import BOT_TOKEN
+from config import current_config
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ async def _download(bot: Bot, file_id: str) -> bytes | None:
     telegram_file = await bot.get_file(file_id)
     if not telegram_file.file_path:
         return None
-    file_url = f"https://api.telegram.org/file/bot{BOT_TOKEN}/{telegram_file.file_path}"
+    file_url = f"https://api.telegram.org/file/bot{current_config().bot_token}/{telegram_file.file_path}"
     async with aiohttp.ClientSession() as session:
         async with session.get(file_url) as response:
             response.raise_for_status()

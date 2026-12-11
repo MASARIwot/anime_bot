@@ -41,6 +41,8 @@ class ChatRepository(Protocol):
 
     async def rewrite_chat_id(self, old_chat_id: int, new_chat_id: int) -> None: ...
 
+    async def chat_ids_for_member(self, user_id: int) -> list[int]: ...
+
 
 def _chat(row: object) -> Chat:
     data = row._mapping  # type: ignore[attr-defined]
@@ -201,6 +203,16 @@ class PostgresChatRepository(SessionOwner):
             ).first()
             return _member(row) if row else None
 
+    async def chat_ids_for_member(self, user_id: int) -> list[int]:
+        async with self.session_scope() as session:
+            rows = (
+                await session.execute(
+                    text("SELECT chat_id FROM chat_members WHERE user_id = :user_id"),
+                    {"user_id": user_id},
+                )
+            ).all()
+            return [int(row[0]) for row in rows]
+
     async def rewrite_chat_id(self, old_chat_id: int, new_chat_id: int) -> None:
         """Move stored rows from a group id onto the supergroup id."""
         if old_chat_id == new_chat_id:
@@ -357,6 +369,24 @@ async def _rewrite_chat_id(session: AsyncSession, old_id: int, new_id: int) -> N
         "UPDATE ops_events SET chat_id = :new_id WHERE chat_id = :old_id",
     ):
         await session.execute(text(statement), {"old_id": old_id, "new_id": new_id})
+
+    await session.execute(
+        text(
+            """
+            DELETE FROM deletable_messages AS src
+            WHERE src.chat_id = :old_id
+              AND EXISTS (
+                SELECT 1 FROM deletable_messages AS dest
+                WHERE dest.chat_id = :new_id AND dest.message_id = src.message_id
+              )
+            """
+        ),
+        {"old_id": old_id, "new_id": new_id},
+    )
+    await session.execute(
+        text("UPDATE deletable_messages SET chat_id = :new_id WHERE chat_id = :old_id"),
+        {"old_id": old_id, "new_id": new_id},
+    )
 
     if new is not None:
         await session.execute(text("DELETE FROM chats WHERE chat_id = :old_id"), {"old_id": old_id})
