@@ -1,0 +1,568 @@
+"""Named steps for one inbound message."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field, replace
+from datetime import datetime
+from typing import Protocol
+
+from yuko.agents.deps import AgentDeps
+from yuko.agents.intent import IntentClassifier, IntentResult
+from yuko.agents.reply import ReplyGenerator
+from yuko.agents.vibe import VibeClassifier
+from yuko.domain.turn import OutgoingMessage, ReplyDraft, TurnRequest, TurnResult
+from yuko.i18n import catalog
+from yuko.integrations.anime import AnimeLookup
+from yuko.integrations.web_search import WebSearch, normalize_query
+from yuko.repositories.messages import MessageRepository
+from yuko.repositories.moderation import ModerationRepository
+from yuko.repositories.pending_actions import PendingActionRepository
+from yuko.repositories.users import UserRepository
+from yuko.services.gate import ReplyClock, decide
+from yuko.services.language import choose_language
+from yuko.services.memory import MemoryService
+from yuko.services.moderation import NudgeCooldown, matches_blocklist, nudge_text
+from yuko.services.persona import PersonaBuilder
+from yuko.services.privacy import PrivacyService
+from yuko.services.recall import RecallService
+from yuko.services.stickers import StickerCatalog
+
+logger = logging.getLogger(__name__)
+
+VISION_HINTS = (
+    "що на фото",
+    "що на фотці",
+    "опиши фото",
+    "що на картинці",
+    "what is in this image",
+    "what is in this photo",
+    "describe the image",
+    "describe this photo",
+    "що це",
+    "what is this",
+    "what do you see",
+)
+
+ANIME_IMAGE_KEYWORDS = (
+    "аніме",
+    "anime",
+    "манга",
+    "manga",
+    "сері",
+    "епізод",
+    "episode",
+    "дивит",
+    "watch",
+    "season",
+    "сезон",
+    "recommend",
+)
+
+NAME_ONLY = {
+    "юко",
+    "yuko",
+    "yoko",
+    "youko",
+    "юка",
+    "йоко",
+    "привіт юко",
+    "юко привіт",
+    "hi yuko",
+    "hey yuko",
+    "hello yuko",
+}
+
+WEB_FALLBACK = (
+    "google",
+    "search",
+    "find",
+    "look up",
+    "пошукай",
+    "погугли",
+    "гугл",
+    "знайди",
+    "новини",
+    "news",
+    "latest",
+)
+
+
+class Embedder(Protocol):
+    async def embed(self, texts: list[str]) -> list[list[float]]: ...
+
+
+@dataclass
+class _TurnState:
+    request: TurnRequest
+    text: str = ""
+    language: str = "uk"
+    steps: list[str] = field(default_factory=list)
+    logged_id: int | None = None
+    gate_reason: str = ""
+    name_ping: bool = False
+    reply_context: str = ""
+    bot_snippet: str | None = None
+    recalled_block: str = ""
+    vibe: str = "chill"
+    intent: str = "none"
+    query: str | None = None
+    tool_context: str = ""
+    anime_context: str | None = None
+    draft: ReplyDraft | None = None
+    preferred_language: str | None = None
+
+
+class ChatTurnLock:
+    """One turn at a time per chat. Different chats may run together."""
+
+    def __init__(self) -> None:
+        self._locks: dict[int, asyncio.Lock] = {}
+        self._guard = asyncio.Lock()
+
+    async def lock_for(self, chat_id: int) -> asyncio.Lock:
+        async with self._guard:
+            lock = self._locks.get(chat_id)
+            if lock is None:
+                lock = asyncio.Lock()
+                self._locks[chat_id] = lock
+            return lock
+
+
+def normalize_ingest(request: TurnRequest) -> str:
+    base = (request.text or "").strip()
+    marker = (request.media_marker or "").strip()
+    if marker and base and not base.startswith(marker):
+        base = f"{marker} {base}"
+    elif marker and not base:
+        base = marker
+    label = (request.forward_label or "").strip()
+    if label and base:
+        base = f"[{label}] {base}"
+    elif label and not base:
+        base = f"[{label}]"
+    return " ".join(base.split()) if base else ""
+
+
+def wants_media_analysis(text: str, media_kind: str | None) -> bool:
+    if not media_kind:
+        return False
+    lower = " ".join((text or "").lower().split())
+    return any(hint in lower for hint in VISION_HINTS) or "?" in lower
+
+
+def should_send_poster(text: str, anime_context: str | None, title: str | None) -> bool:
+    if not title:
+        return False
+    lower = " ".join((text or "").lower().split())
+    if lower in NAME_ONLY:
+        return False
+    if any(keyword in lower for keyword in ANIME_IMAGE_KEYWORDS):
+        return True
+    if anime_context and ("[Live anime data" in anime_context or "[Live currently-airing" in anime_context):
+        return True
+    return False
+
+
+class TurnService:
+    def __init__(
+        self,
+        *,
+        messages: MessageRepository,
+        users: UserRepository,
+        moderation: ModerationRepository,
+        pending: PendingActionRepository,
+        privacy: PrivacyService,
+        recall: RecallService,
+        memory: MemoryService,
+        persona: PersonaBuilder,
+        stickers: StickerCatalog,
+        vibe: VibeClassifier,
+        intent: IntentClassifier,
+        reply: ReplyGenerator,
+        anime: AnimeLookup | None = None,
+        web: WebSearch | None = None,
+        embedder: Embedder | None = None,
+        nudge_cooldown: NudgeCooldown | None = None,
+        reply_clock: ReplyClock | None = None,
+        locks: ChatTurnLock | None = None,
+    ) -> None:
+        self._messages = messages
+        self._users = users
+        self._moderation = moderation
+        self._pending = pending
+        self._privacy = privacy
+        self._recall = recall
+        self._memory = memory
+        self._persona = persona
+        self._stickers = stickers
+        self._vibe = vibe
+        self._intent = intent
+        self._reply = reply
+        self._anime = anime
+        self._web = web
+        self._embedder = embedder
+        self._nudges = nudge_cooldown or NudgeCooldown()
+        self._clock = reply_clock or ReplyClock()
+        self._locks = locks or ChatTurnLock()
+
+    async def handle(self, request: TurnRequest) -> TurnResult:
+        lock = await self._locks.lock_for(request.chat_id)
+        async with lock:
+            try:
+                return await self._handle_locked(request)
+            except Exception:
+                logger.exception("Turn failed for chat %s", request.chat_id)
+                language = choose_language(request.text, language_code=request.language_code)
+                return TurnResult(
+                    kind="fallback",
+                    messages=(OutgoingMessage(text=catalog(language).FALLBACK),),
+                    chat_id=request.chat_id,
+                    thread_id=request.thread_id,
+                    user_id=request.user_id,
+                    language=language,
+                    steps=("fallback",),
+                )
+
+    async def _handle_locked(self, request: TurnRequest) -> TurnResult:
+        state = _TurnState(request=request)
+        early = await self.ingest(state)
+        if early is not None:
+            return early
+        early = await self.moderate(state)
+        if early is not None:
+            return early
+        early = await self.check_privacy(state)
+        if early is not None:
+            return early
+        await self.log_chat(state)
+        early = await self.pending(state)
+        if early is not None:
+            return early
+        early = await self.gate(state)
+        if early is not None:
+            return early
+        await self.recall(state)
+        await self.classify_vibe(state)
+        early = await self.route_intent(state)
+        if early is not None:
+            return early
+        await self.run_tools(state)
+        await self.respond(state)
+        await self.persist(state)
+        return self.present(state)
+
+    def _result(
+        self,
+        state: _TurnState,
+        kind: str,
+        messages: tuple[OutgoingMessage, ...] = (),
+        **extra: object,
+    ) -> TurnResult:
+        return TurnResult(
+            kind=kind,
+            messages=messages,
+            chat_id=state.request.chat_id,
+            thread_id=state.request.thread_id,
+            user_id=state.request.user_id,
+            language=state.language,
+            steps=tuple(state.steps),
+            **extra,  # type: ignore[arg-type]
+        )
+
+    async def ingest(self, state: _TurnState) -> TurnResult | None:
+        state.steps.append("ingest")
+        state.text = normalize_ingest(state.request)
+        user = await self._users.get(state.request.user_id)
+        state.preferred_language = user.preferred_language if user else None
+        state.language = choose_language(
+            state.text or state.request.text,
+            preferred=state.preferred_language,
+            language_code=state.request.language_code,
+        )
+        if not state.text:
+            return self._result(state, "silence")
+        return None
+
+    async def moderate(self, state: _TurnState) -> TurnResult | None:
+        state.steps.append("moderate")
+        keywords = [item.keyword for item in await self._moderation.list_keywords()]
+        if not matches_blocklist(state.text, keywords):
+            return None
+        if not self._nudges.allow(state.request.user_id):
+            return None
+        name = state.request.display_name or state.request.username or ""
+        text = nudge_text(state.language, name)
+        return self._result(
+            state,
+            "nudge",
+            (OutgoingMessage(text=text, sticker_mood="kso"),),
+            sticker_mood="kso",
+        )
+
+    async def check_privacy(self, state: _TurnState) -> TurnResult | None:
+        state.steps.append("check_privacy")
+        if await self._privacy.is_opted_out(state.request.user_id):
+            return self._result(state, "silence")
+        return None
+
+    async def log_chat(self, state: _TurnState) -> None:
+        state.steps.append("log_chat")
+        stored = await self._messages.add(
+            chat_id=state.request.chat_id,
+            thread_id=state.request.thread_id,
+            user_id=state.request.user_id,
+            role="user",
+            content=state.text,
+            telegram_message_id=state.request.telegram_message_id,
+        )
+        state.logged_id = stored.id
+
+    async def pending(self, state: _TurnState) -> TurnResult | None:
+        state.steps.append("pending")
+        request = state.request
+        found = None
+        if request.reply_to_message_id is not None:
+            found = await self._pending.find_open_prompt(
+                request.chat_id, request.user_id, request.reply_to_message_id
+            )
+        if found is None:
+            found = await self._pending.find_open_for_user(
+                request.chat_id, request.user_id, request.thread_id
+            )
+        if found is None:
+            return None
+        return self._result(
+            state,
+            "pending",
+            (OutgoingMessage(text=catalog(state.language).PENDING_WAIT),),
+        )
+
+    async def gate(self, state: _TurnState) -> TurnResult | None:
+        state.steps.append("gate")
+        request = state.request
+        snippet = None
+        replied_known = False
+        if request.reply_to_message_id is not None:
+            stored = await self._messages.get_bot_message(request.chat_id, request.reply_to_message_id)
+            if stored is not None:
+                snippet = stored.snippet
+                replied_known = True
+                state.bot_snippet = snippet
+        decision = decide(
+            request,
+            bot_snippet=snippet,
+            replied_to_bot_message=replied_known,
+            clock=self._clock,
+        )
+        state.gate_reason = decision.reason
+        state.name_ping = decision.name_ping
+        state.reply_context = decision.reply_context
+        if not decision.should_reply:
+            return self._result(state, "silence")
+        return None
+
+    async def recall(self, state: _TurnState) -> None:
+        state.steps.append("recall")
+        query_embedding = await self._embed_one(state.text)
+        loaded = await self._recall.load(
+            state.request,
+            query_embedding=query_embedding,
+            bot_snippet=state.bot_snippet,
+        )
+        state.recalled_block = loaded.prompt_block
+        if loaded.reply_context and not state.reply_context:
+            state.reply_context = loaded.reply_context
+
+    async def classify_vibe(self, state: _TurnState) -> None:
+        state.steps.append("classify_vibe")
+        deps = self._deps(state)
+        try:
+            state.vibe = await self._vibe.classify(text=state.text, context=state.recalled_block, deps=deps)
+        except Exception:
+            logger.warning("Vibe classification failed for chat %s", state.request.chat_id)
+            state.vibe = "chill"
+
+    async def route_intent(self, state: _TurnState) -> TurnResult | None:
+        state.steps.append("route_intent")
+        request = state.request
+        if wants_media_analysis(state.text, request.media_kind):
+            if request.media_kind in {"video", "animation"}:
+                state.intent = "video"
+            else:
+                state.intent = "vision"
+            return None
+        deps = self._deps(state)
+        try:
+            classified: IntentResult = await self._intent.classify(
+                text=state.text, context=state.recalled_block, deps=deps
+            )
+            state.intent = classified.intent
+            state.query = classified.query
+        except Exception:
+            logger.warning("Intent classification failed for chat %s", request.chat_id)
+            state.intent = "none"
+            state.query = None
+        if state.intent == "none" and any(word in state.text.lower() for word in WEB_FALLBACK):
+            state.intent = "web_search"
+            state.query = normalize_query(state.text) or state.text
+        if state.intent == "watch_create":
+            self._clock.mark(request.chat_id)
+            return self._result(
+                state,
+                "reply",
+                (OutgoingMessage(text=catalog(state.language).WATCH_LATER),),
+            )
+        return None
+
+    async def run_tools(self, state: _TurnState) -> None:
+        state.steps.append("run_tools")
+        today = datetime.now().strftime("%B %Y")
+        try:
+            if state.intent == "anime_airing" and self._anime is not None:
+                shows = await self._anime.currently_airing(limit=8)
+                if shows:
+                    lines = [f"[Live currently-airing anime from Jikan API, {today}:]"]
+                    for show in shows:
+                        lines.append(f"• {show.get('title')} — {show.get('score')} | {show.get('synopsis')}")
+                    state.tool_context = "\n".join(lines)
+                    state.anime_context = state.tool_context
+            elif state.intent == "anime_search" and state.query and self._anime is not None:
+                anime = await self._anime.search(state.query)
+                if anime:
+                    state.tool_context = (
+                        f"[Live anime data from Jikan API, {today}:]\n"
+                        f"Title: {anime.get('title')}\n"
+                        f"Score: {anime.get('score')} | Status: {anime.get('status')}\n"
+                        f"Synopsis: {anime.get('synopsis')}\n"
+                        f"URL: {anime.get('url')}"
+                    )
+                    state.anime_context = state.tool_context
+            elif state.intent == "web_search" and state.query and self._web is not None:
+                state.tool_context = await self._web.context(state.query)
+        except Exception:
+            logger.warning("Tool prefetch failed for chat %s", state.request.chat_id)
+
+    async def respond(self, state: _TurnState) -> None:
+        state.steps.append("respond")
+        system = await self._persona.build(
+            chat_type=state.request.chat_type,
+            language=state.language,
+            vibe=state.vibe,
+            context=state.recalled_block,
+            name_ping=state.name_ping and " ".join(state.text.lower().split()) in NAME_ONLY,
+        )
+        parts = [state.recalled_block, state.tool_context, state.reply_context, state.text]
+        user_text = "\n\n".join(part for part in parts if part)
+        images: tuple[bytes, ...] = ()
+        if state.intent in {"vision", "video"}:
+            if state.request.media_bytes_list:
+                images = state.request.media_bytes_list
+            elif state.request.media_bytes:
+                images = (state.request.media_bytes,)
+            if state.intent == "vision":
+                user_text += "\n\n[User asked about an image. Analyze the image when bytes are present.]"
+            else:
+                user_text += "\n\n[User asked about a short video. Analyze the frames when bytes are present.]"
+        try:
+            state.draft = await self._reply.generate(
+                system=system,
+                user_text=user_text,
+                deps=self._deps(state),
+                images=images,
+                image_mime=state.request.media_mime or "image/jpeg",
+            )
+        except Exception:
+            logger.warning("Reply model failed for chat %s", state.request.chat_id)
+            state.draft = ReplyDraft(text=catalog(state.language).FALLBACK, language=state.language)
+
+    async def persist(self, state: _TurnState) -> None:
+        state.steps.append("persist")
+        draft = state.draft or ReplyDraft(text="")
+        if state.logged_id is not None:
+            embedding = await self._embed_one(state.text)
+            if embedding is not None:
+                await self._messages.set_embedding(state.logged_id, embedding)
+        if draft.text:
+            embedding = await self._embed_one(draft.text)
+            await self._messages.add(
+                chat_id=state.request.chat_id,
+                thread_id=state.request.thread_id,
+                user_id=state.request.user_id,
+                role="assistant",
+                content=draft.text,
+                embedding=embedding,
+            )
+        if draft.remember:
+            await self._memory.apply(
+                user_id=state.request.user_id,
+                chat_id=state.request.chat_id,
+                thread_id=state.request.thread_id,
+                candidates=draft.remember,
+                deps=self._deps(state),
+            )
+        self._clock.mark(state.request.chat_id)
+
+    def present(self, state: _TurnState) -> TurnResult:
+        state.steps.append("present")
+        draft = state.draft or ReplyDraft(text="")
+        if not draft.text and not draft.sticker:
+            return self._result(state, "silence")
+        mood = draft.sticker if draft.sticker in self._stickers.moods() else None
+        poster_title = draft.anime_image if should_send_poster(state.text, state.anime_context, draft.anime_image) else None
+        kind = "fallback" if draft.text == catalog(state.language).FALLBACK else "reply"
+        return self._result(
+            state,
+            kind,
+            (OutgoingMessage(text=draft.text, sticker_mood=mood),),
+            sticker_mood=mood,
+            poster_title=poster_title,
+        )
+
+    async def record_sent_reply(
+        self,
+        *,
+        chat_id: int,
+        message_id: int,
+        user_id: int,
+        snippet: str,
+    ) -> None:
+        await self._messages.add_bot_message(
+            chat_id=chat_id,
+            message_id=message_id,
+            user_id=user_id,
+            snippet=snippet[:200],
+        )
+
+    async def _embed_one(self, text: str) -> list[float] | None:
+        if self._embedder is None or not text.strip():
+            return None
+        try:
+            vectors = await self._embedder.embed([text])
+        except Exception:
+            logger.warning("Embedding failed")
+            return None
+        if not vectors:
+            return None
+        return list(vectors[0])
+
+    def _deps(self, state: _TurnState) -> AgentDeps:
+        media: tuple[bytes, ...] = state.request.media_bytes_list
+        if not media and state.request.media_bytes:
+            media = (state.request.media_bytes,)
+        return AgentDeps(
+            chat_id=state.request.chat_id,
+            user_id=state.request.user_id,
+            chat_type=state.request.chat_type,
+            language=state.language,
+            recalled_context=state.recalled_block,
+            media=media,
+        )
+
+
+# Keep replace imported for callers that adjust requests in tests.
+_ = replace
+_ = Callable
+_ = Awaitable

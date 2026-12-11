@@ -1,12 +1,19 @@
 """Turn request and result types.
 
-Handlers and the turn service are later steps. These types stay free of
-Telegram objects so later layers can share them.
+These types stay free of Telegram objects so handlers and services can share them.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True, slots=True)
+class Mention:
+    """A mention extracted by the handler. Usernames omit the leading @."""
+
+    username: str | None = None
+    user_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +29,16 @@ class TurnRequest:
     language_code: str | None = None
     media_bytes: bytes | None = None
     media_kind: str | None = None
+    media_marker: str = ""
+    forward_label: str = ""
+    display_name: str = ""
+    username: str | None = None
+    mentions: tuple[Mention, ...] = ()
+    reply_text: str = ""
+    bot_id: int = 0
+    bot_username: str = ""
+    media_bytes_list: tuple[bytes, ...] = ()
+    media_mime: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,9 +46,39 @@ class OutgoingMessage:
     text: str
     sticker_file_id: str | None = None
     photo_file_id: str | None = None
+    photo_url: str | None = None
+    sticker_mood: str | None = None
+    html: bool = False
+    disable_preview: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class RememberCandidate:
+    key: str
+    value: str
+    sensitivity: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ReplyDraft:
+    text: str
+    sticker: str | None = None
+    remember: tuple[RememberCandidate, ...] = ()
+    anime_image: str | None = None
+    language: str = "uk"
 
 
 @dataclass(frozen=True, slots=True)
 class TurnResult:
     kind: str
     messages: tuple[OutgoingMessage, ...] = field(default_factory=tuple)
+    chat_id: int | None = None
+    thread_id: int = 0
+    user_id: int | None = None
+    language: str = "uk"
+    sticker_mood: str | None = None
+    poster_title: str | None = None
+    poster_url: str | None = None
+    poster_caption: str | None = None
+    steps: tuple[str, ...] = ()
+    reply_to_user_message: bool = True

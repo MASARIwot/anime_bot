@@ -1,0 +1,15 @@
+{
+  "default_pack": "yuko-default",
+  "packs": [
+    {
+      "name": "yuko-default",
+      "stickers": [
+        {"mood": "greeting", "file_id": "BQADAgADjAgAAgP7RwJ0HApK033ZMQI"},
+        {"mood": "sad", "file_id": "BQADAgADiggAAgP7RwISczJpa9hUMAI"},
+        {"mood": "shy", "file_id": "BQADAgADjggAAgP7RwL4PBpeqRsWGwI"},
+        {"mood": "scared", "file_id": "BQADAgADjQcAAgP7RwJ1CBW45lNNHAI"},
+        {"mood": "kso", "file_id": "BQADAgADkAgAAgP7RwJM4vHYO_YI4QI"}
+      ]
+    }
+  ]
+}

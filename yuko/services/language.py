@@ -1,0 +1,42 @@
+"""Choose the UI language for a turn."""
+
+from __future__ import annotations
+
+import re
+
+_UK_MARKERS = re.compile(r"[іїєґІЇЄҐ]")
+_CYRILLIC = re.compile(r"[А-Яа-яЁёІіЇїЄєҐґ]")
+_LATIN = re.compile(r"[A-Za-z]")
+
+
+def detect_language(text: str) -> str | None:
+    """Return uk or en when the conversation text is clearly one language."""
+    sample = text or ""
+    cyr = len(_CYRILLIC.findall(sample))
+    lat = len(_LATIN.findall(sample))
+    if cyr >= 3 and cyr > lat:
+        return "uk"
+    if _UK_MARKERS.search(sample) and cyr >= lat:
+        return "uk"
+    if lat >= 3 and lat > cyr * 2:
+        return "en"
+    return None
+
+
+def choose_language(
+    text: str,
+    *,
+    preferred: str | None = None,
+    language_code: str | None = None,
+) -> str:
+    detected = detect_language(text)
+    if detected:
+        return detected
+    if preferred in {"uk", "en"}:
+        return preferred
+    code = (language_code or "").lower()
+    if code.startswith("en"):
+        return "en"
+    if code.startswith("uk"):
+        return "uk"
+    return "uk"

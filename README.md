@@ -72,6 +72,12 @@ python main.py
 
 Yuko will print `Yuko is online 🌸` and start polling Telegram.
 
+The rewrite stays beside this process. Start it only when Postgres settings are present:
+
+```bash
+python -m yuko.main
+```
+
 ---
 
 ## Project structure

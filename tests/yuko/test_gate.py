@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from yuko.domain.turn import Mention, TurnRequest
+from yuko.services.gate import ReplyClock, decide
+from yuko.services.moderation import matches_blocklist
+from yuko.services.stickers import StickerCatalog
+from yuko.telegram.presenters.escaping import escape_html, prepared_text
+
+
+def _request(**overrides) -> TurnRequest:
+    base = dict(
+        chat_id=-100,
+        user_id=7,
+        chat_type="supergroup",
+        thread_id=0,
+        text="просто розмова",
+        bot_id=99,
+        bot_username="yuko_bot",
+    )
+    base.update(overrides)
+    return TurnRequest(**base)
+
+
+def test_private_chat_always_replies() -> None:
+    decision = decide(_request(chat_type="private", text="просто розмова"))
+    assert decision.should_reply is True
+    assert decision.reason == "private"
+
+
+def test_mention_of_someone_else_does_not_open_the_gate() -> None:
+    decision = decide(_request(text="привіт @olya", mentions=(Mention(username="olya"),)))
+    assert decision.should_reply is False
+
+
+def test_mention_of_yuko_opens_the_gate() -> None:
+    decision = decide(_request(text="привіт @yuko_bot", mentions=(Mention(username="yuko_bot"),)))
+    assert decision.should_reply is True
+    assert decision.reason == "mention"
+
+
+def test_text_mention_of_bot_id_opens_the_gate() -> None:
+    decision = decide(_request(text="Юко", mentions=(Mention(user_id=99),)))
+    assert decision.should_reply is True
+
+
+def test_name_trigger_opens_the_gate() -> None:
+    decision = decide(_request(text="youko, ти тут?"))
+    assert decision.should_reply is True
+    assert decision.reason == "name"
+
+
+def test_keyword_chime_in_respects_cooldown() -> None:
+    clock = ReplyClock()
+    now = datetime(2026, 12, 11, 12, 0, 0)
+    first = decide(_request(text="порадь аніме"), clock=clock, now=now)
+    assert first.should_reply is True
+    assert first.reason == "keyword"
+    clock.mark(-100, now=now)
+    blocked = decide(_request(text="порадь аніме"), clock=clock, now=now + timedelta(seconds=10))
+    assert blocked.should_reply is False
+    later = decide(_request(text="порадь аніме"), clock=clock, now=now + timedelta(seconds=31))
+    assert later.should_reply is True
+
+
+def test_reply_to_bot_uses_stored_snippet() -> None:
+    decision = decide(
+        _request(text="а далі?", reply_to_message_id=55, reply_to_user_id=99),
+        bot_snippet="попередня відповідь",
+        replied_to_bot_message=True,
+    )
+    assert decision.should_reply is True
+    assert "попередня відповідь" in decision.reply_context
+
+
+def test_reply_to_another_person_stays_closed_without_other_triggers() -> None:
+    decision = decide(_request(text="згоден", reply_to_message_id=12, reply_to_user_id=3))
+    assert decision.should_reply is False
+
+
+def test_blocklist_matches_lemma_and_phrase() -> None:
+    assert matches_blocklist("ти тупий сьогодні", ["тупий", "shut up"]) is True
+    assert matches_blocklist("please shut up now", ["shut up"]) is True
+    assert matches_blocklist("гарна кава", ["тупий", "shut up"]) is False
+
+
+def test_sticker_catalog_keeps_default_moods_and_override() -> None:
+    catalog = StickerCatalog.load()
+    assert set(catalog.moods()) >= {"greeting", "sad", "shy", "scared", "kso"}
+    assert catalog.file_id_for("greeting")
+    assert catalog.file_id_for("unknown-mood") is None
+
+
+def test_model_text_is_escaped_before_send() -> None:
+    assert escape_html("<b>hi</b> & you") == "&lt;b&gt;hi&lt;/b&gt; &amp; you"
+    assert prepared_text("<script>", already_html=False) == "&lt;script&gt;"
+    assert prepared_text("<b>Меню</b>", already_html=True) == "<b>Меню</b>"
