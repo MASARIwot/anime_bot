@@ -37,6 +37,14 @@ class PendingActionRepository(Protocol):
         self, chat_id: int, owner_user_id: int, thread_id: int = 0
     ) -> PendingAction | None: ...
 
+    async def set_prompt_message_id(self, action_id: str, prompt_message_id: int) -> None: ...
+
+    async def list_open_for_owner(self, owner_user_id: int, kind: str | None = None) -> list[PendingAction]: ...
+
+    async def consume_if_owner(self, action_id: str, owner_user_id: int) -> PendingAction | None: ...
+
+    async def delete_for_owner(self, owner_user_id: int) -> int: ...
+
 
 def _pending(row: object) -> PendingAction:
     data = row._mapping  # type: ignore[attr-defined]
@@ -185,3 +193,61 @@ class PostgresPendingActionRepository(SessionOwner):
                 )
             ).first()
             return _pending(row) if row else None
+
+    async def set_prompt_message_id(self, action_id: str, prompt_message_id: int) -> None:
+        async with self.session_scope() as session:
+            await session.execute(
+                text("UPDATE pending_actions SET prompt_message_id = :prompt WHERE id = :id"),
+                {"id": action_id, "prompt": prompt_message_id},
+            )
+
+    async def list_open_for_owner(self, owner_user_id: int, kind: str | None = None) -> list[PendingAction]:
+        clause = "AND kind = :kind" if kind else ""
+        params: dict[str, object] = {"owner_user_id": owner_user_id}
+        if kind:
+            params["kind"] = kind
+        async with self.session_scope() as session:
+            rows = (
+                await session.execute(
+                    text(
+                        f"""
+                        SELECT * FROM pending_actions
+                        WHERE owner_user_id = :owner_user_id
+                          AND consumed_at IS NULL
+                          AND expires_at > now()
+                          {clause}
+                        ORDER BY created_at
+                        """
+                    ),
+                    params,
+                )
+            ).all()
+            return [_pending(row) for row in rows]
+
+    async def consume_if_owner(self, action_id: str, owner_user_id: int) -> PendingAction | None:
+        async with self.session_scope() as session:
+            row = (
+                await session.execute(
+                    text(
+                        """
+                        UPDATE pending_actions
+                        SET consumed_at = now()
+                        WHERE id = :id
+                          AND owner_user_id = :owner_user_id
+                          AND consumed_at IS NULL
+                          AND expires_at > now()
+                        RETURNING *
+                        """
+                    ),
+                    {"id": action_id, "owner_user_id": owner_user_id},
+                )
+            ).first()
+            return _pending(row) if row else None
+
+    async def delete_for_owner(self, owner_user_id: int) -> int:
+        async with self.session_scope() as session:
+            result = await session.execute(
+                text("DELETE FROM pending_actions WHERE owner_user_id = :owner_user_id"),
+                {"owner_user_id": owner_user_id},
+            )
+            return int(result.rowcount or 0)

@@ -29,6 +29,7 @@ class CommandService:
         web: WebSearch | None = None,
         feedback_chat_id: int | None = None,
         moderation_chat_id: int | None = None,
+        privacy_service: PrivacyService | None = None,
     ) -> None:
         self._users = users
         self._privacy = privacy
@@ -39,6 +40,12 @@ class CommandService:
         self._web = web
         self.feedback_chat_id = feedback_chat_id
         self.moderation_chat_id = moderation_chat_id
+        self._privacy_service = privacy_service or privacy
+
+    async def remember_staff_copy(self, *, chat_id: int, message_id: int, user_id: int, kind: str) -> None:
+        await self._privacy_service.record_copy(
+            chat_id=chat_id, message_id=message_id, user_id=user_id, kind=kind
+        )
 
     async def language_for(self, user_id: int, text: str, language_code: str | None) -> str:
         user = await self._users.get(user_id)

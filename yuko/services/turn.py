@@ -14,6 +14,7 @@ from yuko.agents.intent import IntentClassifier, IntentResult
 from yuko.agents.reply import ReplyGenerator
 from yuko.agents.vibe import VibeClassifier
 from yuko.domain.turn import OutgoingMessage, ReplyDraft, TurnRequest, TurnResult
+from yuko.domain.view import ConfirmationPrompt
 from yuko.i18n import catalog
 from yuko.integrations.anime import AnimeLookup
 from yuko.integrations.web_search import WebSearch, normalize_query
@@ -113,6 +114,7 @@ class _TurnState:
     anime_context: str | None = None
     draft: ReplyDraft | None = None
     preferred_language: str | None = None
+    confirmations: tuple[ConfirmationPrompt, ...] = ()
 
 
 class ChatTurnLock:
@@ -269,6 +271,8 @@ class TurnService:
             user_id=state.request.user_id,
             language=state.language,
             steps=tuple(state.steps),
+            chat_type=state.request.chat_type,
+            confirmations=state.confirmations,
             **extra,  # type: ignore[arg-type]
         )
 
@@ -329,10 +333,9 @@ class TurnService:
                 request.chat_id, request.user_id, request.reply_to_message_id
             )
         if found is None:
-            found = await self._pending.find_open_for_user(
-                request.chat_id, request.user_id, request.thread_id
-            )
-        if found is None:
+            return None
+        # Button actions stay open without blocking the next message.
+        if found.kind in {"confirm_fact", "forget_fact", "memory_page", "settings_action"}:
             return None
         return self._result(
             state,
@@ -496,13 +499,15 @@ class TurnService:
                 embedding=embedding,
             )
         if draft.remember:
-            await self._memory.apply(
+            prompts = await self._memory.apply(
                 user_id=state.request.user_id,
                 chat_id=state.request.chat_id,
                 thread_id=state.request.thread_id,
                 candidates=draft.remember,
                 deps=self._deps(state),
+                language=state.language,
             )
+            state.confirmations = tuple(prompts)
         self._clock.mark(state.request.chat_id)
 
     def present(self, state: _TurnState) -> TurnResult:

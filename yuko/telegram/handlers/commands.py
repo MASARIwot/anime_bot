@@ -1,4 +1,4 @@
-"""Commands for the rewrite. Later steps add memory, settings, and staff actions."""
+"""Commands for the rewrite. Later steps add staff actions."""
 
 from __future__ import annotations
 
@@ -6,9 +6,15 @@ from aiogram import Bot, Router
 from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
+from yuko.domain.view import Screen
 from yuko.services.commands import CommandService
+from yuko.services.memory import MemoryService
+from yuko.services.privacy import PrivacyService
 from yuko.services.stickers import StickerCatalog
 from yuko.telegram.context import BotIdentity, command_target, thread_id_of
+from yuko.telegram.presenters.send import send_screen, try_ephemeral
+from yuko.telegram.presenters.keyboards import markup_for
+from yuko.telegram.presenters.escaping import prepared_text
 
 router = Router()
 
@@ -29,13 +35,195 @@ async def _language(commands: CommandService, message: Message) -> str:
     )
 
 
+async def _send_personal(
+    message: Message,
+    bot: Bot,
+    screen: Screen,
+    *,
+    bot_identity: BotIdentity,
+    privacy: PrivacyService | None,
+    user_id: int,
+    kind: str,
+    fallback: Screen | None = None,
+) -> None:
+    group = str(message.chat.type) in {"group", "supergroup"}
+    if group:
+        thread = thread_id_of(message) or None
+        sent = await try_ephemeral(
+            bot,
+            chat_id=message.chat.id,
+            user_id=user_id,
+            text=prepared_text(screen.text, already_html=screen.html),
+            markup=markup_for(screen, bot_username=bot_identity.username),
+            thread_id=thread,
+        )
+        if sent is None:
+            # Personal facts stay out of the shared timeline.
+            notice = fallback if fallback is not None else screen
+            sent = await send_screen(message, notice, bot_username=bot_identity.username)
+    else:
+        sent = await send_screen(message, screen, bot_username=bot_identity.username)
+    if sent is not None and privacy is not None:
+        await privacy.record_copy(
+            chat_id=message.chat.id,
+            message_id=sent.message_id,
+            user_id=user_id,
+            kind=kind,
+        )
+
+
+async def _open_memory(
+    message: Message,
+    bot: Bot,
+    memory: MemoryService,
+    privacy: PrivacyService,
+    commands: CommandService,
+    bot_identity: BotIdentity,
+    *,
+    include_pending: bool = False,
+) -> None:
+    if message.from_user is None:
+        return
+    language = await _language(commands, message)
+    group = str(message.chat.type) in {"group", "supergroup"}
+    if group:
+        from yuko.domain.view import Screen as ViewScreen
+        from yuko.i18n import catalog
+
+        strings = catalog(language)
+        notice = ViewScreen(
+            text=strings.MEMORY_GROUP_NOTICE,
+            deep_link_payload="memory",
+            deep_link_label=strings.MEMORY_OPEN_DM,
+        )
+        screen = await memory.memory_screen(
+            user_id=message.from_user.id,
+            chat_id=message.chat.id,
+            language=language,
+        )
+        await _send_personal(
+            message,
+            bot,
+            screen,
+            bot_identity=bot_identity,
+            privacy=privacy,
+            user_id=message.from_user.id,
+            kind="memory",
+            fallback=notice,
+        )
+        return
+    if include_pending:
+        for pending in await memory.pending_confirmation_screens(message.from_user.id, language):
+            await _send_personal(
+                message,
+                bot,
+                pending,
+                bot_identity=bot_identity,
+                privacy=privacy,
+                user_id=message.from_user.id,
+                kind="confirmation",
+            )
+    screen = await memory.memory_screen(
+        user_id=message.from_user.id,
+        chat_id=message.chat.id,
+        language=language,
+    )
+    await _send_personal(
+        message, bot, screen, bot_identity=bot_identity, privacy=privacy, user_id=message.from_user.id, kind="memory"
+    )
+
+
+async def _open_settings(
+    message: Message,
+    bot: Bot,
+    memory: MemoryService,
+    privacy: PrivacyService,
+    commands: CommandService,
+    bot_identity: BotIdentity,
+) -> None:
+    if message.from_user is None:
+        return
+    language = await _language(commands, message)
+    if str(message.chat.type) in {"group", "supergroup"}:
+        screen = await privacy.settings_screen(message.from_user.id, language, message.chat.id)
+        await _send_personal(
+            message,
+            bot,
+            screen,
+            bot_identity=bot_identity,
+            privacy=privacy,
+            user_id=message.from_user.id,
+            kind="settings",
+            fallback=privacy.group_settings_notice(language),
+        )
+        return
+    screen = await privacy.settings_screen(message.from_user.id, language, message.chat.id)
+    await _send_personal(
+        message, bot, screen, bot_identity=bot_identity, privacy=privacy, user_id=message.from_user.id, kind="settings"
+    )
+    facts = await memory.memory_screen(
+        user_id=message.from_user.id,
+        chat_id=message.chat.id,
+        language=language,
+        grouped=True,
+    )
+    await _send_personal(
+        message, bot, facts, bot_identity=bot_identity, privacy=privacy, user_id=message.from_user.id, kind="memory"
+    )
+
+
 @router.message(Command("start"))
-async def cmd_start(message: Message, command: CommandObject, commands: CommandService, bot_identity: BotIdentity) -> None:
+async def cmd_start(
+    message: Message,
+    command: CommandObject,
+    commands: CommandService,
+    bot_identity: BotIdentity,
+    bot: Bot,
+    memory: MemoryService,
+    privacy: PrivacyService,
+) -> None:
     if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
         return
     language = await _language(commands, message)
+    payload = (command.args or "").strip()
+    if str(message.chat.type) == "private" and payload == "settings":
+        await _open_settings(message, bot, memory, privacy, commands, bot_identity)
+        return
+    if str(message.chat.type) == "private" and payload == "memory":
+        await _open_memory(
+            message, bot, memory, privacy, commands, bot_identity, include_pending=True
+        )
+        return
     text = await commands.start(chat_type=str(message.chat.type), language=language, payload=command.args)
     await message.reply(text)
+
+
+@router.message(Command("memory"))
+async def cmd_memory(
+    message: Message,
+    commands: CommandService,
+    bot_identity: BotIdentity,
+    bot: Bot,
+    memory: MemoryService,
+    privacy: PrivacyService,
+) -> None:
+    if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
+        return
+    await _open_memory(message, bot, memory, privacy, commands, bot_identity)
+
+
+@router.message(Command("settings"))
+async def cmd_settings(
+    message: Message,
+    commands: CommandService,
+    bot_identity: BotIdentity,
+    bot: Bot,
+    memory: MemoryService,
+    privacy: PrivacyService,
+) -> None:
+    if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
+        return
+    await _open_settings(message, bot, memory, privacy, commands, bot_identity)
 
 
 @router.message(Command("help"))
@@ -88,6 +276,7 @@ async def cmd_idea(
     bot_identity: BotIdentity,
     bot: Bot,
     stickers: StickerCatalog,
+    privacy: PrivacyService | None = None,
 ) -> None:
     if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
         return
@@ -100,8 +289,24 @@ async def cmd_idea(
     )
     if body and commands.feedback_chat_id is not None:
         try:
-            await bot.send_message(commands.feedback_chat_id, reply)
-            await bot.forward_message(commands.feedback_chat_id, message.chat.id, message.message_id)
+            posted = await bot.send_message(commands.feedback_chat_id, reply)
+            forwarded = await bot.forward_message(
+                commands.feedback_chat_id, message.chat.id, message.message_id
+            )
+            if privacy_record := getattr(commands, "record_copy", None):
+                _ = privacy_record
+            await commands.remember_staff_copy(
+                chat_id=commands.feedback_chat_id,
+                message_id=posted.message_id,
+                user_id=message.from_user.id,
+                kind="feedback",
+            )
+            await commands.remember_staff_copy(
+                chat_id=commands.feedback_chat_id,
+                message_id=forwarded.message_id,
+                user_id=message.from_user.id,
+                kind="feedback",
+            )
         except Exception:
             pass
     sticker = stickers.file_id_for("shy")
@@ -173,8 +378,23 @@ async def cmd_report(
     await message.reply(ack)
     if staff and commands.moderation_chat_id is not None:
         try:
-            await bot.send_message(commands.moderation_chat_id, staff)
+            posted = await bot.send_message(commands.moderation_chat_id, staff)
+            owner = reported_id or message.from_user.id
+            await commands.remember_staff_copy(
+                chat_id=commands.moderation_chat_id,
+                message_id=posted.message_id,
+                user_id=owner,
+                kind="staff_copy",
+            )
             if replied is not None:
-                await bot.forward_message(commands.moderation_chat_id, message.chat.id, replied.message_id)
+                forwarded = await bot.forward_message(
+                    commands.moderation_chat_id, message.chat.id, replied.message_id
+                )
+                await commands.remember_staff_copy(
+                    chat_id=commands.moderation_chat_id,
+                    message_id=forwarded.message_id,
+                    user_id=owner,
+                    kind="staff_copy",
+                )
         except Exception:
             pass

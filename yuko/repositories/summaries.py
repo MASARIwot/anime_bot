@@ -27,6 +27,10 @@ class SummaryRepository(Protocol):
 
     async def list_for_user(self, chat_id: int, user_id: int, *, limit: int = 20) -> list[Summary]: ...
 
+    async def delete_for_user(self, user_id: int) -> int: ...
+
+    async def delete_chat_summaries(self, chat_ids: list[int]) -> int: ...
+
 
 def _summary(row: object) -> Summary:
     data = row._mapping  # type: ignore[attr-defined]
@@ -126,3 +130,21 @@ class PostgresSummaryRepository(SessionOwner):
                 )
             ).all()
             return [_summary(row) for row in rows]
+
+    async def delete_for_user(self, user_id: int) -> int:
+        async with self.session_scope() as session:
+            result = await session.execute(
+                text("DELETE FROM summaries WHERE user_id = :user_id"),
+                {"user_id": user_id},
+            )
+            return int(result.rowcount or 0)
+
+    async def delete_chat_summaries(self, chat_ids: list[int]) -> int:
+        if not chat_ids:
+            return 0
+        async with self.session_scope() as session:
+            result = await session.execute(
+                text("DELETE FROM summaries WHERE kind = 'chat' AND chat_id = ANY(:chat_ids)"),
+                {"chat_ids": chat_ids},
+            )
+            return int(result.rowcount or 0)

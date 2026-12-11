@@ -127,7 +127,7 @@ async def test_pending_prompt_stops_the_turn(sessions) -> None:
     await users.upsert(user_id=7, first_name="Оля")
     pending = PostgresPendingActionRepository(sessions)
     await pending.add(
-        kind="confirm_fact",
+        kind="watch_candidate",
         chat_id=7,
         owner_user_id=7,
         thread_id=0,

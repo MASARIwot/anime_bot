@@ -11,6 +11,8 @@ from aiogram.enums import ChatAction
 from aiogram.types import Message
 
 from yuko.integrations.anime import AnimeLookup
+from yuko.services.memory import MemoryService
+from yuko.services.privacy import PrivacyService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
 from yuko.services.turn import TurnService
 from yuko.telegram.context import BotIdentity, command_target, turn_request_from_message
@@ -59,6 +61,8 @@ async def handle_message(
     stickers: StickerCatalog,
     sticker_cooldown: StickerCooldown,
     anime: AnimeLookup | None = None,
+    memory: MemoryService | None = None,
+    privacy: PrivacyService | None = None,
 ) -> None:
     if message.from_user is None:
         return
@@ -84,4 +88,7 @@ async def handle_message(
         cooldown=sticker_cooldown,
         turns=turns,
         poster_lookup=lookup,
+        memory=memory,
+        privacy=privacy,
+        bot_username=bot_identity.username,
     )

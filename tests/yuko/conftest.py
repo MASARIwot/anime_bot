@@ -62,7 +62,8 @@ async def sessions(engine: AsyncEngine):
                     media_files, prompt_rules, ops_events, feedback, menu_items,
                     moderation_actions, warns, reports, blocklist_keywords,
                     watch_runs, watch_tasks, pending_actions, summaries, facts,
-                    bot_messages, messages, chat_members, users, chats
+                    bot_messages, messages, chat_members, users, chats,
+                    deletable_messages
                 RESTART IDENTITY CASCADE
                 """
             )

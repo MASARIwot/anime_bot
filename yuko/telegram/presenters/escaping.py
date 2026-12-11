@@ -13,3 +13,8 @@ def prepared_text(text: str, *, already_html: bool) -> str:
     if already_html:
         return text
     return escape_html(text)
+
+
+def escape_dynamic(text: str) -> str:
+    """Escape a value that will be placed inside trusted HTML."""
+    return escape_html(text)
