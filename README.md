@@ -6,7 +6,7 @@ Yuko is a Japanese-themed anime fan bot for a Telegram group, tied to a real ani
 
 ## Requirements
 
-- Python 3.11+
+- Python 3.13
 - [ffmpeg](https://ffmpeg.org/) on PATH (used to extract keyframes from video clips)
 - A Telegram bot token ([create one via @BotFather](https://t.me/BotFather))
 - An OpenAI API key
@@ -343,3 +343,8 @@ pip-compile --upgrade pyproject.toml -o requirements.txt
 pip install -e ".[dev]"
 make test        # or: pytest
 ```
+
+Repository and migration tests for the `yuko` package need Postgres. Set
+`DATABASE_URL` to a Postgres database, for example
+`postgresql+asyncpg://yuko:yuko@localhost:5432/yuko_test`. The current bot
+still starts with `python main.py`.

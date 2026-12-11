@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+import secrets
+from datetime import datetime
+from typing import Any, Protocol
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from yuko.domain.watch import PendingAction
+from yuko.repositories._session import SessionOwner
+
+
+class PendingActionRepository(Protocol):
+    async def add(
+        self,
+        *,
+        kind: str,
+        chat_id: int,
+        expires_at: datetime,
+        payload: dict[str, Any] | None = None,
+        owner_user_id: int | None = None,
+        thread_id: int = 0,
+        prompt_message_id: int | None = None,
+        action_id: str | None = None,
+    ) -> PendingAction: ...
+
+    async def get(self, action_id: str) -> PendingAction | None: ...
+
+    async def consume(self, action_id: str) -> PendingAction | None: ...
+
+    async def find_open_prompt(
+        self, chat_id: int, owner_user_id: int, prompt_message_id: int
+    ) -> PendingAction | None: ...
+
+
+def _pending(row: object) -> PendingAction:
+    data = row._mapping  # type: ignore[attr-defined]
+    payload = data["payload"] or {}
+    return PendingAction(
+        id=data["id"],
+        kind=data["kind"],
+        owner_user_id=data["owner_user_id"],
+        chat_id=data["chat_id"],
+        thread_id=data["thread_id"],
+        payload=dict(payload),
+        prompt_message_id=data["prompt_message_id"],
+        expires_at=data["expires_at"],
+        consumed_at=data["consumed_at"],
+        created_at=data["created_at"],
+    )
+
+
+class PostgresPendingActionRepository(SessionOwner):
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        session: AsyncSession | None = None,
+    ) -> None:
+        super().__init__(session_factory, session)
+
+    async def add(
+        self,
+        *,
+        kind: str,
+        chat_id: int,
+        expires_at: datetime,
+        payload: dict[str, Any] | None = None,
+        owner_user_id: int | None = None,
+        thread_id: int = 0,
+        prompt_message_id: int | None = None,
+        action_id: str | None = None,
+    ) -> PendingAction:
+        token = action_id or secrets.token_urlsafe(8)
+        async with self.session_scope() as session:
+            row = (
+                await session.execute(
+                    text(
+                        """
+                        INSERT INTO pending_actions (
+                            id, kind, owner_user_id, chat_id, thread_id, payload,
+                            prompt_message_id, expires_at, created_at
+                        ) VALUES (
+                            :id, :kind, :owner_user_id, :chat_id, :thread_id, CAST(:payload AS jsonb),
+                            :prompt_message_id, :expires_at, now()
+                        )
+                        RETURNING *
+                        """
+                    ),
+                    {
+                        "id": token,
+                        "kind": kind,
+                        "owner_user_id": owner_user_id,
+                        "chat_id": chat_id,
+                        "thread_id": thread_id,
+                        "payload": __import__("json").dumps(payload or {}),
+                        "prompt_message_id": prompt_message_id,
+                        "expires_at": expires_at,
+                    },
+                )
+            ).one()
+            return _pending(row)
+
+    async def get(self, action_id: str) -> PendingAction | None:
+        async with self.session_scope() as session:
+            row = (
+                await session.execute(
+                    text("SELECT * FROM pending_actions WHERE id = :id"),
+                    {"id": action_id},
+                )
+            ).first()
+            return _pending(row) if row else None
+
+    async def consume(self, action_id: str) -> PendingAction | None:
+        async with self.session_scope() as session:
+            row = (
+                await session.execute(
+                    text(
+                        """
+                        UPDATE pending_actions
+                        SET consumed_at = now()
+                        WHERE id = :id AND consumed_at IS NULL AND expires_at > now()
+                        RETURNING *
+                        """
+                    ),
+                    {"id": action_id},
+                )
+            ).first()
+            return _pending(row) if row else None
+
+    async def find_open_prompt(
+        self, chat_id: int, owner_user_id: int, prompt_message_id: int
+    ) -> PendingAction | None:
+        async with self.session_scope() as session:
+            row = (
+                await session.execute(
+                    text(
+                        """
+                        SELECT * FROM pending_actions
+                        WHERE chat_id = :chat_id
+                          AND owner_user_id = :owner_user_id
+                          AND prompt_message_id = :prompt_message_id
+                          AND consumed_at IS NULL
+                          AND expires_at > now()
+                        ORDER BY created_at DESC
+                        LIMIT 1
+                        """
+                    ),
+                    {
+                        "chat_id": chat_id,
+                        "owner_user_id": owner_user_id,
+                        "prompt_message_id": prompt_message_id,
+                    },
+                )
+            ).first()
+            return _pending(row) if row else None
