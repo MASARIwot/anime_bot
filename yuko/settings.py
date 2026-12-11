@@ -71,6 +71,8 @@ class Settings(BaseSettings):
     db_pool_size: int = Field(default=5, alias="DB_POOL_SIZE")
     db_max_overflow: int = Field(default=10, alias="DB_MAX_OVERFLOW")
     sticker_catalog_override: str | None = Field(default=None, alias="STICKER_CATALOG_OVERRIDE")
+    import_origin_chat_id: int | None = Field(default=None, alias="IMPORT_ORIGIN_CHAT_ID")
+    import_source_path: str = Field(default="data/yuko.db", alias="IMPORT_SOURCE_PATH")
 
     @field_validator("bot_token", "openai_api_key", mode="before")
     @classmethod
@@ -97,6 +99,20 @@ class Settings(BaseSettings):
         if value is None or (isinstance(value, str) and not value.strip()):
             return None
         return value
+
+    @field_validator("import_origin_chat_id", mode="before")
+    @classmethod
+    def _optional_origin(cls, value: Any) -> Any:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        return value
+
+    @field_validator("import_source_path", mode="before")
+    @classmethod
+    def _source_path(cls, value: Any) -> Any:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "data/yuko.db"
+        return str(value).strip()
 
     @field_validator("feedback_chat_id", mode="before")
     @classmethod
@@ -207,3 +223,11 @@ class ConfigLoader:
     @property
     def sticker_catalog_override(self) -> str | None:
         return self._settings.sticker_catalog_override
+
+    @property
+    def import_origin_chat_id(self) -> int | None:
+        return self._settings.import_origin_chat_id
+
+    @property
+    def import_source_path(self) -> str:
+        return self._settings.import_source_path

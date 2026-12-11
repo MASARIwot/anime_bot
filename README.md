@@ -78,6 +78,12 @@ The rewrite stays beside this process. Start it only when Postgres settings are 
 python -m yuko.main
 ```
 
+Copy the current SQLite history into Postgres once, before the rewrite takes over. Set `IMPORT_ORIGIN_CHAT_ID` to the café chat where old warns were recorded. The source may be `data/yuko.db` or a JSON export of the same tables. A second run leaves the imported rows unchanged.
+
+```bash
+python -m yuko.importer data/yuko.db
+```
+
 ---
 
 ## Project structure
