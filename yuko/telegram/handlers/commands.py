@@ -8,6 +8,7 @@ from aiogram.types import Message
 
 from yuko.domain.view import Screen
 from yuko.services.commands import CommandService
+from yuko.services.reports import ReportService
 from yuko.services.memory import MemoryService
 from yuko.services.menu import MenuService
 from yuko.services.picker import AnimePickerService
@@ -358,6 +359,25 @@ async def cmd_search(
     )
 
 
+async def _refresh_delete_rights(bot: Bot, message: Message, reports: ReportService, bot_identity: BotIdentity) -> None:
+    if bot_identity.id <= 0:
+        return
+    try:
+        member = await bot.get_chat_member(message.chat.id, bot_identity.id)
+    except Exception:
+        return
+    status = str(getattr(member, "status", "") or "")
+    admin = status in {"administrator", "creator"}
+    can_delete = status == "creator" or bool(getattr(member, "can_delete_messages", False))
+    await reports.refresh_rights(
+        message.chat.id,
+        bot_is_admin=admin,
+        can_delete_messages=can_delete and admin,
+        chat_type=str(message.chat.type),
+        title=message.chat.title,
+    )
+
+
 @router.message(Command("report"))
 async def cmd_report(
     message: Message,
@@ -365,6 +385,7 @@ async def cmd_report(
     commands: CommandService,
     bot_identity: BotIdentity,
     bot: Bot,
+    reports: ReportService,
 ) -> None:
     if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
         return
@@ -374,12 +395,15 @@ async def cmd_report(
     reported_id = None
     reported_name = ""
     reported_message_id = None
+    message_date = None
     if replied is not None:
         excerpt = replied.text or replied.caption or ""
         reported_id = replied.from_user.id if replied.from_user else None
         reported_name = (replied.from_user.first_name if replied.from_user else "") or ""
         reported_message_id = replied.message_id
-    ack, staff = await commands.report(
+        message_date = replied.date
+        await _refresh_delete_rights(bot, message, reports, bot_identity)
+    case = await reports.open_case(
         chat_id=message.chat.id,
         thread_id=thread_id_of(message),
         reporter_id=message.from_user.id,
@@ -391,27 +415,33 @@ async def cmd_report(
         reason=(command.args or "").strip(),
         language=language,
         has_reply=replied is not None,
+        message_date=message_date,
+        chat_type=str(message.chat.type),
     )
-    await message.reply(ack)
-    if staff and commands.moderation_chat_id is not None:
+    await message.reply(case.ack)
+    if case.staff_text and case.moderation_chat_id is not None and case.report_id is not None:
         try:
-            posted = await bot.send_message(commands.moderation_chat_id, staff)
-            owner = reported_id or message.from_user.id
-            await commands.remember_staff_copy(
-                chat_id=commands.moderation_chat_id,
+            markup = markup_for(case.screen, bot_username=bot_identity.username) if case.screen else None
+            posted = await bot.send_message(
+                case.moderation_chat_id,
+                prepared_text(case.staff_text, already_html=True),
+                reply_markup=markup,
+            )
+            owner = case.reported_user_id or message.from_user.id
+            await reports.remember_posted(
+                report_id=case.report_id,
+                chat_id=case.moderation_chat_id,
                 message_id=posted.message_id,
                 user_id=owner,
-                kind="staff_copy",
             )
-            if replied is not None:
+            if case.forward and replied is not None:
                 forwarded = await bot.forward_message(
-                    commands.moderation_chat_id, message.chat.id, replied.message_id
+                    case.moderation_chat_id, message.chat.id, replied.message_id
                 )
-                await commands.remember_staff_copy(
-                    chat_id=commands.moderation_chat_id,
+                await reports.remember_forward(
+                    chat_id=case.moderation_chat_id,
                     message_id=forwarded.message_id,
                     user_id=owner,
-                    kind="staff_copy",
                 )
         except Exception:
             pass
