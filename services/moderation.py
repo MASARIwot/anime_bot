@@ -2,15 +2,11 @@ import json
 import logging
 from datetime import datetime, timedelta
 
-from openai import AsyncOpenAI
-
-from config import OPENAI_API_KEY
+from config import openai_client
 from services import db
 from services.moderation_data import is_toxic as _is_toxic
 
 logger = logging.getLogger(__name__)
-
-_client = AsyncOpenAI(api_key=OPENAI_API_KEY)
 
 
 # ── Blocklist ────────────────────────────────────────────────────────────────
@@ -119,7 +115,7 @@ Analyze the message and respond with valid JSON only:
   "blocklist_keyword": "specific word or short phrase to block if relevant, otherwise null"
 }}"""
     try:
-        response = await _client.chat.completions.create(
+        response = await openai_client().chat.completions.create(
             model="gpt-4o-mini",
             messages=[{"role": "user", "content": prompt}],
             response_format={"type": "json_object"},

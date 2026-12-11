@@ -2,7 +2,7 @@ from aiogram import Bot, Router
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
-from config import FEEDBACK_CHAT_ID, MODERATION_CHAT_ID, STICKERS
+from config import AppConfig
 from services.anime import (
     build_airing_keyboard,
     format_airing,
@@ -139,7 +139,7 @@ async def cmd_optin(message: Message):
 
 
 @router.message(Command("idea"))
-async def cmd_idea(message: Message, bot: Bot):
+async def cmd_idea(message: Message, bot: Bot, app_config: AppConfig):
     # extract text after /idea
     parts = message.text.split(None, 1)
     if len(parts) < 2 or not parts[1].strip():
@@ -150,11 +150,11 @@ async def cmd_idea(message: Message, bot: Bot):
         return
 
     await bot.send_message(
-        FEEDBACK_CHAT_ID,
+        app_config.feedback_chat_id,
         f"💡 Новий відгук від {message.from_user.first_name} (@{message.from_user.username}):",
     )
-    await bot.forward_message(FEEDBACK_CHAT_ID, message.chat.id, message.message_id)
-    await message.answer_sticker(STICKERS["shy"])
+    await bot.forward_message(app_config.feedback_chat_id, message.chat.id, message.message_id)
+    await message.answer_sticker(app_config.stickers["shy"])
     await message.reply(
         "Дякую, твоє повідомлення надіслано 💌\n"
         "Для мене дуже важлива кожна думка — я ставатиму краще 💕"
@@ -162,7 +162,7 @@ async def cmd_idea(message: Message, bot: Bot):
 
 
 @router.message(Command("report"))
-async def cmd_report(message: Message, bot: Bot):
+async def cmd_report(message: Message, bot: Bot, app_config: AppConfig):
     if not message.reply_to_message:
         await message.reply(
             "Відповідай командою /report на повідомлення яке хочеш заскаржити.\n"
@@ -220,9 +220,9 @@ async def cmd_report(message: Message, bot: Bot):
     }
 
     await bot.send_message(
-        MODERATION_CHAT_ID, report_text, parse_mode="HTML", reply_markup=keyboard
+        app_config.moderation_chat_id, report_text, parse_mode="HTML", reply_markup=keyboard
     )
-    await bot.forward_message(MODERATION_CHAT_ID, message.chat.id, reported.message_id)
+    await bot.forward_message(app_config.moderation_chat_id, message.chat.id, reported.message_id)
 
 
 @router.message(Command("privacy"))

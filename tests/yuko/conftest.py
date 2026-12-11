@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from yuko.db.migrate import prepare_schema
 from yuko.db.pool import create_engine, create_session_factory, dispose_engine
-from yuko.settings import Settings, normalize_database_url
+from yuko.settings import ConfigLoader, normalize_database_url
 
 REQUIRED_ENV = {
     "BOT_TOKEN": "test-bot-token",
@@ -40,12 +40,12 @@ def yuko_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def settings(yuko_env: None) -> Settings:
-    return Settings(_env_file=None)
+def settings(yuko_env: None) -> ConfigLoader:
+    return ConfigLoader.from_environment(_env_file=None)
 
 
 @pytest.fixture
-async def engine(settings: Settings) -> AsyncEngine:
+async def engine(settings: ConfigLoader) -> AsyncEngine:
     engine = create_engine(settings)
     await prepare_schema(engine, settings.database_url)
     yield engine

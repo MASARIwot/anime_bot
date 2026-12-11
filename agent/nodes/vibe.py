@@ -1,14 +1,10 @@
 import json
 import logging
 
-from openai import AsyncOpenAI
-
 from agent.state import AgentState
-from config import OPENAI_API_KEY
+from config import openai_client
 
 logger = logging.getLogger(__name__)
-
-_client = AsyncOpenAI(api_key=OPENAI_API_KEY)
 
 _VIBE_PROMPT = """\
 You are a mood classifier for a Ukrainian anime café group chat.
@@ -28,7 +24,7 @@ async def classify_vibe(state: AgentState) -> AgentState:
     user_content = f"{chat_context}\n\nLatest message: {text}".strip()
 
     try:
-        response = await _client.chat.completions.create(
+        response = await openai_client().chat.completions.create(
             model="gpt-4o-mini",
             messages=[
                 {"role": "system", "content": _VIBE_PROMPT},

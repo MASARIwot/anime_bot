@@ -8,7 +8,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiohttp import web
 
-from config import BOT_TOKEN, HEALTHCHECK_HOST, HEALTHCHECK_PORT
+from config import AppConfig, install_app_config, load_app_config
 from handlers import admin, commands, messages
 from services.db import init_db
 
@@ -19,7 +19,7 @@ async def _health(_request: web.Request) -> web.Response:
     return web.json_response({"status": "ok"})
 
 
-async def run_health_server() -> None:
+async def run_health_server(config: AppConfig) -> None:
     app = web.Application()
     app.router.add_get("/", _health)
     app.router.add_get("/health", _health)
@@ -27,9 +27,9 @@ async def run_health_server() -> None:
 
     runner = web.AppRunner(app)
     await runner.setup()
-    site = web.TCPSite(runner, HEALTHCHECK_HOST, HEALTHCHECK_PORT)
+    site = web.TCPSite(runner, config.healthcheck_host, config.healthcheck_port)
     await site.start()
-    logging.info("Health server listening on %s:%s", HEALTHCHECK_HOST, HEALTHCHECK_PORT)
+    logging.info("Health server listening on %s:%s", config.healthcheck_host, config.healthcheck_port)
 
     try:
         await asyncio.Event().wait()
@@ -38,10 +38,12 @@ async def run_health_server() -> None:
 
 
 async def main():
+    config = install_app_config(load_app_config())
     await init_db()
 
-    bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    bot = Bot(token=config.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher()
+    dp["app_config"] = config
 
     dp.include_router(commands.router)
     dp.include_router(admin.router)
@@ -57,7 +59,7 @@ async def main():
         with contextlib.suppress(NotImplementedError):
             loop.add_signal_handler(sig, stop_event.set)
 
-    health_task = asyncio.create_task(run_health_server())
+    health_task = asyncio.create_task(run_health_server(config))
     polling_task = asyncio.create_task(
         dp.start_polling(bot, handle_signals=False, close_bot_session=False)
     )

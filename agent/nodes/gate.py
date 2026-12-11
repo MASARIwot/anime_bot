@@ -1,7 +1,7 @@
 from agent import runtime_state
 from agent.state import AgentState
 from agent.text_utils import NAME_TRIGGER_KEYWORDS, TRIGGER_KEYWORDS
-from config import BOT_REPLY_COOLDOWN_SECONDS
+from config import current_config
 
 
 def _should_reply(state: AgentState) -> tuple[bool, str]:
@@ -28,8 +28,9 @@ def _should_reply(state: AgentState) -> tuple[bool, str]:
 
     # random chime-in on other trigger keywords, with cooldown
     has_trigger = any(kw in lower for kw in TRIGGER_KEYWORDS)
+    config = state.get("app_config") or current_config()
     if has_trigger and not runtime_state.last_reply_within(
-        message.chat.id, BOT_REPLY_COOLDOWN_SECONDS
+        message.chat.id, config.bot_reply_cooldown_seconds
     ):
         return True, ""
 

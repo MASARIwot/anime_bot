@@ -5,14 +5,11 @@ SQLite and similarity is computed in Python (fine at this chat's scale)."""
 import logging
 import math
 
-from openai import AsyncOpenAI
-
-from config import OPENAI_API_KEY
+from config import openai_client
 from services import db
 
 logger = logging.getLogger(__name__)
 
-_client = AsyncOpenAI(api_key=OPENAI_API_KEY)
 EMBEDDING_MODEL = "text-embedding-3-small"
 
 
@@ -22,7 +19,7 @@ async def embed(text: str) -> list[float] | None:
     if not text or not text.strip():
         return None
     try:
-        response = await _client.embeddings.create(model=EMBEDDING_MODEL, input=text)
+        response = await openai_client().embeddings.create(model=EMBEDDING_MODEL, input=text)
         return response.data[0].embedding
     except Exception as e:
         logger.warning("[vector_memory] embed error: %s", e)

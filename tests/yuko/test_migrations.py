@@ -7,7 +7,7 @@ from sqlalchemy import text
 
 from yuko.db.migrate import downgrade_base, prepare_schema, upgrade_head
 from yuko.db.pool import create_engine, dispose_engine
-from yuko.settings import Settings
+from yuko.settings import ConfigLoader
 
 EXPECTED_TABLES = {
     "chats",
@@ -34,7 +34,7 @@ EXPECTED_TABLES = {
 
 
 @pytest.mark.asyncio
-async def test_migrations_create_schema_and_are_idempotent(settings: Settings) -> None:
+async def test_migrations_create_schema_and_are_idempotent(settings: ConfigLoader) -> None:
     engine = create_engine(settings)
     try:
         await asyncio.to_thread(downgrade_base, settings.database_url)

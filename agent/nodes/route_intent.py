@@ -1,18 +1,14 @@
 import json
 import logging
 
-from openai import AsyncOpenAI
-
 from agent.state import AgentState
 from agent.telegram_media import extract_target_image, extract_target_video
 from agent.text_utils import wants_media_analysis
-from config import OPENAI_API_KEY
+from config import openai_client
 from services.video import extract_keyframes
 from services.web_search import normalize_query
 
 logger = logging.getLogger(__name__)
-
-_client = AsyncOpenAI(api_key=OPENAI_API_KEY)
 
 _WEB_FALLBACK_KEYWORDS = [
     "google",
@@ -60,7 +56,7 @@ async def _classify(text: str, chat_context: str = "") -> tuple[str, str | None]
     """Returns (intent, query). Intent: 'airing' | 'search' | 'web_search' | 'none'."""
     user_content = f"{chat_context}\n\nLatest message: {text}" if chat_context else text
     try:
-        resp = await _client.chat.completions.create(
+        resp = await openai_client().chat.completions.create(
             model="gpt-4o-mini",
             messages=[
                 {"role": "system", "content": _CLASSIFIER_PROMPT},

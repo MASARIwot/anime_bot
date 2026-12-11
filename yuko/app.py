@@ -38,7 +38,7 @@ from yuko.services.privacy import PrivacyService
 from yuko.services.recall import RecallService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
 from yuko.services.turn import TurnService
-from yuko.settings import Settings
+from yuko.settings import ConfigLoader
 from yuko.telegram.context import BotIdentity
 from yuko.telegram.handlers import callbacks, commands, messages
 from yuko.telegram.middleware import IdentityMiddleware
@@ -46,7 +46,7 @@ from yuko.telegram.middleware import IdentityMiddleware
 
 @dataclass
 class RewriteRuntime:
-    settings: Settings
+    config: ConfigLoader
     engine: AsyncEngine
     sessions: async_sessionmaker[AsyncSession]
     models: ModelClient
@@ -72,7 +72,7 @@ class _Embedder:
 
 
 async def build_runtime(
-    settings: Settings,
+    config: ConfigLoader,
     engine: AsyncEngine,
     sessions: async_sessionmaker[AsyncSession],
     models: ModelClient,
@@ -91,7 +91,7 @@ async def build_runtime(
     rules = PostgresPromptRuleRepository(sessions)
     await seed_menu_if_empty(menu)
 
-    stickers = StickerCatalog.load(settings.sticker_catalog_override)
+    stickers = StickerCatalog.load(config.sticker_catalog_override)
     anime = JikanClient()
     web = DuckDuckGoSearch()
     watches = PostgresWatchTaskRepository(sessions)
@@ -136,13 +136,12 @@ async def build_runtime(
         moderation=moderation,
         anime=anime,
         web=web,
-        feedback_chat_id=settings.feedback_chat_id,
-        moderation_chat_id=settings.moderation_chat_id,
+        config=config,
         privacy_service=privacy,
     )
     callback_service = CallbackService(pending, memory, privacy, users)
     return RewriteRuntime(
-        settings=settings,
+        config=config,
         engine=engine,
         sessions=sessions,
         models=models,
@@ -204,5 +203,5 @@ async def register_command_scopes(bot: Bot) -> None:
     await bot.set_my_commands(groups, scope=BotCommandScopeAllGroupChats())
 
 
-def make_bot(settings: Settings) -> Bot:
-    return Bot(token=settings.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+def make_bot(config: ConfigLoader) -> Bot:
+    return Bot(token=config.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))

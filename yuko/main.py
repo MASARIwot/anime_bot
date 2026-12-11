@@ -15,16 +15,16 @@ from yuko.app import RewriteRuntime, build_dispatcher, build_runtime, make_bot, 
 from yuko.db.migrate import prepare_schema
 from yuko.db.pool import create_engine, create_session_factory, dispose_engine
 from yuko.integrations.models import ModelClient
-from yuko.settings import Settings, load_settings
+from yuko.settings import ConfigLoader
 from yuko.telegram.context import BotIdentity
 
 logger = logging.getLogger(__name__)
 
 
 async def open_runtime(
-    settings: Settings | None = None,
-) -> tuple[Settings, AsyncEngine, async_sessionmaker[AsyncSession], ModelClient]:
-    resolved = settings or load_settings()
+    config: ConfigLoader | None = None,
+) -> tuple[ConfigLoader, AsyncEngine, async_sessionmaker[AsyncSession], ModelClient]:
+    resolved = config or ConfigLoader.from_environment()
     engine = create_engine(resolved)
     await prepare_schema(engine, resolved.database_url)
     sessions = create_session_factory(engine)
@@ -40,13 +40,13 @@ async def close_runtime(engine: AsyncEngine, models: ModelClient | None = None) 
 
 async def run() -> None:
     logging.basicConfig(level=logging.INFO)
-    settings, engine, sessions, models = await open_runtime()
-    bot = make_bot(settings)
+    config, engine, sessions, models = await open_runtime()
+    bot = make_bot(config)
     try:
         me = await bot.get_me()
         identity = BotIdentity(id=me.id, username=me.username or "")
         runtime: RewriteRuntime = await build_runtime(
-            settings, engine, sessions, models, identity=identity
+            config, engine, sessions, models, identity=identity
         )
         runtime.identity = identity
         dispatcher = build_dispatcher(runtime)

@@ -14,6 +14,7 @@ from yuko.repositories.ops import OpsRepository
 from yuko.repositories.users import UserRepository
 from yuko.services.language import choose_language
 from yuko.services.privacy import PrivacyService
+from yuko.settings import ConfigLoader
 
 
 class CommandService:
@@ -30,6 +31,7 @@ class CommandService:
         feedback_chat_id: int | None = None,
         moderation_chat_id: int | None = None,
         privacy_service: PrivacyService | None = None,
+        config: ConfigLoader | None = None,
     ) -> None:
         self._users = users
         self._privacy = privacy
@@ -38,8 +40,17 @@ class CommandService:
         self._moderation = moderation
         self._anime = anime
         self._web = web
-        self.feedback_chat_id = feedback_chat_id
-        self.moderation_chat_id = moderation_chat_id
+        self._config = config
+        if config is not None:
+            self.feedback_chat_id = (
+                config.feedback_chat_id if feedback_chat_id is None else feedback_chat_id
+            )
+            self.moderation_chat_id = (
+                config.moderation_chat_id if moderation_chat_id is None else moderation_chat_id
+            )
+        else:
+            self.feedback_chat_id = feedback_chat_id
+            self.moderation_chat_id = moderation_chat_id
         self._privacy_service = privacy_service or privacy
 
     async def remember_staff_copy(self, *, chat_id: int, message_id: int, user_id: int, kind: str) -> None:

@@ -10,7 +10,7 @@ from aiogram.types import Message
 from agent import runtime_state
 from agent.graph import graph
 from agent.text_utils import extract_message_text, should_send_anime_image
-from config import STICKER_COOLDOWN_SECONDS, STICKERS
+from config import AppConfig
 from services.anime import build_airing_keyboard, search_anime
 
 logger = logging.getLogger(__name__)
@@ -41,7 +41,7 @@ async def typing(bot: Bot, chat_id: int):
 
 
 @router.message()
-async def handle_message(message: Message, bot: Bot):
+async def handle_message(message: Message, bot: Bot, app_config: AppConfig):
     text = extract_message_text(message)
     if not text:
         return
@@ -57,6 +57,7 @@ async def handle_message(message: Message, bot: Bot):
         "user_id": user_id,
         "chat_id": message.chat.id,
         "username": username,
+        "app_config": app_config,
     }
 
     async with typing(bot, message.chat.id):
@@ -66,7 +67,7 @@ async def handle_message(message: Message, bot: Bot):
     if nudge:
         await message.reply(nudge)
         if random.random() >= 0.7:
-            await message.answer_sticker(STICKERS["kso"])
+            await message.answer_sticker(app_config.stickers["kso"])
         return
 
     response = result.get("response") or {}
@@ -76,10 +77,10 @@ async def handle_message(message: Message, bot: Bot):
     sticker_key = response.get("sticker")
     if (
         sticker_key
-        and sticker_key in STICKERS
-        and runtime_state.can_send_sticker(message.chat.id, STICKER_COOLDOWN_SECONDS)
+        and sticker_key in app_config.stickers
+        and runtime_state.can_send_sticker(message.chat.id, app_config.sticker_cooldown_seconds)
     ):
-        await message.answer_sticker(STICKERS[sticker_key])
+        await message.answer_sticker(app_config.stickers[sticker_key])
         await asyncio.sleep(0.6)
 
     anime_title = response.get("anime_image")
