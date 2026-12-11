@@ -137,7 +137,7 @@ anime_bot/
 |---|---|---|
 | Add item | `/menu_add section \| Name \| price \| desc` | `/menu_add cold \| Iced Raf \| 115 \| Cream espresso, chilled` |
 | Remove item | `/menu_remove section \| Name` | `/menu_remove coffee \| Hot Milk` |
-| Update price | `/menu_price Name \| new_price` | `/menu_price Espresso \| 55` |
+| Update price | `/menu_price section \| Name \| new_price` | `/menu_price coffee \| Espresso \| 55` |
 | View full menu | `/menu_show_admin` | — |
 
 Sections: `coffee` · `tea` · `cold`

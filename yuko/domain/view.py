@@ -51,3 +51,9 @@ class CallbackOutcome:
     edit: Screen | None = None
     copies_to_delete: tuple[TelegramCopy, ...] = ()
     changed: bool = False
+    post: Screen | None = None
+    photo_url: str | None = None
+    photo_file_id: str | None = None
+    photo_caption: str | None = None
+    follow_up: str | None = None
+    cache_key: str | None = None

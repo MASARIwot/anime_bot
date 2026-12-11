@@ -12,6 +12,10 @@ from yuko.repositories._session import SessionOwner
 class MenuRepository(Protocol):
     async def list_all(self) -> list[MenuItem]: ...
 
+    async def list_section(self, section: str) -> list[MenuItem]: ...
+
+    async def find_by_name(self, name: str) -> list[MenuItem]: ...
+
     async def get(self, section: str, name: str) -> MenuItem | None: ...
 
     async def upsert(self, *, section: str, name: str, price: str, description: str) -> MenuItem: ...
@@ -45,11 +49,36 @@ class PostgresMenuRepository(SessionOwner):
             rows = (await session.execute(text("SELECT * FROM menu_items ORDER BY section, name"))).all()
             return [_item(row) for row in rows]
 
+    async def list_section(self, section: str) -> list[MenuItem]:
+        async with self.session_scope() as session:
+            rows = (
+                await session.execute(
+                    text("SELECT * FROM menu_items WHERE section = :section ORDER BY name"),
+                    {"section": section},
+                )
+            ).all()
+            return [_item(row) for row in rows]
+
+    async def find_by_name(self, name: str) -> list[MenuItem]:
+        async with self.session_scope() as session:
+            rows = (
+                await session.execute(
+                    text("SELECT * FROM menu_items WHERE lower(name) = lower(:name) ORDER BY section, name"),
+                    {"name": name},
+                )
+            ).all()
+            return [_item(row) for row in rows]
+
     async def get(self, section: str, name: str) -> MenuItem | None:
         async with self.session_scope() as session:
             row = (
                 await session.execute(
-                    text("SELECT * FROM menu_items WHERE section = :section AND name = :name"),
+                    text(
+                        """
+                        SELECT * FROM menu_items
+                        WHERE section = :section AND lower(name) = lower(:name)
+                        """
+                    ),
                     {"section": section, "name": name},
                 )
             ).first()
@@ -82,7 +111,7 @@ class PostgresMenuRepository(SessionOwner):
                     text(
                         """
                         UPDATE menu_items SET price = :price, updated_at = now()
-                        WHERE section = :section AND name = :name
+                        WHERE section = :section AND lower(name) = lower(:name)
                         RETURNING *
                         """
                     ),
@@ -94,7 +123,7 @@ class PostgresMenuRepository(SessionOwner):
     async def delete(self, section: str, name: str) -> bool:
         async with self.session_scope() as session:
             result = await session.execute(
-                text("DELETE FROM menu_items WHERE section = :section AND name = :name"),
+                text("DELETE FROM menu_items WHERE section = :section AND lower(name) = lower(:name)"),
                 {"section": section, "name": name},
             )
             return bool(result.rowcount)

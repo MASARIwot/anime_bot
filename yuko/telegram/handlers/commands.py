@@ -9,6 +9,8 @@ from aiogram.types import Message
 from yuko.domain.view import Screen
 from yuko.services.commands import CommandService
 from yuko.services.memory import MemoryService
+from yuko.services.menu import MenuService
+from yuko.services.picker import AnimePickerService
 from yuko.services.privacy import PrivacyService
 from yuko.services.stickers import StickerCatalog
 from yuko.telegram.context import BotIdentity, command_target, thread_id_of
@@ -316,19 +318,31 @@ async def cmd_idea(
 
 
 @router.message(Command("menu"))
-async def cmd_menu(message: Message, commands: CommandService, bot_identity: BotIdentity) -> None:
+async def cmd_menu(
+    message: Message,
+    commands: CommandService,
+    bot_identity: BotIdentity,
+    menu_board: MenuService,
+) -> None:
     if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
         return
     language = await _language(commands, message)
-    await message.answer(await commands.menu(language))
+    screen = await menu_board.board(language, message.chat.id, thread_id_of(message))
+    await send_screen(message, screen, bot_username=bot_identity.username)
 
 
 @router.message(Command("news"))
-async def cmd_news(message: Message, commands: CommandService, bot_identity: BotIdentity) -> None:
+async def cmd_news(
+    message: Message,
+    commands: CommandService,
+    bot_identity: BotIdentity,
+    picker: AnimePickerService,
+) -> None:
     if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
         return
     language = await _language(commands, message)
-    await message.answer(await commands.news(language))
+    screen = await picker.news_screen(language, message.chat.id, thread_id_of(message))
+    await send_screen(message, screen, bot_username=bot_identity.username)
 
 
 @router.message(Command("search"))
@@ -338,7 +352,10 @@ async def cmd_search(
     if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
         return
     language = await _language(commands, message)
-    await message.reply(await commands.search(command.args or "", language), disable_web_page_preview=True)
+    await message.reply(
+        await commands.search(command.args or "", language),
+        disable_web_page_preview=True,
+    )
 
 
 @router.message(Command("report"))

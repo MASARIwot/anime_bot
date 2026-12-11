@@ -15,7 +15,8 @@ from yuko.services.memory import MemoryService
 from yuko.services.privacy import PrivacyService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
 from yuko.services.turn import TurnService
-from yuko.telegram.context import BotIdentity, command_target, turn_request_from_message
+from yuko.telegram.context import BotIdentity, apply_prepared_media, command_target, turn_request_from_message
+from yuko.telegram.media import prepare_media
 from yuko.telegram.presenters.send import send_turn_result
 
 logger = logging.getLogger(__name__)
@@ -75,7 +76,8 @@ async def handle_message(
         _ = target
         return
 
-    request = turn_request_from_message(message, bot=bot_identity)
+    prepared = await prepare_media(bot, message)
+    request = apply_prepared_media(turn_request_from_message(message, bot=bot_identity), prepared)
     async with typing(bot, message.chat.id, request.media_kind):
         result = await turns.handle(request)
 

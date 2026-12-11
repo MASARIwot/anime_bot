@@ -34,10 +34,14 @@ class FakeReply:
         self.error = error
         self.calls = 0
         self.last_user_text = ""
+        self.last_images: tuple = ()
+        self.last_image_mime = None
 
     async def generate(self, **kwargs) -> ReplyDraft:
         self.calls += 1
         self.last_user_text = str(kwargs.get("user_text") or "")
+        self.last_images = tuple(kwargs.get("images") or ())
+        self.last_image_mime = kwargs.get("image_mime")
         if self.error:
             raise self.error
         return self.draft
@@ -75,12 +79,25 @@ class FakeAnime:
     async def currently_airing(self, limit: int = 8) -> list[dict]:
         return [
             {
+                "mal_id": 52991,
                 "title": "Frieren",
                 "score": 9,
-                "synopsis": "elf",
+                "synopsis": "An elf mage travels after the quest.",
                 "image_url": "https://example.test/frieren.jpg",
+                "trailer_url": "https://example.test/trailer",
             }
         ][:limit]
+
+
+class FakeTranslator:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def translate(self, text: str, language: str = "uk") -> str:
+        self.calls += 1
+        if language != "uk":
+            return text
+        return f"переклад: {text}"
 
 
 class FakeWeb:

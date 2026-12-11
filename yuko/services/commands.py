@@ -146,8 +146,8 @@ class CommandService:
         lines = [strings.SEARCH_TITLE.format(query=html.escape(query.strip()))]
         for index, item in enumerate(found, start=1):
             lines.append(
-                f"\n<b>{index}. {html.escape(item['title'])}</b>\n"
-                f"{html.escape(item['snippet'])}\n{html.escape(item['url'])}"
+                f"\n<b>{index}. {html.escape(item.get('title') or '')}</b>\n"
+                f"{html.escape(item.get('snippet') or '')}\n{html.escape(item.get('url') or '')}"
             )
         return "\n".join(lines)
 
