@@ -64,6 +64,7 @@ async def handle_message(
     anime: AnimeLookup | None = None,
     memory: MemoryService | None = None,
     privacy: PrivacyService | None = None,
+    watch=None,
 ) -> None:
     if message.from_user is None:
         return
@@ -93,4 +94,5 @@ async def handle_message(
         memory=memory,
         privacy=privacy,
         bot_username=bot_identity.username,
+        watch=watch,
     )

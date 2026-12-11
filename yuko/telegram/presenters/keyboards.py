@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import ForceReply, InlineKeyboardButton, InlineKeyboardMarkup
 
 from yuko.domain.view import Screen
 
 
 def deep_link(username: str, payload: str) -> str:
     return f"https://t.me/{username}?start={payload}"
+
+
+def force_reply_for(screen: Screen) -> ForceReply:
+    placeholder = (screen.force_reply_placeholder or "")[:64] or None
+    return ForceReply(force_reply=True, selective=True, input_field_placeholder=placeholder)
 
 
 def markup_for(screen: Screen, *, bot_username: str = "") -> InlineKeyboardMarkup | None:

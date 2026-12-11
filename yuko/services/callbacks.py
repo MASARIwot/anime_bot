@@ -36,6 +36,7 @@ class CallbackService:
         users: UserRepository,
         menu: MenuService | None = None,
         picker: AnimePickerService | None = None,
+        watch: object | None = None,
     ) -> None:
         self._pending = pending
         self._memory = memory
@@ -43,6 +44,7 @@ class CallbackService:
         self._users = users
         self._menu = menu
         self._picker = picker
+        self._watch = watch
 
     async def _language(
         self,
@@ -105,6 +107,23 @@ class CallbackService:
             return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
 
         payload = consumed.payload
+        if consumed.kind in {
+            "watch_candidate",
+            "watch_schedule",
+            "watch_confirm",
+            "task_pause",
+            "task_resume",
+            "task_cancel",
+        } and self._watch is not None:
+            return await self._watch.handle_callback(
+                kind=consumed.kind,
+                verb=verb,
+                payload=payload,
+                actor_id=actor_id,
+                language=language,
+                chat_id=chat_id if chat_id is not None else consumed.chat_id,
+                thread_id=thread_id,
+            )
         if consumed.kind == "confirm_fact" and verb == "save":
             screen = await self._memory.save_confirmation(payload, actor_id, language)
             return CallbackOutcome(edit=screen, changed=True, toast=strings.MEMORY_SAVE)

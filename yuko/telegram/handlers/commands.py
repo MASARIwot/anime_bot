@@ -184,6 +184,7 @@ async def cmd_start(
     bot: Bot,
     memory: MemoryService,
     privacy: PrivacyService,
+    watch=None,
 ) -> None:
     if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
         return
@@ -197,8 +198,102 @@ async def cmd_start(
             message, bot, memory, privacy, commands, bot_identity, include_pending=True
         )
         return
+    if str(message.chat.type) == "private" and watch is not None and payload == "tasks":
+        await _open_tasks(message, bot, watch, privacy, commands, bot_identity)
+        return
+    if str(message.chat.type) == "private" and watch is not None and payload.startswith("watch_"):
+        try:
+            task_id = int(payload.split("_", 1)[1])
+        except ValueError:
+            task_id = 0
+        prompt = await watch.continue_setup(task_id, message.from_user.id, message.chat.id, language)
+        if prompt is not None:
+            from yuko.telegram.presenters.send import send_watch_prompt
+
+            await send_watch_prompt(
+                bot=bot,
+                message=message,
+                prompt=prompt,
+                watch=watch,
+                user_id=message.from_user.id,
+                bot_username=bot_identity.username,
+                privacy=privacy,
+            )
+            return
+    if str(message.chat.type) == "private" and watch is not None and payload.startswith("task_"):
+        try:
+            task_id = int(payload.split("_", 1)[1])
+        except ValueError:
+            task_id = 0
+        screen = await watch.task_screen(task_id, message.from_user.id, message.chat.id, language)
+        if screen is not None:
+            await _send_personal(
+                message,
+                bot,
+                screen,
+                bot_identity=bot_identity,
+                privacy=privacy,
+                user_id=message.from_user.id,
+                kind="tasks",
+            )
+            return
     text = await commands.start(chat_type=str(message.chat.type), language=language, payload=command.args)
     await message.reply(text)
+
+
+async def _open_tasks(
+    message: Message,
+    bot: Bot,
+    watch,
+    privacy: PrivacyService,
+    commands: CommandService,
+    bot_identity: BotIdentity,
+) -> None:
+    if message.from_user is None:
+        return
+    language = await _language(commands, message)
+    screen = await watch.tasks_screen(
+        user_id=message.from_user.id,
+        chat_id=message.chat.id,
+        thread_id=thread_id_of(message),
+        language=language,
+    )
+    group = str(message.chat.type) in {"group", "supergroup"}
+    if group:
+        await _send_personal(
+            message,
+            bot,
+            screen,
+            bot_identity=bot_identity,
+            privacy=privacy,
+            user_id=message.from_user.id,
+            kind="tasks",
+            fallback=watch.group_tasks_notice(language),
+        )
+        return
+    await _send_personal(
+        message,
+        bot,
+        screen,
+        bot_identity=bot_identity,
+        privacy=privacy,
+        user_id=message.from_user.id,
+        kind="tasks",
+    )
+
+
+@router.message(Command("tasks"))
+async def cmd_tasks(
+    message: Message,
+    commands: CommandService,
+    bot_identity: BotIdentity,
+    bot: Bot,
+    privacy: PrivacyService,
+    watch=None,
+) -> None:
+    if _aimed_elsewhere(message, bot_identity) or message.from_user is None or watch is None:
+        return
+    await _open_tasks(message, bot, watch, privacy, commands, bot_identity)
 
 
 @router.message(Command("memory"))

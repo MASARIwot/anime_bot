@@ -45,6 +45,8 @@ class PendingActionRepository(Protocol):
 
     async def delete_for_owner(self, owner_user_id: int) -> int: ...
 
+    async def relocate(self, action_ids: list[str], chat_id: int, thread_id: int = 0) -> None: ...
+
 
 def _pending(row: object) -> PendingAction:
     data = row._mapping  # type: ignore[attr-defined]
@@ -251,3 +253,18 @@ class PostgresPendingActionRepository(SessionOwner):
                 {"owner_user_id": owner_user_id},
             )
             return int(result.rowcount or 0)
+
+    async def relocate(self, action_ids: list[str], chat_id: int, thread_id: int = 0) -> None:
+        if not action_ids:
+            return
+        async with self.session_scope() as session:
+            await session.execute(
+                text(
+                    """
+                    UPDATE pending_actions
+                    SET chat_id = :chat_id, thread_id = :thread_id
+                    WHERE id = ANY(:ids)
+                    """
+                ),
+                {"chat_id": chat_id, "thread_id": thread_id, "ids": action_ids},
+            )

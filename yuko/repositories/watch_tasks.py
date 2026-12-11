@@ -59,6 +59,10 @@ class WatchTaskRepository(Protocol):
 
     async def delete_for_owner(self, owner_user_id: int) -> int: ...
 
+    async def extend_lease(self, task_id: int) -> None: ...
+
+    async def latest_summary(self, task_id: int) -> str | None: ...
+
 
 def _task(row: object) -> WatchTask:
     data = row._mapping  # type: ignore[attr-defined]
@@ -353,3 +357,33 @@ class PostgresWatchTaskRepository(SessionOwner):
                 {"owner": owner_user_id},
             )
             return int(result.rowcount or 0)
+
+    async def extend_lease(self, task_id: int) -> None:
+        async with self.session_scope() as session:
+            await session.execute(
+                text(
+                    """
+                    UPDATE watch_tasks
+                    SET locked_until = now() + interval '10 minutes', updated_at = now()
+                    WHERE id = :id
+                    """
+                ),
+                {"id": task_id},
+            )
+
+    async def latest_summary(self, task_id: int) -> str | None:
+        async with self.session_scope() as session:
+            row = (
+                await session.execute(
+                    text(
+                        """
+                        SELECT result_summary FROM watch_runs
+                        WHERE task_id = :task_id AND result_summary IS NOT NULL
+                        ORDER BY started_at DESC
+                        LIMIT 1
+                        """
+                    ),
+                    {"task_id": task_id},
+                )
+            ).first()
+            return str(row[0]) if row and row[0] is not None else None

@@ -23,6 +23,8 @@ class AnimeLookup(Protocol):
 
     async def currently_airing(self, limit: int = 8) -> list[dict[str, Any]]: ...
 
+    async def search_many(self, query: str, limit: int = 5) -> list[dict[str, Any]]: ...
+
 
 def _extract_trailer_url(trailer: dict | None) -> str | None:
     if not trailer:
@@ -125,3 +127,16 @@ class JikanClient:
         if not results:
             return None
         return _show_from_payload(results[0], synopsis_limit=200)
+
+    async def search_many(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
+        needle = (query or "").strip()
+        if not needle:
+            return []
+        data = await self._get_json(
+            f"{JIKAN_BASE}/anime?q={needle}&limit={max(1, min(limit, 8))}",
+            "search_many",
+        )
+        if data is None:
+            found = await self.search(needle)
+            return [found] if found else []
+        return [_show_from_payload(item, synopsis_limit=120) for item in (data.get("data") or [])[:limit]]

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from yuko.agents.intent import PydanticIntentAgent
 from yuko.agents.triage import PydanticTriageAgent
+from yuko.agents.research import PydanticResearchAgent
 from yuko.agents.reply import PydanticReplyAgent
 from yuko.agents.sensitivity import PydanticSensitivityAgent
 from yuko.agents.translate import PydanticTranslateAgent
@@ -39,6 +40,8 @@ from yuko.services.menu_seed import seed_menu_if_empty
 from yuko.services.ops import OpsService
 from yuko.services.picker import AnimePickerService
 from yuko.services.reports import ReportService
+from yuko.services.scheduler import Scheduler
+from yuko.services.watch import WatchService
 from yuko.services.persona import PersonaBuilder
 from yuko.services.privacy import PrivacyService
 from yuko.services.recall import RecallService
@@ -72,6 +75,8 @@ class RewriteRuntime:
     ops: PostgresOpsRepository
     ops_service: OpsService
     reports: ReportService
+    watches: WatchService
+    scheduler: Scheduler
 
 
 class _Embedder:
@@ -125,6 +130,15 @@ async def build_runtime(
     picker = AnimePickerService(pending, anime, PydanticTranslateAgent(models), messages_repo)
     menu_board = MenuService(menu, pending, config)
     ops_service = OpsService(ops, config, chats)
+    watch_service = WatchService(
+        watches,
+        pending,
+        PydanticResearchAgent(models),
+        anime=anime,
+        web=web,
+        users=users,
+        ops=ops_service,
+    )
     turns = TurnService(
         messages=messages_repo,
         users=users,
@@ -143,6 +157,7 @@ async def build_runtime(
         embedder=_Embedder(models),
         picker=picker,
         ops=ops_service,
+        watch=watch_service,
     )
     reports = ReportService(
         moderation=moderation,
@@ -164,7 +179,10 @@ async def build_runtime(
         config=config,
         privacy_service=privacy,
     )
-    callback_service = CallbackService(pending, memory, privacy, users, menu=menu_board, picker=picker)
+    callback_service = CallbackService(
+        pending, memory, privacy, users, menu=menu_board, picker=picker, watch=watch_service
+    )
+    scheduler = Scheduler(watch_service, ops=ops_service)
     return RewriteRuntime(
         config=config,
         engine=engine,
@@ -186,6 +204,8 @@ async def build_runtime(
         ops=ops,
         ops_service=ops_service,
         reports=reports,
+        watches=watch_service,
+        scheduler=scheduler,
     )
 
 
@@ -205,6 +225,8 @@ def build_dispatcher(runtime: RewriteRuntime) -> Dispatcher:
     dispatcher["ops"] = runtime.ops
     dispatcher["config"] = runtime.config
     dispatcher["reports"] = runtime.reports
+    dispatcher["watch"] = runtime.watches
+    dispatcher["privacy"] = runtime.privacy
     dispatcher["ops_service"] = runtime.ops_service
     dispatcher["chats"] = runtime.chats
     dispatcher.message.middleware(IdentityMiddleware(runtime.chats, runtime.users, runtime.ops_service))
