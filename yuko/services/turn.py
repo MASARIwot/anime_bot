@@ -193,6 +193,7 @@ class TurnService:
         reply_clock: ReplyClock | None = None,
         locks: ChatTurnLock | None = None,
         picker: object | None = None,
+        ops: object | None = None,
     ) -> None:
         self._messages = messages
         self._users = users
@@ -213,14 +214,22 @@ class TurnService:
         self._clock = reply_clock or ReplyClock()
         self._locks = locks or ChatTurnLock()
         self._picker = picker
+        self._ops = ops
 
     async def handle(self, request: TurnRequest) -> TurnResult:
         lock = await self._locks.lock_for(request.chat_id)
         async with lock:
             try:
                 return await self._handle_locked(request)
-            except Exception:
+            except Exception as exc:
                 logger.exception("Turn failed for chat %s", request.chat_id)
+                if self._ops is not None:
+                    module = type(exc).__module__ or ""
+                    if "sqlalchemy" in module or "asyncpg" in module:
+                        notice = await self._ops.note_database_error(exc)
+                    else:
+                        notice = await self._ops.handler_error(exc)
+                    await self._ops.publish(notice)
                 language = choose_language(request.text, language_code=request.language_code)
                 return TurnResult(
                     kind="fallback",
@@ -388,9 +397,11 @@ class TurnService:
         deps = self._deps(state)
         try:
             state.vibe = await self._vibe.classify(text=state.text, context=state.recalled_block, deps=deps)
-        except Exception:
+        except Exception as exc:
             logger.warning("Vibe classification failed for chat %s", state.request.chat_id)
             state.vibe = "chill"
+            if self._ops is not None:
+                await self._ops.publish(await self._ops.note_openai_error(exc))
 
     async def route_intent(self, state: _TurnState) -> TurnResult | None:
         state.steps.append("route_intent")
@@ -408,10 +419,12 @@ class TurnService:
             )
             state.intent = classified.intent
             state.query = classified.query
-        except Exception:
+        except Exception as exc:
             logger.warning("Intent classification failed for chat %s", request.chat_id)
             state.intent = "none"
             state.query = None
+            if self._ops is not None:
+                await self._ops.publish(await self._ops.note_openai_error(exc))
         if state.intent == "none" and any(word in state.text.lower() for word in WEB_FALLBACK):
             state.intent = "web_search"
             state.query = normalize_query(state.text) or state.text
@@ -491,9 +504,11 @@ class TurnService:
                 images=images,
                 image_mime=state.request.media_mime or "image/jpeg",
             )
-        except Exception:
+        except Exception as exc:
             logger.warning("Reply model failed for chat %s", state.request.chat_id)
             state.draft = ReplyDraft(text=catalog(state.language).FALLBACK, language=state.language)
+            if self._ops is not None:
+                await self._ops.publish(await self._ops.note_openai_error(exc))
 
     async def persist(self, state: _TurnState) -> None:
         state.steps.append("persist")

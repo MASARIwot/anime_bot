@@ -53,6 +53,12 @@ class ModerationRepository(Protocol):
         self, report_id: int, moderation_chat_id: int, moderation_message_id: int
     ) -> None: ...
 
+    async def close_if_open(
+        self, report_id: int, status: str, *, resolved_by: int | None = None
+    ) -> Report | None: ...
+
+    async def set_analysis(self, report_id: int, analysis: dict[str, Any] | None) -> None: ...
+
 
 def _keyword(row: object) -> BlocklistKeyword:
     data = row._mapping  # type: ignore[attr-defined]
@@ -345,4 +351,35 @@ class PostgresModerationRepository(SessionOwner):
                     """
                 ),
                 {"id": report_id, "chat_id": moderation_chat_id, "message_id": moderation_message_id},
+            )
+
+    async def close_if_open(
+        self, report_id: int, status: str, *, resolved_by: int | None = None
+    ) -> Report | None:
+        async with self.session_scope() as session:
+            row = (
+                await session.execute(
+                    text(
+                        """
+                        UPDATE reports SET
+                            status = :status,
+                            resolved_at = now(),
+                            resolved_by = :resolved_by
+                        WHERE id = :id AND status = 'open'
+                        RETURNING *
+                        """
+                    ),
+                    {"id": report_id, "status": status, "resolved_by": resolved_by},
+                )
+            ).first()
+            return _report(row) if row else None
+
+    async def set_analysis(self, report_id: int, analysis: dict[str, Any] | None) -> None:
+        async with self.session_scope() as session:
+            await session.execute(
+                text("UPDATE reports SET analysis = CAST(:analysis AS jsonb) WHERE id = :id"),
+                {
+                    "id": report_id,
+                    "analysis": json.dumps(analysis) if analysis is not None else None,
+                },
             )

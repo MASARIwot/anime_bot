@@ -15,8 +15,11 @@ from yuko.app import RewriteRuntime, build_dispatcher, build_runtime, make_bot, 
 from yuko.db.migrate import prepare_schema
 from yuko.db.pool import create_engine, create_session_factory, dispose_engine
 from yuko.integrations.models import ModelClient
+from yuko.services.ops import OpsNotice, OpsService
 from yuko.settings import ConfigLoader
 from yuko.telegram.context import BotIdentity
+from yuko.telegram.departure import DepartureMiddleware
+from yuko.telegram.notices import send_notice
 
 logger = logging.getLogger(__name__)
 
@@ -38,22 +41,63 @@ async def close_runtime(engine: AsyncEngine, models: ModelClient | None = None) 
     await dispose_engine(engine)
 
 
+async def _notify_startup(
+    bot, config: ConfigLoader, kind: str, error: BaseException, ops: OpsService | None
+) -> None:
+    if ops is not None:
+        notice = await ops.startup_failure(kind, error)
+    else:
+        from html import escape
+
+        from yuko.services.ops import safe_error_detail
+
+        text = (
+            "<b>Обслуговування</b>\n"
+            f"Подія: {escape(kind)}\n"
+            f"{escape(safe_error_detail(error))}"
+        )
+        notice = OpsNotice(chat_id=config.maintenance_chat_id, text=text)
+    await send_notice(bot, notice)
+
+
 async def run() -> None:
     logging.basicConfig(level=logging.INFO)
-    config, engine, sessions, models = await open_runtime()
+    config = ConfigLoader.from_environment()
     bot = make_bot(config)
+    engine = create_engine(config)
+    models: ModelClient | None = None
+    runtime: RewriteRuntime | None = None
+    migration_failed = False
     try:
+        try:
+            await prepare_schema(engine, config.database_url)
+        except Exception as exc:
+            migration_failed = True
+            logger.warning("Migration failed: %s", type(exc).__name__)
+            await _notify_startup(bot, config, "migration_failure", exc, None)
+            raise
+        sessions = create_session_factory(engine)
+        models = ModelClient(config)
         me = await bot.get_me()
         identity = BotIdentity(id=me.id, username=me.username or "")
-        runtime: RewriteRuntime = await build_runtime(
-            config, engine, sessions, models, identity=identity
-        )
+        runtime = await build_runtime(config, engine, sessions, models, identity=identity)
         runtime.identity = identity
+
+        async def _send(notice: OpsNotice) -> None:
+            await send_notice(bot, notice)
+
+        runtime.ops_service.set_sender(_send)
+        bot.session.middleware(DepartureMiddleware(runtime.ops_service))
         dispatcher = build_dispatcher(runtime)
         dispatcher["bot_identity"] = identity
         await register_command_scopes(bot)
         logger.info("Yuko rewrite is online as @%s", identity.username)
         await dispatcher.start_polling(bot)
+    except Exception as exc:
+        logger.warning("Startup failed: %s", type(exc).__name__)
+        if not migration_failed:
+            await _notify_startup(bot, config, "startup_failure", exc, runtime.ops_service if runtime else None)
+        raise
     finally:
         await bot.session.close()
         await close_runtime(engine, models)

@@ -1,0 +1,45 @@
+"""Report triage on the classify model. Skipped for opted-out authors."""
+
+from __future__ import annotations
+
+from typing import Any, Protocol
+
+from pydantic_ai import Agent
+
+from yuko.agents.deps import AgentDeps
+from yuko.agents.outputs import TriageOutput
+from yuko.integrations.models import ModelClient, ModelRole
+
+_PROMPT = """\
+You review one reported Telegram message from a Ukrainian or English café chat.
+Return a verdict, severity, a short summary, a suggested staff action, and a
+blocklist keyword only when a specific word or short phrase should be blocked.
+Do not repeat surrounding conversation. The summary stays short.
+"""
+
+
+class ReportTriage(Protocol):
+    async def classify(self, *, text: str, reason: str, deps: AgentDeps) -> dict[str, Any]: ...
+
+
+class PydanticTriageAgent:
+    def __init__(self, models: ModelClient) -> None:
+        self._models = models
+        self._agent = Agent(output_type=TriageOutput, deps_type=AgentDeps, instructions=_PROMPT)
+
+    async def classify(self, *, text: str, reason: str, deps: AgentDeps) -> dict[str, Any]:
+        prompt = f"Reporter reason: {reason or 'none'}\n\nReported message:\n{text}"
+        result = await self._agent.run(
+            prompt,
+            model=self._models.model_for(ModelRole.CLASSIFY),
+            deps=deps,
+        )
+        output = result.output
+        keyword = (output.keyword or "").strip() or None
+        return {
+            "verdict": output.verdict,
+            "severity": output.severity,
+            "summary": output.summary,
+            "suggested_action": output.suggested_action,
+            "keyword": keyword,
+        }

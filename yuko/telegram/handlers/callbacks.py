@@ -9,7 +9,9 @@ from aiogram.types import CallbackQuery
 
 from yuko.repositories.ops import OpsRepository
 from yuko.services.callbacks import CallbackService
+from yuko.services.reports import ReportService
 from yuko.telegram.context import BotIdentity, thread_id_of
+from yuko.telegram.handlers.staff import apply_staff_callback
 from yuko.telegram.presenters.escaping import prepared_text
 from yuko.telegram.presenters.keyboards import markup_for
 
@@ -25,6 +27,7 @@ async def handle_callback(
     callbacks: CallbackService,
     bot_identity: BotIdentity,
     ops: OpsRepository | None = None,
+    reports: ReportService | None = None,
 ) -> None:
     if query.from_user is None:
         await query.answer()
@@ -33,13 +36,24 @@ async def handle_callback(
     thread_id = 0
     if query.message is not None:
         thread_id = thread_id_of(query.message)
-    outcome = await callbacks.handle(
-        query.data,
-        query.from_user.id,
-        language_code=query.from_user.language_code,
-        chat_id=chat_id,
-        thread_id=thread_id,
-    )
+    if reports is not None and await reports.is_report_action(query.data):
+        outcome = await apply_staff_callback(
+            reports,
+            bot,
+            query.data,
+            actor_id=query.from_user.id,
+            actor_name=query.from_user.first_name or str(query.from_user.id),
+            chat_id=chat_id,
+            language_code=query.from_user.language_code,
+        )
+    else:
+        outcome = await callbacks.handle(
+            query.data,
+            query.from_user.id,
+            language_code=query.from_user.language_code,
+            chat_id=chat_id,
+            thread_id=thread_id,
+        )
     try:
         await query.answer(outcome.toast or None, show_alert=outcome.alert)
     except Exception:

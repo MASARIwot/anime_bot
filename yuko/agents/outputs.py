@@ -42,3 +42,11 @@ class ReplyOutput(BaseModel):
 class SensitivityOutput(BaseModel):
     sensitivity: Literal["ordinary", "sensitive", "uncertain"] = "uncertain"
     reason: str = ""
+
+
+class TriageOutput(BaseModel):
+    verdict: Literal["toxic", "spam", "offtopic", "fine"] = "fine"
+    severity: Literal["high", "medium", "low"] = "low"
+    summary: str = ""
+    suggested_action: Literal["warn", "add_to_blocklist", "dismiss", "delete"] = "dismiss"
+    keyword: str | None = None
