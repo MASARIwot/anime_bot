@@ -31,6 +31,12 @@ class SummaryRepository(Protocol):
 
     async def delete_chat_summaries(self, chat_ids: list[int]) -> int: ...
 
+    async def latest_chat_to_id(self, chat_id: int, thread_id: int) -> int: ...
+
+    async def ranges_for_topic(self, chat_id: int, thread_id: int) -> list[tuple[int, int]]: ...
+
+    async def delete_older_than(self, *, days: int) -> int: ...
+
 
 def _summary(row: object) -> Summary:
     data = row._mapping  # type: ignore[attr-defined]
@@ -146,5 +152,47 @@ class PostgresSummaryRepository(SessionOwner):
             result = await session.execute(
                 text("DELETE FROM summaries WHERE kind = 'chat' AND chat_id = ANY(:chat_ids)"),
                 {"chat_ids": chat_ids},
+            )
+            return int(result.rowcount or 0)
+
+    async def latest_chat_to_id(self, chat_id: int, thread_id: int) -> int:
+        async with self.session_scope() as session:
+            value = await session.scalar(
+                text(
+                    """
+                    SELECT COALESCE(MAX(to_message_id), 0) FROM summaries
+                    WHERE chat_id = :chat_id AND thread_id = :thread_id AND kind = 'chat'
+                    """
+                ),
+                {"chat_id": chat_id, "thread_id": thread_id},
+            )
+            return int(value or 0)
+
+    async def ranges_for_topic(self, chat_id: int, thread_id: int) -> list[tuple[int, int]]:
+        async with self.session_scope() as session:
+            rows = (
+                await session.execute(
+                    text(
+                        """
+                        SELECT from_message_id, to_message_id FROM summaries
+                        WHERE chat_id = :chat_id AND thread_id = :thread_id AND kind = 'chat'
+                          AND from_message_id IS NOT NULL AND to_message_id IS NOT NULL
+                        """
+                    ),
+                    {"chat_id": chat_id, "thread_id": thread_id},
+                )
+            ).all()
+            return [(int(row[0]), int(row[1])) for row in rows]
+
+    async def delete_older_than(self, *, days: int) -> int:
+        async with self.session_scope() as session:
+            result = await session.execute(
+                text(
+                    """
+                    DELETE FROM summaries
+                    WHERE created_at < now() - CAST(:days AS integer) * interval '1 day'
+                    """
+                ),
+                {"days": days},
             )
             return int(result.rowcount or 0)

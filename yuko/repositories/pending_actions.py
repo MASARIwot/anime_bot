@@ -47,6 +47,8 @@ class PendingActionRepository(Protocol):
 
     async def relocate(self, action_ids: list[str], chat_id: int, thread_id: int = 0) -> None: ...
 
+    async def delete_expired(self, *, grace_days: int = 1) -> int: ...
+
 
 def _pending(row: object) -> PendingAction:
     data = row._mapping  # type: ignore[attr-defined]
@@ -268,3 +270,16 @@ class PostgresPendingActionRepository(SessionOwner):
                 ),
                 {"chat_id": chat_id, "thread_id": thread_id, "ids": action_ids},
             )
+
+    async def delete_expired(self, *, grace_days: int = 1) -> int:
+        async with self.session_scope() as session:
+            result = await session.execute(
+                text(
+                    """
+                    DELETE FROM pending_actions
+                    WHERE expires_at < now() - CAST(:days AS integer) * interval '1 day'
+                    """
+                ),
+                {"days": grace_days},
+            )
+            return int(result.rowcount or 0)

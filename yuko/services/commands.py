@@ -134,6 +134,35 @@ class CommandService:
             lines.append(f"{title} — {score}")
         return "\n".join(lines)
 
+    async def search_screen(self, query: str, language: str):
+        from yuko.domain.view import Screen
+        from yuko.services.rich_docs import search_document
+
+        strings = catalog(language)
+        if not query.strip():
+            return Screen(text=strings.SEARCH_USAGE, html=True, disable_preview=True)
+        if self._web is None:
+            return Screen(text=strings.SEARCH_EMPTY, html=True, disable_preview=True)
+        found = await self._web.results(query.strip(), limit=5)
+        text = await self.search(query, language)
+        if not found:
+            return Screen(text=text, html=True, disable_preview=True)
+        items = []
+        links = []
+        for index, item in enumerate(found, start=1):
+            title = str(item.get("title") or "")
+            snippet = str(item.get("snippet") or "")
+            url = str(item.get("url") or "")
+            items.append(f"{index}. {title}. {snippet}".strip())
+            if url:
+                links.append((title or url, url))
+        return Screen(
+            text=text,
+            html=True,
+            disable_preview=True,
+            rich=search_document(strings.SEARCH_TITLE.format(query=query.strip()), items, links),
+        )
+
     async def search(self, query: str, language: str) -> str:
         strings = catalog(language)
         if not query.strip():

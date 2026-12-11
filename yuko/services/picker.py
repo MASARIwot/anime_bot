@@ -7,7 +7,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from yuko.agents.translate import Translator
-from yuko.domain.view import Button, CallbackOutcome, Screen
+from yuko.domain.view import Button, CallbackOutcome, RichDocument, RichSection, Screen
+from yuko.services.rich_docs import anime_document, plain
 from yuko.i18n import catalog
 from yuko.integrations.anime import AnimeLookup
 from yuko.repositories.messages import MessageRepository
@@ -90,10 +91,20 @@ class AnimePickerService:
         if not shows:
             return Screen(text=strings.NEWS_EMPTY, html=True)
         rows = await self.buttons_for(shows, chat_id=chat_id, thread_id=thread_id, language=language)
+        items = tuple(
+            f"{show.get('title') or '?'} — {show.get('score') if show.get('score') is not None else ''}".strip()
+            for show in shows
+        )
         return Screen(
             text=f"{strings.NEWS_TITLE}\n\n{strings.NEWS_PICK}",
             rows=rows,
             html=True,
+            rich=RichDocument(
+                kind="anime",
+                title=plain(strings.NEWS_TITLE),
+                intro=strings.NEWS_PICK,
+                sections=(RichSection(items=items),),
+            ),
         )
 
     async def airing_screen(
@@ -146,6 +157,20 @@ class AnimePickerService:
         cache_key = None
         if show.get("mal_id") is not None:
             cache_key = f"poster:{show.get('mal_id')}"
+        trailer = ""
+        if show.get("trailer_url"):
+            trailer = catalog(language).NEWS_TRAILER.format(url=str(show.get("trailer_url")))
+        detail = Screen(
+            text=caption,
+            html=True,
+            rich=anime_document(
+                str(show.get("title") or ""),
+                str(show.get("score") if show.get("score") is not None else ""),
+                synopsis,
+                catalog(language).NEWS_TITLE,
+                trailer,
+            ),
+        )
         if image:
             return CallbackOutcome(
                 photo_url=str(image),
@@ -153,9 +178,10 @@ class AnimePickerService:
                 follow_up=rest,
                 cache_key=cache_key,
                 changed=True,
+                post=detail,
             )
         return CallbackOutcome(
-            post=Screen(text=caption, html=True),
+            post=detail,
             follow_up=None,
             changed=True,
         )

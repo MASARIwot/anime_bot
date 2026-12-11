@@ -599,7 +599,7 @@ class WatchService:
         public = task.visibility == "group"
         body = format_report(report, short=public)
         try:
-            message_id = await self._sender.send_html(task.chat_id, task.thread_id, body)
+            message_id = await self._deliver(task.chat_id, task.thread_id, body, report, short=public)
         except Exception as exc:
             return await self._undeliverable(task, report, digest, safe_error_detail(exc))
 
@@ -607,7 +607,7 @@ class WatchService:
             detail = format_report(report, short=False)
             if detail != body:
                 try:
-                    await self._sender.send_html(task.owner_user_id, 0, detail)
+                    await self._deliver(task.owner_user_id, 0, detail, report, short=False)
                 except Exception:
                     logger.info("Watch task %s detail stayed in the group post", task.id)
 
@@ -621,6 +621,17 @@ class WatchService:
         await self._finish_success(task, digest, delivered=True)
         logger.info("Watch task %s delivered", task.id)
         return "ok"
+
+    async def _deliver(self, chat_id: int, thread_id: int, body: str, report: ResearchReport, *, short: bool) -> int:
+        sender = self._sender
+        if sender is None:
+            raise RuntimeError("delivery unavailable")
+        send_report = getattr(sender, "send_report", None)
+        if send_report is not None:
+            from yuko.services.rich_docs import report_document
+
+            return await send_report(chat_id, thread_id, body, report_document(report, short=short))
+        return await sender.send_html(chat_id, thread_id, body)
 
     async def _undeliverable(self, task: WatchTask, report: ResearchReport, digest: str, error: str) -> str:
         await self._watches.add_run(

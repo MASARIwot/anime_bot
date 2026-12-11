@@ -42,6 +42,18 @@ class MessageRepository(Protocol):
 
     async def delete_bot_messages_for_user(self, user_id: int) -> int: ...
 
+    async def topics_with_messages(self) -> list[tuple[int, int]]: ...
+
+    async def messages_after(
+        self, chat_id: int, thread_id: int, after_id: int
+    ) -> list[Message]: ...
+
+    async def older_than(self, *, days: int) -> list[Message]: ...
+
+    async def delete_ids(self, message_ids: list[int]) -> int: ...
+
+    async def delete_bot_messages_older_than(self, *, days: int) -> int: ...
+
 
 def _message(row: object) -> Message:
     data = row._mapping  # type: ignore[attr-defined]
@@ -241,5 +253,69 @@ class PostgresMessageRepository(SessionOwner):
             result = await session.execute(
                 text("DELETE FROM bot_messages WHERE user_id = :user_id"),
                 {"user_id": user_id},
+            )
+            return int(result.rowcount or 0)
+
+    async def topics_with_messages(self) -> list[tuple[int, int]]:
+        async with self.session_scope() as session:
+            rows = (
+                await session.execute(
+                    text("SELECT DISTINCT chat_id, thread_id FROM messages ORDER BY chat_id, thread_id")
+                )
+            ).all()
+            return [(int(row[0]), int(row[1])) for row in rows]
+
+    async def messages_after(self, chat_id: int, thread_id: int, after_id: int) -> list[Message]:
+        async with self.session_scope() as session:
+            rows = (
+                await session.execute(
+                    text(
+                        """
+                        SELECT * FROM messages
+                        WHERE chat_id = :chat_id AND thread_id = :thread_id AND id > :after_id
+                        ORDER BY id ASC
+                        """
+                    ),
+                    {"chat_id": chat_id, "thread_id": thread_id, "after_id": after_id},
+                )
+            ).all()
+            return [_message(row) for row in rows]
+
+    async def older_than(self, *, days: int) -> list[Message]:
+        async with self.session_scope() as session:
+            rows = (
+                await session.execute(
+                    text(
+                        """
+                        SELECT * FROM messages
+                        WHERE created_at < now() - CAST(:days AS integer) * interval '1 day'
+                        ORDER BY chat_id, thread_id, id
+                        """
+                    ),
+                    {"days": days},
+                )
+            ).all()
+            return [_message(row) for row in rows]
+
+    async def delete_ids(self, message_ids: list[int]) -> int:
+        if not message_ids:
+            return 0
+        async with self.session_scope() as session:
+            result = await session.execute(
+                text("DELETE FROM messages WHERE id = ANY(:ids)"),
+                {"ids": message_ids},
+            )
+            return int(result.rowcount or 0)
+
+    async def delete_bot_messages_older_than(self, *, days: int) -> int:
+        async with self.session_scope() as session:
+            result = await session.execute(
+                text(
+                    """
+                    DELETE FROM bot_messages
+                    WHERE created_at < now() - CAST(:days AS integer) * interval '1 day'
+                    """
+                ),
+                {"days": days},
             )
             return int(result.rowcount or 0)
