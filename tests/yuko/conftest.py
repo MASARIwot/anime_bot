@@ -63,7 +63,7 @@ async def sessions(engine: AsyncEngine):
                     moderation_actions, warns, reports, blocklist_keywords,
                     watch_runs, watch_tasks, pending_actions, summaries, facts,
                     bot_messages, messages, chat_members, users, chats,
-                    deletable_messages
+                    deletable_messages, import_ledger
                 RESTART IDENTITY CASCADE
                 """
             )

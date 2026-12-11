@@ -30,6 +30,7 @@ EXPECTED_TABLES = {
     "prompt_rules",
     "media_files",
     "deletable_messages",
+    "import_ledger",
 }
 
 
@@ -51,7 +52,7 @@ async def test_migrations_create_schema_and_are_idempotent(settings: ConfigLoade
             names = {row[0] for row in rows}
             assert EXPECTED_TABLES <= names
             version = await connection.scalar(text("SELECT version_num FROM alembic_version"))
-            assert version == "0002_deletable_messages"
+            assert version == "0003_import_ledger"
             indexes = (
                 await connection.execute(
                     text("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'")
