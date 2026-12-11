@@ -5,7 +5,7 @@ build-backend = "setuptools.backends.legacy:build"
 [project]
 name = "anime-bot"
 version = "0.1.0"
-requires-python = ">=3.11"
+requires-python = ">=3.13,<3.14"
 dependencies = [
     "aiogram>=3.0",
     "openai>=1.0",
@@ -15,6 +15,11 @@ dependencies = [
     "pymorphy3-dicts-uk",
     "aiosqlite>=0.20",
     "langgraph>=0.2",
+    "sqlalchemy[asyncio]>=2",
+    "asyncpg>=0.29",
+    "alembic>=1.13",
+    "pydantic-settings>=2",
+    "pydantic-ai-slim[openai]>=1",
 ]
 
 [project.optional-dependencies]
@@ -27,5 +32,12 @@ dev = [
 [project.scripts]
 dev = "watchfiles:run_process"
 
+[tool.setuptools.packages.find]
+include = ["yuko*", "agent*", "handlers*", "services*"]
+
+[tool.setuptools.package-data]
+"yuko.db" = ["migrations/*.py", "migrations/*.mako", "migrations/versions/*.py"]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.13-slim
 
 WORKDIR /app
 
@@ -15,10 +15,11 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # copy only runtime source files
-COPY main.py config.py persona.py ./
+COPY main.py config.py persona.py alembic.ini ./
 COPY handlers ./handlers
 COPY services ./services
 COPY agent ./agent
+COPY yuko ./yuko
 
 # create runtime data dir and run as non-root
 RUN useradd --create-home --shell /bin/bash appuser \
