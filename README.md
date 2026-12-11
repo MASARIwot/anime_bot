@@ -221,104 +221,58 @@ sudo systemctl restart yuko
 
 ---
 
-### Option B — Docker Compose (recommended if you already use Docker)
+### Option B — Docker Compose (bot + Postgres)
 
-`Dockerfile` and `docker-compose.yml` are included in the project.
+`Dockerfile` and `docker-compose.yml` run the **Yuko rewrite** (`python -m yuko.main`)
+together with **Postgres 16**. The bot image defaults to Docker Hub
+`oleksandrtretiak/anime-bot`; local builds still work via `build: .`.
 
-> **Persistence note**: `data/yuko.db` only survives restarts if `/app/data` is bound to real
-> disk on the host. This works out of the box on a Droplet/VPS running `docker compose`
-> (see `docker-compose.yml`'s `./data:/app/data` mount). Managed container platforms like
-> DigitalOcean App Platform typically do **not** persist local volumes across redeploys —
-> if you deploy there, plan on the DB resetting per deploy until you move to a host with a
-> real disk mount.
+Postgres data lives in the `postgres_data` named volume. Postgres is **not**
+published to the host (the bot uses hostname `postgres` on the compose network).
+`./data` is still mounted for the SQLite importer source and local files.
 
-#### B1) Local build-only run (no registry)
+**Required env vars** (copy `.env.example` → `.env`):
 
-**Build and start:**
+| Variable | Notes |
+|---|---|
+| `BOT_TOKEN` | Telegram bot token |
+| `OPENAI_API_KEY` | OpenAI key |
+| `ADMIN_IDS` | Comma-separated Telegram user ids |
+| `MODERATION_CHAT_ID` | Moderation / report chat |
+| `MAINTENANCE_CHAT_ID` | Maintenance notices |
+| `ALARM_CHAT_ID` | Alarm / membership notices |
+| `FEEDBACK_CHAT_ID` | Optional; defaults to `MAINTENANCE_CHAT_ID` |
+
+Compose sets `DATABASE_URL` to the `postgres` service automatically. Optional
+`POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` (defaults `yuko`) must
+stay in sync if you change them.
+
+#### B1) Local build and start
 
 ```bash
+cp .env.example .env   # fill in the required vars above
 docker compose up -d --build
+docker compose logs -f yuko
 ```
 
-**View logs:**
-
-```bash
-docker compose logs -f
-```
-
-**Deploy an update:**
-
-```bash
-docker compose up -d --build
-```
-
-The `data/` folder is mounted as a volume — menu and user memory survive restarts and rebuilds.
-
-**Stop:**
+**Stop** (keeps the Postgres volume):
 
 ```bash
 docker compose down
 ```
 
-#### B2) Publish image to Docker Hub and deploy on server
+#### B2) Pull Hub image on a server
 
-Use this when your Linux server should pull a prebuilt image.
-
-**1. Login to Docker Hub (local machine):**
+Compose already names `oleksandrtretiak/anime-bot:latest`. On the server:
 
 ```bash
-docker login
-```
-
-**2. Build and tag image (local machine):**
-
-```bash
-docker build -t <dockerhub-username>/anime-bot:latest .
-docker tag <dockerhub-username>/anime-bot:latest <dockerhub-username>/anime-bot:1.0.0
-```
-
-**3. Push tags (local machine):**
-
-```bash
-docker push <dockerhub-username>/anime-bot:latest
-docker push <dockerhub-username>/anime-bot:1.0.0
-```
-
-**4. Update compose on server to use image (not build):**
-
-```yaml
-services:
-    hana:
-        image: <dockerhub-username>/anime-bot:latest
-        restart: unless-stopped
-        env_file: .env
-        volumes:
-            - ./data:/app/data
-```
-
-**5. Deploy on server:**
-
-```bash
+cp .env.example .env   # fill secrets on the server only
 docker compose pull
 docker compose up -d
-docker compose logs -f
+docker compose logs -f yuko
 ```
 
-**6. Deploy next release:**
-
-```bash
-# local
-docker build -t <dockerhub-username>/anime-bot:1.0.1 .
-docker tag <dockerhub-username>/anime-bot:1.0.1 <dockerhub-username>/anime-bot:latest
-docker push <dockerhub-username>/anime-bot:1.0.1
-docker push <dockerhub-username>/anime-bot:latest
-
-# server
-docker compose pull
-docker compose up -d
-```
-
-Keep `.env` only on the server. Do not commit secrets.
+Or: `make deploy`. Keep `.env` only on the server. Do not commit secrets.
 
 ---
 

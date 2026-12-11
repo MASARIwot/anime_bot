@@ -1,6 +1,6 @@
 .PHONY: help up down logs rebuild restart pull deploy ps config build-image push-image publish release buildx-publish buildx-release test
 
-SERVICE ?= hana
+SERVICE ?= yuko
 IMAGE ?= oleksandrtretiak/anime-bot
 TAG ?= latest
 PLATFORMS ?= linux/amd64,linux/arm64
@@ -13,9 +13,9 @@ help:
 	@echo "  make release VERSION=x.y.z - build/push version tag + latest"
 	@echo "  make buildx-publish - buildx multi-arch push ($(PLATFORMS))"
 	@echo "  make buildx-release VERSION=x.y.z - buildx multi-arch release"
-	@echo "  make up       - start containers in background"
+	@echo "  make up       - start bot + Postgres (docker compose up -d)"
 	@echo "  make down     - stop and remove containers"
-	@echo "  make logs     - follow service logs (SERVICE=hana by default)"
+	@echo "  make logs     - follow service logs (SERVICE=yuko by default)"
 	@echo "  make rebuild  - rebuild image and recreate containers"
 	@echo "  make restart  - restart running containers"
 	@echo "  make pull     - pull images from registry"

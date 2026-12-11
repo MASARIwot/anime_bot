@@ -27,7 +27,8 @@ RUN useradd --create-home --shell /bin/bash appuser \
 	&& chown -R appuser:appuser /app
 USER appuser
 
-# data/ is a volume — yuko.db (menu, blocklist, per-user memory) persists across restarts
+# data/ is a volume — SQLite yuko.db (live bot / importer source) persists across restarts.
+# Compose mounts ./data and runs the rewrite via: python -m yuko.main
 VOLUME ["/app/data"]
 
 CMD ["python", "main.py"]
