@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from yuko.domain.view import ConfirmationPrompt, Screen
+from yuko.domain.watch import WatchPrompt
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,3 +88,4 @@ class TurnResult:
     confirmations: tuple[ConfirmationPrompt, ...] = ()
     chat_type: str = ""
     screen: Screen | None = None
+    watch_prompt: WatchPrompt | None = None

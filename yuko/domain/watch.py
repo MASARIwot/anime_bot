@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
+
+from yuko.domain.view import Screen
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,3 +60,17 @@ class WatchRun:
     result_hash: str | None
     error: str | None
     delivered_message_id: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class WatchPrompt:
+    """Setup UI for a watch task. Handlers render it; services do not send it."""
+
+    screen: Screen
+    force_reply: Screen | None = None
+    button_ids: tuple[str, ...] = ()
+    reply_id: str | None = None
+    private_in_group: bool = False
+    group_notice: Screen | None = None
+    task_id: int | None = None
+    prompt_ids: tuple[str, ...] = field(default_factory=tuple)

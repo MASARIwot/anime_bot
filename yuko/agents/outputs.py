@@ -44,6 +44,14 @@ class SensitivityOutput(BaseModel):
     reason: str = ""
 
 
+class ResearchOutput(BaseModel):
+    title: str = ""
+    findings: str = ""
+    sources: list[str] = Field(default_factory=list)
+    language: Literal["uk", "en"] = "uk"
+    changed: bool = True
+
+
 class TriageOutput(BaseModel):
     verdict: Literal["toxic", "spam", "offtopic", "fine"] = "fine"
     severity: Literal["high", "medium", "low"] = "low"

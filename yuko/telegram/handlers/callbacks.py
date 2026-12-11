@@ -13,8 +13,7 @@ from yuko.services.reports import ReportService
 from yuko.telegram.context import BotIdentity, thread_id_of
 from yuko.telegram.handlers.staff import apply_staff_callback
 from yuko.telegram.presenters.escaping import prepared_text
-from yuko.telegram.presenters.keyboards import markup_for
-
+from yuko.telegram.presenters.keyboards import force_reply_for, markup_for
 logger = logging.getLogger(__name__)
 
 router = Router()
@@ -28,6 +27,8 @@ async def handle_callback(
     bot_identity: BotIdentity,
     ops: OpsRepository | None = None,
     reports: ReportService | None = None,
+    watch=None,
+    privacy=None,
 ) -> None:
     if query.from_user is None:
         await query.answer()
@@ -61,13 +62,47 @@ async def handle_callback(
     if outcome.edit is not None and query.message is not None:
         body = prepared_text(outcome.edit.text, already_html=outcome.edit.html)
         markup = markup_for(outcome.edit, bot_username=bot_identity.username)
+        edited_id = query.message.message_id
         try:
-            await query.message.edit_text(body, reply_markup=markup)
+            edited = await query.message.edit_text(body, reply_markup=markup)
+            if edited is not None and getattr(edited, "message_id", None):
+                edited_id = edited.message_id
         except Exception:
             try:
-                await query.message.answer(body, reply_markup=markup)
+                answered = await query.message.answer(body, reply_markup=markup)
+                if answered is not None:
+                    edited_id = answered.message_id
             except Exception:
                 logger.warning("Callback edit failed")
+        reply_message_id = None
+        if outcome.prompt is not None:
+            try:
+                prompted = await query.message.answer(
+                    prepared_text(outcome.prompt.text, already_html=outcome.prompt.html),
+                    reply_markup=force_reply_for(outcome.prompt),
+                )
+                reply_message_id = prompted.message_id
+            except Exception:
+                logger.info("Watch force reply failed")
+        if watch is not None and (outcome.prompt_ids or outcome.reply_prompt_id):
+            await watch.bind_prompts(
+                outcome.prompt_ids,
+                edited_id,
+                outcome.reply_prompt_id,
+                reply_message_id,
+            )
+    if outcome.notice_chat_id is not None and outcome.notice_text:
+        kwargs: dict = {}
+        if outcome.notice_thread_id:
+            kwargs["message_thread_id"] = outcome.notice_thread_id
+        try:
+            await bot.send_message(
+                outcome.notice_chat_id,
+                prepared_text(outcome.notice_text, already_html=False),
+                **kwargs,
+            )
+        except Exception:
+            logger.info("Watch saved notice failed")
     if query.message is not None and (outcome.photo_url or outcome.photo_file_id or outcome.post is not None):
         await _post_detail(query, bot, outcome, ops)
     for copy in outcome.copies_to_delete:

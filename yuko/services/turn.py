@@ -194,6 +194,7 @@ class TurnService:
         locks: ChatTurnLock | None = None,
         picker: object | None = None,
         ops: object | None = None,
+        watch: object | None = None,
     ) -> None:
         self._messages = messages
         self._users = users
@@ -215,6 +216,8 @@ class TurnService:
         self._locks = locks or ChatTurnLock()
         self._picker = picker
         self._ops = ops
+        self._watch = watch
+        self._intent_ambiguous = False
 
     async def handle(self, request: TurnRequest) -> TurnResult:
         lock = await self._locks.lock_for(request.chat_id)
@@ -348,8 +351,25 @@ class TurnService:
         if found is None:
             return None
         # Button actions stay open without blocking the next message.
-        if found.kind in {"confirm_fact", "forget_fact", "memory_page", "settings_action"}:
+        if found.kind in {
+            "confirm_fact",
+            "forget_fact",
+            "memory_page",
+            "settings_action",
+            "watch_confirm",
+            "task_pause",
+            "task_resume",
+            "task_cancel",
+        }:
             return None
+        if found.kind in {"watch_candidate", "watch_schedule"} and self._watch is not None:
+            return await self._watch.handle_reply(request, found, state.language)
+        if found.kind in {"watch_candidate", "watch_schedule"}:
+            return self._result(
+                state,
+                "pending",
+                (OutgoingMessage(text=catalog(state.language).PENDING_WAIT),),
+            )
         return self._result(
             state,
             "pending",
@@ -413,12 +433,14 @@ class TurnService:
                 state.intent = "vision"
             return None
         deps = self._deps(state)
+        self._intent_ambiguous = False
         try:
             classified: IntentResult = await self._intent.classify(
                 text=state.text, context=state.recalled_block, deps=deps
             )
             state.intent = classified.intent
             state.query = classified.query
+            self._intent_ambiguous = bool(classified.ambiguous)
         except Exception as exc:
             logger.warning("Intent classification failed for chat %s", request.chat_id)
             state.intent = "none"
@@ -430,6 +452,13 @@ class TurnService:
             state.query = normalize_query(state.text) or state.text
         if state.intent == "watch_create":
             self._clock.mark(request.chat_id)
+            if self._watch is not None:
+                return await self._watch.start(
+                    request,
+                    query=state.query,
+                    ambiguous=self._intent_ambiguous,
+                    language=state.language,
+                )
             return self._result(
                 state,
                 "reply",

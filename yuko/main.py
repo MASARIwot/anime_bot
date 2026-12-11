@@ -18,6 +18,7 @@ from yuko.integrations.models import ModelClient
 from yuko.services.ops import OpsNotice, OpsService
 from yuko.settings import ConfigLoader
 from yuko.telegram.context import BotIdentity
+from yuko.telegram.delivery import TelegramWatchSender
 from yuko.telegram.departure import DepartureMiddleware
 from yuko.telegram.notices import send_notice
 
@@ -87,12 +88,22 @@ async def run() -> None:
             await send_notice(bot, notice)
 
         runtime.ops_service.set_sender(_send)
+        runtime.watches.set_sender(TelegramWatchSender(bot))
         bot.session.middleware(DepartureMiddleware(runtime.ops_service))
         dispatcher = build_dispatcher(runtime)
         dispatcher["bot_identity"] = identity
         await register_command_scopes(bot)
         logger.info("Yuko rewrite is online as @%s", identity.username)
-        await dispatcher.start_polling(bot)
+        scheduler_task = asyncio.create_task(runtime.scheduler.run())
+        try:
+            await dispatcher.start_polling(bot)
+        finally:
+            runtime.scheduler.stop()
+            scheduler_task.cancel()
+            try:
+                await scheduler_task
+            except asyncio.CancelledError:
+                pass
     except Exception as exc:
         logger.warning("Startup failed: %s", type(exc).__name__)
         if not migration_failed:

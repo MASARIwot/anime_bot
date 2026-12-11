@@ -17,7 +17,8 @@ from yuko.services.privacy import PrivacyService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
 from yuko.services.turn import TurnService
 from yuko.telegram.presenters.escaping import prepared_text
-from yuko.telegram.presenters.keyboards import markup_for
+from yuko.domain.watch import WatchPrompt
+from yuko.telegram.presenters.keyboards import force_reply_for, markup_for
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +122,119 @@ async def send_confirmations(
         await memory._pending.set_prompt_message_id(prompt.save_action_id, sent.message_id)
 
 
+async def _send_prompt_message(
+    bot: Bot,
+    *,
+    chat_id: int,
+    text: str,
+    markup,
+    thread_id: int | None,
+    reply_to: int | None = None,
+) -> Message | None:
+    kwargs: dict = {"reply_markup": markup}
+    if thread_id:
+        kwargs["message_thread_id"] = thread_id
+    if reply_to:
+        kwargs["reply_to_message_id"] = reply_to
+    try:
+        return await bot.send_message(chat_id, text, **kwargs)
+    except Exception:
+        logger.warning("Watch prompt send failed for chat %s", chat_id)
+        return None
+
+
+async def send_watch_prompt(
+    *,
+    bot: Bot,
+    message: Message,
+    prompt: WatchPrompt,
+    watch,
+    user_id: int | None,
+    bot_username: str,
+    privacy: PrivacyService | None = None,
+) -> None:
+    screen = prompt.screen
+    body = prepared_text(screen.text, already_html=screen.html)
+    markup = markup_for(screen, bot_username=bot_username)
+    thread_id = prompt.screen and None
+    if getattr(message, "is_topic_message", False) and message.message_thread_id:
+        thread_id = message.message_thread_id
+    group = str(message.chat.type) in {"group", "supergroup"}
+    sent: Message | None = None
+    delivered_chat = message.chat.id
+    if prompt.private_in_group and group and user_id is not None:
+        sent = await try_ephemeral(
+            bot,
+            chat_id=message.chat.id,
+            user_id=user_id,
+            text=body,
+            markup=markup,
+            thread_id=thread_id,
+        )
+        if sent is None:
+            if watch is not None:
+                await watch.relocate_prompts(prompt.prompt_ids, user_id)
+            sent = await _send_prompt_message(
+                bot,
+                chat_id=user_id,
+                text=body,
+                markup=markup,
+                thread_id=None,
+            )
+            delivered_chat = user_id
+            notice = prompt.group_notice
+            if notice is not None:
+                try:
+                    await send_screen(message, notice, bot_username=bot_username)
+                except Exception:
+                    logger.info("Watch group notice failed for chat %s", message.chat.id)
+            if sent is None and notice is None:
+                fallback = prompt.group_notice
+                if fallback is not None:
+                    await send_screen(message, fallback, bot_username=bot_username)
+        if sent is None:
+            return
+    else:
+        sent = await send_screen(message, screen, bot_username=bot_username)
+        delivered_chat = message.chat.id
+    if sent is None:
+        return
+    reply_message_id = None
+    if prompt.force_reply is not None:
+        force_body = prepared_text(prompt.force_reply.text, already_html=prompt.force_reply.html)
+        force_markup = force_reply_for(prompt.force_reply)
+        force_thread = thread_id if delivered_chat == message.chat.id else None
+        if prompt.private_in_group and group and delivered_chat == message.chat.id and user_id is not None:
+            forced = await try_ephemeral(
+                bot,
+                chat_id=message.chat.id,
+                user_id=user_id,
+                text=force_body,
+                markup=force_markup,
+                thread_id=force_thread,
+            )
+        else:
+            forced = await _send_prompt_message(
+                bot,
+                chat_id=delivered_chat,
+                text=force_body,
+                markup=force_markup,
+                thread_id=force_thread,
+                reply_to=message.message_id if delivered_chat == message.chat.id else None,
+            )
+        if forced is not None:
+            reply_message_id = forced.message_id
+    if watch is not None:
+        await watch.bind_prompts(prompt.button_ids, sent.message_id, prompt.reply_id, reply_message_id)
+    if privacy is not None and user_id is not None:
+        await privacy.record_copy(
+            chat_id=delivered_chat,
+            message_id=sent.message_id,
+            user_id=user_id,
+            kind="watch",
+        )
+
+
 async def send_turn_result(
     *,
     bot: Bot,
@@ -133,7 +247,19 @@ async def send_turn_result(
     memory: MemoryService | None = None,
     privacy: PrivacyService | None = None,
     bot_username: str = "",
+    watch=None,
 ) -> None:
+    if result.watch_prompt is not None:
+        await send_watch_prompt(
+            bot=bot,
+            message=message,
+            prompt=result.watch_prompt,
+            watch=watch,
+            user_id=result.user_id,
+            bot_username=bot_username,
+            privacy=privacy,
+        )
+        return
     if (result.kind == "silence" or not result.messages) and not result.confirmations:
         return
 

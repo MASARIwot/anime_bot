@@ -20,6 +20,8 @@ class Screen:
     html: bool = True
     deep_link_payload: str | None = None
     deep_link_label: str | None = None
+    force_reply: bool = False
+    force_reply_placeholder: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,3 +59,9 @@ class CallbackOutcome:
     photo_caption: str | None = None
     follow_up: str | None = None
     cache_key: str | None = None
+    prompt: Screen | None = None
+    prompt_ids: tuple[str, ...] = ()
+    reply_prompt_id: str | None = None
+    notice_chat_id: int | None = None
+    notice_text: str | None = None
+    notice_thread_id: int = 0
