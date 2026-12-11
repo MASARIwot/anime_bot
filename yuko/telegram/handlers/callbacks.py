@@ -64,7 +64,14 @@ async def handle_callback(
         markup = markup_for(outcome.edit, bot_username=bot_identity.username)
         edited_id = query.message.message_id
         try:
-            edited = await query.message.edit_text(body, reply_markup=markup)
+            if outcome.edit.rich is not None:
+                from yuko.telegram.presenters.rich import rich_message_for
+
+                edited = await query.message.edit_text(
+                    body, reply_markup=markup, rich_message=rich_message_for(outcome.edit.rich)
+                )
+            else:
+                edited = await query.message.edit_text(body, reply_markup=markup)
             if edited is not None and getattr(edited, "message_id", None):
                 edited_id = edited.message_id
         except Exception:
@@ -127,6 +134,13 @@ async def _post_detail(query: CallbackQuery, bot: Bot, outcome, ops: OpsReposito
             if cached is not None:
                 photo = cached.file_id
         caption = (outcome.photo_caption or "")[:1024]
+        if outcome.post is not None and outcome.post.rich is not None:
+            from yuko.telegram.presenters.send import send_screen
+
+            try:
+                await send_screen(message, outcome.post)
+            except Exception:
+                logger.info("Rich anime detail fell back to the poster caption")
         try:
             sent = await message.answer_photo(photo, caption=caption, **kwargs)
             if (
@@ -149,9 +163,10 @@ async def _post_detail(query: CallbackQuery, bot: Bot, outcome, ops: OpsReposito
                 logger.warning("Anime detail overflow send failed")
         return
     if outcome.post is not None:
-        body = prepared_text(outcome.post.text, already_html=outcome.post.html)
+        from yuko.telegram.presenters.send import send_screen
+
         try:
-            await message.answer(body, reply_markup=markup_for(outcome.post), **kwargs)
+            await send_screen(message, outcome.post)
         except Exception:
             logger.warning("Callback post failed")
         if outcome.follow_up:

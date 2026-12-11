@@ -59,6 +59,7 @@ async def _send_personal(
             text=prepared_text(screen.text, already_html=screen.html),
             markup=markup_for(screen, bot_username=bot_identity.username),
             thread_id=thread,
+            document=screen.rich,
         )
         if sent is None:
             # Personal facts stay out of the shared timeline.
@@ -69,7 +70,7 @@ async def _send_personal(
     if sent is not None and privacy is not None:
         await privacy.record_copy(
             chat_id=message.chat.id,
-            message_id=sent.message_id,
+            message_id=sent.ephemeral_message_id or sent.message_id,
             user_id=user_id,
             kind=kind,
         )
@@ -448,10 +449,8 @@ async def cmd_search(
     if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
         return
     language = await _language(commands, message)
-    await message.reply(
-        await commands.search(command.args or "", language),
-        disable_web_page_preview=True,
-    )
+    screen = await commands.search_screen(command.args or "", language)
+    await send_screen(message, screen, bot_username=bot_identity.username)
 
 
 async def _refresh_delete_rights(bot: Bot, message: Message, reports: ReportService, bot_identity: BotIdentity) -> None:

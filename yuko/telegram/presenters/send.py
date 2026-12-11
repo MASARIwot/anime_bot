@@ -8,7 +8,10 @@ import logging
 from aiogram import Bot
 from aiogram.enums import ChatAction
 from aiogram.methods import SendMessage
-from aiogram.types import Message
+from aiogram.types import EphemeralMessageParameters, Message
+
+from yuko.domain.view import RichDocument
+from yuko.telegram.presenters.rich import rich_message_for
 
 from yuko.domain.turn import TurnResult
 from yuko.domain.view import Screen
@@ -23,9 +26,18 @@ from yuko.telegram.presenters.keyboards import force_reply_for, markup_for
 logger = logging.getLogger(__name__)
 
 
+DRAFT_MIN_CHARS = 280
+
+
 def ephemeral_supported() -> bool:
-    fields = SendMessage.model_fields
-    return "ephemeral" in fields or "receiver_user_id" in fields
+    return "ephemeral_message_parameters" in SendMessage.model_fields
+
+
+def stored_message_id(sent: Message) -> int:
+    ephemeral_id = getattr(sent, "ephemeral_message_id", None)
+    if ephemeral_id:
+        return int(ephemeral_id)
+    return int(sent.message_id)
 
 
 async def try_ephemeral(
@@ -36,22 +48,63 @@ async def try_ephemeral(
     text: str,
     markup,
     thread_id: int | None,
+    document: RichDocument | None = None,
 ) -> Message | None:
-    """Send an ephemeral group message when the Bot API method accepts it."""
+    """Send a private group view. A missing API must not publish it to the group."""
     if not ephemeral_supported():
         return None
-    kwargs: dict = {"reply_markup": markup}
+    params = EphemeralMessageParameters(receiver_user_id=user_id)
+    kwargs: dict = {"reply_markup": markup, "ephemeral_message_parameters": params}
     if thread_id:
         kwargs["message_thread_id"] = thread_id
-    if "receiver_user_id" in SendMessage.model_fields:
-        kwargs["receiver_user_id"] = user_id
-    if "ephemeral" in SendMessage.model_fields:
-        kwargs["ephemeral"] = True
+    if document is not None:
+        try:
+            return await bot.send_rich_message(
+                chat_id,
+                rich_message_for(document),
+                **kwargs,
+            )
+        except Exception:
+            logger.info("Ephemeral rich send failed for chat %s", chat_id)
     try:
         return await bot.send_message(chat_id, text, **kwargs)
     except Exception:
         logger.info("Ephemeral send failed for chat %s", chat_id)
         return None
+
+
+async def show_draft(bot: Bot, chat_id: int, draft_id: int, text: str = "", thread_id: int | None = None) -> None:
+    """Private draft preview. Empty text shows the thinking placeholder."""
+    if draft_id == 0:
+        draft_id = 1
+    kwargs: dict = {}
+    if thread_id:
+        kwargs["message_thread_id"] = thread_id
+    try:
+        await bot.send_message_draft(chat_id, draft_id, text=text or None, **kwargs)
+    except Exception:
+        logger.info("Draft preview failed for chat %s", chat_id)
+
+
+async def _send_rich_or_html(
+    bot: Bot | None,
+    *,
+    chat_id: int,
+    screen: Screen,
+    body: str,
+    markup,
+    thread_id: int | None,
+    fallback,
+) -> Message | None:
+    if bot is not None and screen.rich is not None:
+        kwargs: dict = {"reply_markup": markup}
+        if thread_id:
+            kwargs["message_thread_id"] = thread_id
+        try:
+            return await bot.send_rich_message(chat_id, rich_message_for(screen.rich), **kwargs)
+        except Exception:
+            logger.info("Rich message fell back to HTML for chat %s", chat_id)
+    return await fallback()
 
 
 async def send_screen(
@@ -69,13 +122,36 @@ async def send_screen(
     kwargs: dict = {"reply_markup": markup}
     if thread_id:
         kwargs["message_thread_id"] = thread_id
+    if screen.disable_preview:
+        kwargs["disable_web_page_preview"] = True
     if edit:
         try:
-            edited = await message.edit_text(body, reply_markup=markup)
+            if screen.rich is not None:
+                edited = await message.edit_text(body, reply_markup=markup, rich_message=rich_message_for(screen.rich))
+            else:
+                edited = await message.edit_text(body, reply_markup=markup)
             return edited if isinstance(edited, Message) else message
         except Exception:
-            logger.warning("Screen edit failed for chat %s", message.chat.id)
-    return await message.answer(body, **kwargs)
+            try:
+                edited = await message.edit_text(body, reply_markup=markup)
+                return edited if isinstance(edited, Message) else message
+            except Exception:
+                logger.warning("Screen edit failed for chat %s", message.chat.id)
+
+    async def fallback() -> Message:
+        return await message.answer(body, **kwargs)
+
+    bot = getattr(message, "bot", None)
+    sent = await _send_rich_or_html(
+        bot,
+        chat_id=message.chat.id,
+        screen=screen,
+        body=body,
+        markup=markup,
+        thread_id=thread_id,
+        fallback=fallback,
+    )
+    return sent
 
 
 async def send_confirmations(
@@ -100,10 +176,11 @@ async def send_confirmations(
                 chat_id=message.chat.id,
                 user_id=result.user_id,
                 text=prepared_text(screen.text, already_html=True),
-                markup=markup,
-                thread_id=thread_id,
-            )
-            if sent is None:
+            markup=markup,
+            thread_id=thread_id,
+            document=screen.rich,
+        )
+        if sent is None:
                 notice = memory.group_confirmation_notice(prompt.language or result.language)
                 sent = await send_screen(message, notice, bot_username=bot_username)
         else:
@@ -111,15 +188,15 @@ async def send_confirmations(
             sent = await send_screen(message, screen, bot_username=bot_username)
         if sent is None:
             continue
-        await memory.bind_prompt(prompt, sent.message_id)
+        await memory.bind_prompt(prompt, stored_message_id(sent))
         if privacy is not None:
             await privacy.record_copy(
                 chat_id=message.chat.id,
-                message_id=sent.message_id,
+                message_id=stored_message_id(sent),
                 user_id=result.user_id,
                 kind="confirmation",
             )
-        await memory._pending.set_prompt_message_id(prompt.save_action_id, sent.message_id)
+        await memory._pending.set_prompt_message_id(prompt.save_action_id, stored_message_id(sent))
 
 
 async def _send_prompt_message(
@@ -170,6 +247,7 @@ async def send_watch_prompt(
             text=body,
             markup=markup,
             thread_id=thread_id,
+            document=screen.rich,
         )
         if sent is None:
             if watch is not None:
@@ -223,13 +301,13 @@ async def send_watch_prompt(
                 reply_to=message.message_id if delivered_chat == message.chat.id else None,
             )
         if forced is not None:
-            reply_message_id = forced.message_id
+            reply_message_id = stored_message_id(forced)
     if watch is not None:
-        await watch.bind_prompts(prompt.button_ids, sent.message_id, prompt.reply_id, reply_message_id)
+        await watch.bind_prompts(prompt.button_ids, stored_message_id(sent), prompt.reply_id, reply_message_id)
     if privacy is not None and user_id is not None:
         await privacy.record_copy(
             chat_id=delivered_chat,
-            message_id=sent.message_id,
+            message_id=stored_message_id(sent),
             user_id=user_id,
             kind="watch",
         )
@@ -297,6 +375,7 @@ async def send_turn_result(
                 except Exception:
                     logger.warning("Poster send failed for chat %s", message.chat.id)
 
+        private = result.chat_type == "private" or str(message.chat.type) == "private"
         for outgoing in result.messages:
             if not outgoing.text:
                 continue
@@ -304,12 +383,25 @@ async def send_turn_result(
             reply_kwargs = dict(send_kwargs)
             if result.screen is not None:
                 reply_kwargs["reply_markup"] = markup_for(result.screen, bot_username=bot_username)
-            try:
-                sent = await message.reply(
+            if private and len(outgoing.text) >= DRAFT_MIN_CHARS:
+                await show_draft(
+                    bot,
+                    message.chat.id,
+                    message.message_id or 1,
                     body,
-                    disable_web_page_preview=outgoing.disable_preview,
-                    **reply_kwargs,
+                    thread_id,
                 )
+            try:
+                if result.screen is not None and result.screen.rich is not None:
+                    sent = await send_screen(message, result.screen, bot_username=bot_username)
+                    if sent is None:
+                        continue
+                else:
+                    sent = await message.reply(
+                        body,
+                        disable_web_page_preview=outgoing.disable_preview,
+                        **reply_kwargs,
+                    )
             except Exception:
                 logger.warning("Reply send failed for chat %s", message.chat.id)
                 continue

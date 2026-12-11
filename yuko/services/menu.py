@@ -7,7 +7,8 @@ from datetime import datetime, timedelta, timezone
 
 from yuko.data.menu_static import EXTRAS, KNOWN_SECTIONS, MOOD_LABELS, MOOD_PICKS, SECTION_LABELS
 from yuko.domain.menu import MenuItem
-from yuko.domain.view import Button, CallbackOutcome, Screen
+from yuko.domain.view import Button, CallbackOutcome, RichSection, Screen
+from yuko.services.rich_docs import menu_document, plain
 from yuko.i18n import catalog
 from yuko.repositories.menu import MenuRepository
 from yuko.repositories.pending_actions import PendingActionRepository
@@ -129,10 +130,31 @@ class MenuService:
         lines.append(f"\n<b>{escape(strings.MENU_EXTRAS_TITLE)}</b>")
         for name, price in EXTRAS.items():
             lines.append(f"{escape(name)} — {escape(price)}")
+        currency = catalog(language).MENU_PRICE_CURRENCY
+        sections = []
+        for section in order:
+            sections.append(
+                RichSection(
+                    heading=_label(language, section),
+                    columns=(" ", currency),
+                    rows=tuple(
+                        (item.name, f"{item.price} {currency}", item.description or "")
+                        for item in grouped[section]
+                    ),
+                )
+            )
+        sections.append(
+            RichSection(
+                heading=strings.MENU_EXTRAS_TITLE,
+                columns=(" ", ""),
+                rows=tuple((name, price) for name, price in EXTRAS.items()),
+            )
+        )
         return Screen(
             text="\n".join(lines),
             rows=await self._nav_rows(language, chat_id, thread_id),
             html=True,
+            rich=menu_document(plain(strings.MENU_TITLE), strings.MENU_PICK, sections),
         )
 
     async def section_screen(
@@ -157,7 +179,19 @@ class MenuService:
             language=language,
             action="home",
         )
-        return Screen(text="\n".join(lines), rows=((back,),), html=True)
+        if section == "extras":
+            rich_rows = tuple((name, price) for name, price in EXTRAS.items())
+            heading = strings.MENU_EXTRAS_TITLE
+        else:
+            currency = catalog(language).MENU_PRICE_CURRENCY
+            rich_rows = tuple((item.name, f"{item.price} {currency}", item.description or "") for item in items)
+            heading = _label(language, section)
+        return Screen(
+            text="\n".join(lines),
+            rows=((back,),),
+            html=True,
+            rich=menu_document(heading, "", [RichSection(heading=heading, rows=rich_rows)]),
+        )
 
     async def moods_screen(self, language: str, chat_id: int, thread_id: int = 0) -> Screen:
         labels = MOOD_LABELS.get(language) or MOOD_LABELS["uk"]

@@ -79,6 +79,10 @@ async def handle_message(
 
     prepared = await prepare_media(bot, message)
     request = apply_prepared_media(turn_request_from_message(message, bot=bot_identity), prepared)
+    if str(message.chat.type) == "private":
+        from yuko.telegram.presenters.send import show_draft
+
+        await show_draft(bot, message.chat.id, message.message_id or 1, "")
     async with typing(bot, message.chat.id, request.media_kind):
         result = await turns.handle(request)
 

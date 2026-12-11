@@ -40,5 +40,9 @@ def markup_for(screen: Screen, *, bot_username: str = "") -> InlineKeyboardMarku
             ]
         )
     if not rows:
+        if screen.force_reply:
+            return InlineKeyboardMarkup(inline_keyboard=[], force_reply=True)
         return None
+    if screen.force_reply:
+        return InlineKeyboardMarkup(inline_keyboard=rows, force_reply=True)
     return InlineKeyboardMarkup(inline_keyboard=rows)

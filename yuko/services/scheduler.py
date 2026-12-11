@@ -6,6 +6,8 @@ import asyncio
 import logging
 
 from yuko.services.ops import OpsService
+from yuko.services.retention import RetentionService
+from yuko.services.summaries import SummaryService
 from yuko.services.watch import WatchService
 
 logger = logging.getLogger(__name__)
@@ -22,10 +24,15 @@ class Scheduler:
         *,
         ops: OpsService | None = None,
         interval: float = WATCH_INTERVAL_SECONDS,
+        summaries: SummaryService | None = None,
+        retention: RetentionService | None = None,
     ) -> None:
         self._watches = watches
         self._ops = ops
         self._interval = interval
+        self._summaries = summaries
+        self._retention = retention
+        self._ticks = 0
         self._stop = asyncio.Event()
 
     def stop(self) -> None:
@@ -33,12 +40,28 @@ class Scheduler:
 
     async def run_once(self) -> list[int]:
         try:
-            return await self._watches.run_due()
+            ran = await self._watches.run_due()
         except Exception as exc:
             logger.warning("Scheduler tick failed: %s", type(exc).__name__)
             if self._ops is not None:
                 await self._ops.publish(await self._ops.maintenance_error("scheduler", exc))
-            return []
+            ran = []
+        self._ticks += 1
+        if self._summaries is not None and self._ticks % 5 == 1:
+            try:
+                await self._summaries.run()
+            except Exception as exc:
+                logger.warning("Summary job failed: %s", type(exc).__name__)
+                if self._ops is not None:
+                    await self._ops.publish(await self._ops.maintenance_error("summaries", exc))
+        if self._retention is not None and self._ticks % 30 == 1:
+            try:
+                await self._retention.run()
+            except Exception as exc:
+                logger.warning("Retention job failed: %s", type(exc).__name__)
+                if self._ops is not None:
+                    await self._ops.publish(await self._ops.maintenance_error("retention", exc))
+        return ran
 
     async def run(self) -> None:
         while not self._stop.is_set():

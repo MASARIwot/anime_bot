@@ -7,7 +7,7 @@ name = "anime-bot"
 version = "0.1.0"
 requires-python = ">=3.13,<3.14"
 dependencies = [
-    "aiogram>=3.0",
+    "aiogram>=3.34",
     "openai>=1.0",
     "aiohttp",
     "python-dotenv",

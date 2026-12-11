@@ -14,6 +14,31 @@ class Button:
 
 
 @dataclass(frozen=True, slots=True)
+class RichSection:
+    """One heading plus a table, a list, or plain lines. Values are plain text."""
+
+    heading: str = ""
+    columns: tuple[str, ...] = ()
+    rows: tuple[tuple[str, ...], ...] = ()
+    items: tuple[str, ...] = ()
+    links: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class RichDocument:
+    """Structured output rendered as a rich message, with HTML kept as fallback."""
+
+    kind: str
+    title: str
+    intro: str = ""
+    sections: tuple[RichSection, ...] = ()
+    details_summary: str = ""
+    details: str = ""
+    sources: tuple[str, ...] = ()
+    footer: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class Screen:
     text: str
     rows: tuple[tuple[Button, ...], ...] = ()
@@ -22,6 +47,8 @@ class Screen:
     deep_link_label: str | None = None
     force_reply: bool = False
     force_reply_placeholder: str = ""
+    rich: RichDocument | None = None
+    disable_preview: bool = False
 
 
 @dataclass(frozen=True, slots=True)

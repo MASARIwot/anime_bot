@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.types import BotCommand, BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats
+from yuko.telegram.command_scopes import register_command_scopes
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from yuko.agents.intent import PydanticIntentAgent
@@ -16,6 +16,7 @@ from yuko.agents.research import PydanticResearchAgent
 from yuko.agents.reply import PydanticReplyAgent
 from yuko.agents.sensitivity import PydanticSensitivityAgent
 from yuko.agents.translate import PydanticTranslateAgent
+from yuko.agents.summarize import PydanticSummarizer
 from yuko.agents.vibe import PydanticVibeAgent
 from yuko.integrations.anime import JikanClient
 from yuko.integrations.models import ModelClient
@@ -30,6 +31,7 @@ from yuko.repositories.moderation import PostgresModerationRepository
 from yuko.repositories.ops import PostgresOpsRepository
 from yuko.repositories.pending_actions import PostgresPendingActionRepository
 from yuko.repositories.prompt_rules import PostgresPromptRuleRepository
+from yuko.repositories.retention import PostgresRetentionRepository
 from yuko.repositories.summaries import PostgresSummaryRepository
 from yuko.repositories.users import PostgresUserRepository
 from yuko.services.callbacks import CallbackService
@@ -40,6 +42,8 @@ from yuko.services.menu_seed import seed_menu_if_empty
 from yuko.services.ops import OpsService
 from yuko.services.picker import AnimePickerService
 from yuko.services.reports import ReportService
+from yuko.services.retention import RetentionService
+from yuko.services.summaries import SummaryService
 from yuko.services.scheduler import Scheduler
 from yuko.services.watch import WatchService
 from yuko.services.persona import PersonaBuilder
@@ -77,6 +81,8 @@ class RewriteRuntime:
     reports: ReportService
     watches: WatchService
     scheduler: Scheduler
+    summaries: SummaryService
+    retention: RetentionService
 
 
 class _Embedder:
@@ -182,7 +188,20 @@ async def build_runtime(
     callback_service = CallbackService(
         pending, memory, privacy, users, menu=menu_board, picker=picker, watch=watch_service
     )
-    scheduler = Scheduler(watch_service, ops=ops_service)
+    summary_service = SummaryService(messages_repo, summaries, PydanticSummarizer(models), users)
+    retention_service = RetentionService(
+        messages_repo,
+        summaries,
+        pending,
+        PostgresRetentionRepository(sessions),
+        summary_service,
+    )
+    scheduler = Scheduler(
+        watch_service,
+        ops=ops_service,
+        summaries=summary_service,
+        retention=retention_service,
+    )
     return RewriteRuntime(
         config=config,
         engine=engine,
@@ -206,6 +225,8 @@ async def build_runtime(
         reports=reports,
         watches=watch_service,
         scheduler=scheduler,
+        summaries=summary_service,
+        retention=retention_service,
     )
 
 
@@ -245,32 +266,6 @@ def build_dispatcher(runtime: RewriteRuntime) -> Dispatcher:
         return True
 
     return dispatcher
-
-
-async def register_command_scopes(bot: Bot) -> None:
-    private = [
-        BotCommand(command="start", description="Почати / Start"),
-        BotCommand(command="help", description="Допомога / Help"),
-        BotCommand(command="settings", description="Налаштування / Settings"),
-        BotCommand(command="memory", description="Пам'ять / Memory"),
-        BotCommand(command="menu", description="Меню / Menu"),
-        BotCommand(command="news", description="Аніме / Anime"),
-        BotCommand(command="search", description="Пошук / Search"),
-        BotCommand(command="privacy", description="Конфіденційність / Privacy"),
-        BotCommand(command="language", description="Мова / Language"),
-        BotCommand(command="idea", description="Ідея / Idea"),
-    ]
-    groups = [
-        BotCommand(command="help", description="Допомога / Help"),
-        BotCommand(command="menu", description="Меню / Menu"),
-        BotCommand(command="news", description="Аніме / Anime"),
-        BotCommand(command="search", description="Пошук / Search"),
-        BotCommand(command="report", description="Скарга / Report"),
-        BotCommand(command="privacy", description="Конфіденційність / Privacy"),
-        BotCommand(command="idea", description="Ідея / Idea"),
-    ]
-    await bot.set_my_commands(private, scope=BotCommandScopeAllPrivateChats())
-    await bot.set_my_commands(groups, scope=BotCommandScopeAllGroupChats())
 
 
 def make_bot(config: ConfigLoader) -> Bot:
