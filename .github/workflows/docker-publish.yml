@@ -1,6 +1,6 @@
 # Build and push the runtime image to Docker Hub.
 # Image name matches Makefile IMAGE default: oleksandrtretiak/anime-bot
-# (hyphenated; compose service is "hana" and builds locally from Dockerfile.)
+# (hyphenated; compose service is "yuko", image + local build from Dockerfile.)
 name: Docker Publish
 
 on:

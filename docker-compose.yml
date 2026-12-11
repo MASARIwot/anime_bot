@@ -1,7 +1,52 @@
+# Yuko rewrite: bot process + Postgres 16 on one Compose network.
+# Prefer the Docker Hub image (oleksandrtretiak/anime-bot). Local `build: .`
+# remains so `docker compose up --build` works without a registry pull.
+#
+# Postgres is not published to the host. The bot reaches it as hostname
+# `postgres` on the default compose network. Add a ports mapping only when
+# you need host-side psql or migrations against this instance.
+
 services:
-  hana:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-yuko}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-yuko}
+      POSTGRES_DB: ${POSTGRES_DB:-yuko}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  yuko:
+    image: oleksandrtretiak/anime-bot:latest
     build: .
     restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
     env_file: .env
+    environment:
+      # Always target the compose Postgres service (overrides a localhost
+      # DATABASE_URL from .env). Keep POSTGRES_* in sync with the postgres
+      # service. Prefer passwords without URL-reserved characters, or set a
+      # fully encoded DATABASE_URL here instead.
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-yuko}:${POSTGRES_PASSWORD:-yuko}@postgres:5432/${POSTGRES_DB:-yuko}
+    # Rewrite entrypoint (Alembic runs on startup). Image default CMD stays
+    # `python main.py` for the live SQLite bot until cutover.
+    command: ["python", "-m", "yuko.main"]
     volumes:
-      - ./data:/app/data   # persist menu.json and user memory
+      # Optional host bind for importer source (data/yuko.db) and local files.
+      - ./data:/app/data
+
+volumes:
+  postgres_data:
