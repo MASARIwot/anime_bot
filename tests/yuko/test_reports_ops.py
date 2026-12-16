@@ -11,7 +11,12 @@ from yuko.repositories.moderation import PostgresModerationRepository
 from yuko.repositories.ops import PostgresOpsRepository
 from yuko.repositories.pending_actions import PostgresPendingActionRepository
 from yuko.repositories.users import PostgresUserRepository
-from yuko.services.ops import OpsService, membership_events, safe_error_detail
+from yuko.services.ops import (
+    OpsService,
+    membership_events,
+    safe_error_detail,
+    telegram_deep_link,
+)
 from yuko.services.privacy import PrivacyService
 from yuko.services.reports import ReportService
 from yuko.settings import ConfigLoader
@@ -371,31 +376,94 @@ def test_membership_events_cover_lifecycle() -> None:
     ) == ["left", "lost_delete_rights"]
 
 
+def test_telegram_deep_link_formats() -> None:
+    assert telegram_deep_link(-1001234567890, 42) == "https://t.me/c/1234567890/42"
+    assert telegram_deep_link(-1001234567890) == "https://t.me/c/1234567890"
+    assert telegram_deep_link(-5530821534, 99) == "tg://openmessage?chat_id=-5530821534&message_id=99"
+    assert telegram_deep_link(-5530821534) == "tg://openmessage?chat_id=-5530821534"
+
+
 @pytest.mark.asyncio
 async def test_alarms_name_the_chat_and_dedupe(sessions, settings) -> None:
     ops = OpsService(PostgresOpsRepository(sessions), settings, PostgresChatRepository(sessions))
-    first = await ops.alarm("added", chat_id=-300, title="Кафе <b>", chat_type="supergroup")
+    first = await ops.alarm(
+        "added",
+        chat_id=-1001234567890,
+        title="Кафе <b>",
+        chat_type="supergroup",
+        message_id=17,
+    )
     assert first is not None
     assert first.chat_id == settings.alarm_chat_id
-    assert "-300" in first.text
+    assert "-1001234567890" in first.text
     assert "Кафе &lt;b&gt;" in first.text
     assert "supergroup" in first.text
     assert "додано" in first.text
-    second = await ops.alarm("added", chat_id=-300, title="Кафе <b>", chat_type="supergroup")
+    assert "https://t.me/c/1234567890/17" in first.text
+    assert "<code>17</code>" in first.text
+    second = await ops.alarm(
+        "added",
+        chat_id=-1001234567890,
+        title="Кафе <b>",
+        chat_type="supergroup",
+        message_id=18,
+    )
     assert second is None
-    other = await ops.alarm("left", chat_id=-300, title="Кафе", chat_type="supergroup")
+    other = await ops.alarm("left", chat_id=-1001234567890, title="Кафе", chat_type="supergroup")
     assert other is not None
+    assert "https://t.me/c/1234567890" in other.text
 
 
 @pytest.mark.asyncio
-async def test_detected_chat_alarms_once(sessions, settings) -> None:
+async def test_detected_only_for_left_or_kicked_chats(sessions, settings) -> None:
     ops = OpsService(PostgresOpsRepository(sessions), settings, PostgresChatRepository(sessions))
-    notice = await ops.detected(chat_id=-400, title="Новий", chat_type="supergroup")
+    # Cold / unknown chat: no alarm (human posting is not a bot-join incident).
+    assert (
+        await ops.detected(
+            chat_id=-400,
+            title="Новий",
+            chat_type="supergroup",
+            message_id=5,
+            prior_status=None,
+        )
+        is None
+    )
+    assert (
+        await ops.detected(
+            chat_id=-400,
+            title="Новий",
+            chat_type="supergroup",
+            prior_status="active",
+        )
+        is None
+    )
+    notice = await ops.detected(
+        chat_id=-400,
+        title="Новий",
+        chat_type="supergroup",
+        message_id=5,
+        prior_status="left",
+    )
     assert notice is not None
-    assert "виявлено" in notice.text
-    assert await ops.detected(chat_id=-400, title="Новий", chat_type="supergroup") is None
-    assert await ops.detected(chat_id=55, title=None, chat_type="private") is None
-    assert await ops.detected(chat_id=settings.moderation_chat_id, title="staff", chat_type="supergroup") is None
+    assert "без події про вступ" in notice.text
+    assert "tg://openmessage?chat_id=-400&amp;message_id=5" in notice.text
+    assert await ops.detected(
+        chat_id=-400,
+        title="Новий",
+        chat_type="supergroup",
+        message_id=6,
+        prior_status="left",
+    ) is None
+    assert await ops.detected(chat_id=55, title=None, chat_type="private", prior_status="left") is None
+    assert (
+        await ops.detected(
+            chat_id=settings.moderation_chat_id,
+            title="staff",
+            chat_type="supergroup",
+            prior_status="left",
+        )
+        is None
+    )
 
 
 @pytest.mark.asyncio
@@ -486,12 +554,47 @@ async def test_membership_handler_posts_alarm(sessions, settings) -> None:
 
 
 @pytest.mark.asyncio
-async def test_middleware_alarms_when_chat_was_not_recorded(sessions, settings) -> None:
+async def test_middleware_bootstraps_unknown_chat_without_alarm(sessions, settings) -> None:
     from aiogram.types import Chat, Message, User
 
     chats = PostgresChatRepository(sessions)
     users = PostgresUserRepository(sessions)
     ops = OpsService(PostgresOpsRepository(sessions), settings, chats)
+    sent: list[tuple[int, str]] = []
+
+    class RecordingBot:
+        async def send_message(self, chat_id, text, **kwargs):
+            sent.append((chat_id, text))
+            return None
+
+    middleware = IdentityMiddleware(chats, users, ops)
+    message = Message(
+        message_id=3,
+        date=datetime(2026, 12, 11, 12, 0, 0),
+        chat=Chat(id=-5530821534, type="group", title="Live Café"),
+        from_user=User(id=7, is_bot=False, first_name="Оля"),
+        text="https://www.etsy.com/listing/123",
+    )
+
+    async def handler(event, data):
+        return "ok"
+
+    result = await middleware(handler, message, {"bot": RecordingBot()})
+    assert result == "ok"
+    assert sent == []
+    stored = await chats.get(-5530821534)
+    assert stored is not None
+    assert stored.status == "active"
+
+
+@pytest.mark.asyncio
+async def test_middleware_alarms_when_left_chat_receives_message(sessions, settings) -> None:
+    from aiogram.types import Chat, Message, User
+
+    chats = PostgresChatRepository(sessions)
+    users = PostgresUserRepository(sessions)
+    ops = OpsService(PostgresOpsRepository(sessions), settings, chats)
+    await chats.upsert(chat_id=-700, chat_type="supergroup", title="Знайдений", status="left")
     sent: list[tuple[int, str]] = []
 
     class RecordingBot:
@@ -516,7 +619,11 @@ async def test_middleware_alarms_when_chat_was_not_recorded(sessions, settings) 
     assert sent
     assert sent[0][0] == settings.alarm_chat_id
     assert "-700" in sent[0][1]
-    assert await chats.get(-700) is not None
+    assert "<code>3</code>" in sent[0][1]
+    assert "tg://openmessage?chat_id=-700&amp;message_id=3" in sent[0][1]
+    revived = await chats.get(-700)
+    assert revived is not None
+    assert revived.status == "active"
 
     sent.clear()
     await middleware(handler, message, {"bot": RecordingBot()})
