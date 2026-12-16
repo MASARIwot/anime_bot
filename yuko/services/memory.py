@@ -199,6 +199,15 @@ class MemoryService:
         if not facts:
             title = strings.SETTINGS_FACTS_TITLE if grouped else strings.MEMORY_TITLE
             empty = strings.MEMORY_EMPTY
+            # Chat-scoped /memory looks "broken" after teaching in another chat (e.g. café → DM).
+            if not grouped:
+                others = [
+                    fact
+                    for fact in await self._facts.list_for_user(user_id)
+                    if fact.confirmed and fact.origin_chat_id != chat_id
+                ]
+                if others:
+                    empty = strings.MEMORY_EMPTY_OTHER_CHATS
             return Screen(text=f"<b>{title}</b>\n\n{empty}")
 
         pages = max(1, (len(facts) + PAGE_SIZE - 1) // PAGE_SIZE)
