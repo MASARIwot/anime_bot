@@ -21,6 +21,8 @@ from yuko.repositories.users import UserRepository
 from yuko.services.callbacks import parse_callback
 from yuko.services.language import choose_language
 from yuko.services.memory import callback_data
+from yuko.services.moderation import FLOOD_THRESHOLD, FLOOD_WINDOW
+from yuko.services.ops import telegram_deep_link
 from yuko.services.privacy import PrivacyService
 from yuko.settings import ConfigLoader
 
@@ -31,6 +33,7 @@ ACTION_TTL = timedelta(days=180)
 EXCERPT_LIMIT = 300
 
 MessageDeleter = Callable[[int, int], Awaitable[bool]]
+UserBanner = Callable[[int, int], Awaitable[bool]]
 
 
 def escape(value: str) -> str:
@@ -46,6 +49,7 @@ class ReportCase:
     moderation_chat_id: int | None = None
     reported_user_id: int | None = None
     forward: bool = False
+    forward_message_id: int | None = None
     triage_called: bool = False
     buttons: tuple[str, ...] = field(default_factory=tuple)
 
@@ -176,6 +180,7 @@ class ReportService:
             moderation_chat_id=self._config.moderation_chat_id,
             reported_user_id=reported_user_id,
             forward=reported_message_id is not None,
+            forward_message_id=reported_message_id,
             triage_called=triage_called and not opted_out,
             buttons=verbs,
         )
@@ -211,6 +216,262 @@ class ReportService:
                 user_id=user_id,
                 kind="staff_copy",
             )
+
+    async def open_flood_case(
+        self,
+        *,
+        chat_id: int,
+        thread_id: int,
+        reported_user_id: int,
+        reported_name: str,
+        reported_message_id: int | None,
+        excerpt: str,
+        message_count: int,
+        message_date: datetime | None = None,
+        reported_username: str | None = None,
+        bot_user_id: int = 0,
+        chat_type: str = "supergroup",
+    ) -> ReportCase:
+        """Open a Support/moderation case for group flood (Block / No / Delete)."""
+        _ = chat_type
+        strings = catalog("uk")
+        clipped = (excerpt or "")[:EXCERPT_LIMIT]
+        analysis = {
+            "verdict": "spam",
+            "severity": "medium",
+            "summary": "flood",
+            "suggested_action": "block_user",
+            "flood_count": int(message_count),
+            "flood_window_seconds": int(FLOOD_WINDOW.total_seconds()),
+        }
+        report = await self._moderation.create_report(
+            chat_id=chat_id,
+            thread_id=thread_id,
+            reporter_user_id=bot_user_id or 0,
+            reported_user_id=reported_user_id,
+            reported_message_id=reported_message_id,
+            reason=strings.FLOOD_REASON,
+            reported_excerpt=clipped,
+            reported_opted_out=False,
+            analysis=analysis,
+        )
+        staff_text, screen, verbs = await self._support_block_screen(
+            report,
+            case_kind="flood",
+            body=self._flood_body(report, reported_name=reported_name, message_count=message_count),
+            message_date=message_date,
+            reported_username=reported_username,
+        )
+        return ReportCase(
+            ack="",
+            report_id=report.id,
+            staff_text=staff_text,
+            screen=screen,
+            moderation_chat_id=self._config.moderation_chat_id,
+            reported_user_id=reported_user_id,
+            forward=reported_message_id is not None,
+            forward_message_id=reported_message_id,
+            triage_called=False,
+            buttons=verbs,
+        )
+
+    async def open_mention_review_case(
+        self,
+        *,
+        chat_id: int,
+        thread_id: int,
+        reporter_id: int,
+        reporter_name: str,
+        reported_user_id: int,
+        reported_name: str,
+        reported_message_id: int | None,
+        excerpt: str,
+        reason: str = "",
+        language: str = "uk",
+        message_date: datetime | None = None,
+        reported_username: str | None = None,
+        chat_type: str = "supergroup",
+    ) -> ReportCase:
+        """Tag/reply Юко on a message → triage + Support Block/No/Delete case."""
+        strings = catalog(language)
+        reported = await self._users.get(reported_user_id)
+        opted_out = bool(reported and reported.opted_out)
+        username = reported_username or (reported.username if reported else None)
+        clipped = (excerpt or "")[:EXCERPT_LIMIT]
+        analysis: dict[str, Any] | None = None
+        triage_called = False
+        if not opted_out and self._triage is not None:
+            triage_called = True
+            try:
+                analysis = await self._triage.classify(
+                    text=clipped,
+                    reason=reason or strings.REVIEW_REASON,
+                    deps=AgentDeps(
+                        chat_id=chat_id,
+                        user_id=reported_user_id,
+                        chat_type=chat_type,
+                        language=language,
+                    ),
+                )
+            except Exception as exc:
+                logger.warning("Mention review triage failed: %s", type(exc).__name__)
+                analysis = None
+        report = await self._moderation.create_report(
+            chat_id=chat_id,
+            thread_id=thread_id,
+            reporter_user_id=reporter_id,
+            reported_user_id=reported_user_id,
+            reported_message_id=reported_message_id,
+            reason=reason or strings.REVIEW_REASON,
+            reported_excerpt=clipped,
+            reported_opted_out=opted_out,
+            analysis=analysis,
+        )
+        body = self._review_body(
+            report,
+            reporter_name=reporter_name,
+            reported_name=reported_name,
+            analysis=analysis,
+            opted_out=opted_out,
+        )
+        staff_text, screen, verbs = await self._support_block_screen(
+            report,
+            case_kind="mention_review",
+            body=body,
+            message_date=message_date,
+            reported_username=username,
+        )
+        return ReportCase(
+            ack=strings.REVIEW_ACK,
+            report_id=report.id,
+            staff_text=staff_text,
+            screen=screen,
+            moderation_chat_id=self._config.moderation_chat_id,
+            reported_user_id=reported_user_id,
+            forward=reported_message_id is not None,
+            forward_message_id=reported_message_id,
+            triage_called=triage_called and not opted_out,
+            buttons=verbs,
+        )
+
+    def _link_line(self, report: Report) -> str:
+        strings = catalog("uk")
+        if report.reported_message_id is not None:
+            url = telegram_deep_link(report.chat_id, report.reported_message_id)
+            return strings.FLOOD_LINK.format(url=escape(url))
+        return strings.FLOOD_NO_LINK
+
+    def _flood_body(
+        self,
+        report: Report,
+        *,
+        reported_name: str,
+        message_count: int,
+    ) -> str:
+        strings = catalog("uk")
+        return strings.FLOOD_STAFF.format(
+            reported=escape(reported_name or str(report.reported_user_id)),
+            count=int(message_count or FLOOD_THRESHOLD),
+            window=int(FLOOD_WINDOW.total_seconds()),
+            chat_id=int(report.chat_id),
+            report_id=int(report.id),
+            link_line=self._link_line(report),
+            excerpt=escape(report.reported_excerpt or "—"),
+        )
+
+    def _review_body(
+        self,
+        report: Report,
+        *,
+        reporter_name: str,
+        reported_name: str,
+        analysis: dict[str, Any] | None,
+        opted_out: bool,
+    ) -> str:
+        strings = catalog("uk")
+        lines = [
+            strings.REVIEW_STAFF.format(
+                reporter=escape(reporter_name or str(report.reporter_user_id)),
+                reported=escape(reported_name or str(report.reported_user_id)),
+                chat_id=int(report.chat_id),
+                report_id=int(report.id),
+                link_line=self._link_line(report),
+                excerpt=escape(report.reported_excerpt or "—"),
+            )
+        ]
+        if opted_out:
+            lines.append(strings.REPORT_OPTED_OUT)
+            lines.append(strings.REPORT_TRIAGE_SKIPPED)
+        elif analysis:
+            lines.append(
+                strings.REPORT_TRIAGE.format(
+                    verdict=escape(str(analysis.get("verdict") or "—")),
+                    severity=escape(str(analysis.get("severity") or "—")),
+                    summary=escape(str(analysis.get("summary") or "—")),
+                    action=escape(str(analysis.get("suggested_action") or "—")),
+                )
+            )
+            keyword = str(analysis.get("keyword") or "").strip()
+            if keyword:
+                lines.append(strings.REPORT_KEYWORD.format(keyword=escape(keyword)))
+        return "\n".join(lines)
+
+    async def _support_block_screen(
+        self,
+        report: Report,
+        *,
+        case_kind: str,
+        body: str,
+        message_date: datetime | None,
+        reported_username: str | None,
+    ) -> tuple[str, Screen, tuple[str, ...]]:
+        """Shared Support keyboard: Block / No (+ Delete when allowed)."""
+        strings = catalog("uk")
+        can_delete = await self._can_delete(report, message_date)
+        if can_delete:
+            text = f"{body}\n\n{strings.REPORT_DELETE_AVAILABLE}"
+        else:
+            text = f"{body}\n\n{strings.REPORT_DELETE_UNAVAILABLE}"
+
+        expires = datetime.now(timezone.utc) + ACTION_TTL
+        payload_base = {
+            "report_id": report.id,
+            "language": "uk",
+            "keyword": "",
+            "kind": case_kind,
+            "reported_username": reported_username,
+            "message_date": message_date.isoformat() if message_date is not None else None,
+            "case_text": text,
+        }
+        buttons: list[Button] = []
+        verbs: list[str] = []
+
+        async def add_button(label: str, verb: str, action: str) -> None:
+            stored = await self._pending.add(
+                kind="report_action",
+                chat_id=self._config.moderation_chat_id,
+                owner_user_id=None,
+                expires_at=expires,
+                payload={**payload_base, "action": action},
+            )
+            buttons.append(Button(label, callback_data(stored.id, verb)))
+            verbs.append(action)
+
+        await add_button(strings.FLOOD_BLOCK, "block", "flood_block")
+        await add_button(strings.FLOOD_NO, "dismiss", "dismiss")
+        if can_delete:
+            await add_button(strings.REPORT_DELETE, "delete", "delete")
+
+        rows: list[tuple[Button, ...]] = []
+        row: list[Button] = []
+        for button in buttons:
+            row.append(button)
+            if len(row) == 2:
+                rows.append(tuple(row))
+                row = []
+        if row:
+            rows.append(tuple(row))
+        return text, Screen(text=text, rows=tuple(rows), html=True), tuple(verbs)
 
     async def _can_delete(self, report: Report, message_date: datetime | None) -> bool:
         if report.reported_message_id is None:
@@ -319,6 +580,7 @@ class ReportService:
         chat_id: int | None,
         language_code: str | None = None,
         delete_message: MessageDeleter | None = None,
+        ban_user: UserBanner | None = None,
     ) -> CallbackOutcome:
         parsed = parse_callback(data)
         language = choose_language("", language_code=language_code)
@@ -357,6 +619,15 @@ class ReportService:
             return await self._warn(report, action.payload, actor_id, actor_name, language)
         if kind == "block":
             return await self._block(report, action.payload, actor_id, actor_name, language)
+        if kind == "flood_block":
+            return await self._flood_block(
+                report,
+                action.payload,
+                actor_id=actor_id,
+                actor_name=actor_name,
+                language=language,
+                ban_user=ban_user,
+            )
         if kind == "dismiss":
             return await self._dismiss(report, action.payload, actor_id, actor_name, language)
         return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
@@ -388,7 +659,9 @@ class ReportService:
                 report_id=report.id,
                 created_by=actor_id,
             )
-        if action == "block" and detail:
+        # Flood / mention-review "Block" bans or warns the user — not a keyword seed.
+        support_user_block = str(payload.get("kind") or "") in {"flood", "mention_review"}
+        if action == "block" and detail and not support_user_block:
             await self._moderation.add_keyword(detail, added_by=actor_id)
         await self._moderation.add_action(
             report_id=report.id,
@@ -473,6 +746,46 @@ class ReportService:
             detail=keyword,
             language=language,
             note=strings.REPORT_BLOCKED.format(keyword=escape(keyword)),
+        )
+
+    async def _flood_block(
+        self,
+        report: Report,
+        payload: dict[str, Any],
+        *,
+        actor_id: int,
+        actor_name: str,
+        language: str,
+        ban_user: UserBanner | None,
+    ) -> CallbackOutcome:
+        strings = catalog(language)
+        banned = False
+        if ban_user is not None:
+            try:
+                banned = await ban_user(report.chat_id, report.reported_user_id)
+            except Exception as exc:
+                logger.info("Flood ban failed: %s", type(exc).__name__)
+                banned = False
+        username = payload.get("reported_username")
+        await self._moderation.add_warn(
+            chat_id=report.chat_id,
+            user_id=report.reported_user_id,
+            username=str(username) if username else None,
+            reason=report.reason or strings.FLOOD_REASON,
+            report_id=report.id,
+            created_by=actor_id,
+        )
+        note = strings.FLOOD_BLOCKED if banned else strings.FLOOD_BLOCKED_WARN_ONLY
+        return await self._finish(
+            report,
+            payload,
+            status="blocked",
+            action="block",
+            actor_id=actor_id,
+            actor_name=actor_name,
+            detail="flood_ban" if banned else "flood_warn",
+            language=language,
+            note=note,
         )
 
     async def _delete(

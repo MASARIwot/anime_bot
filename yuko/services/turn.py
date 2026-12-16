@@ -35,11 +35,12 @@ from yuko.services.entity_lookup import (
     extract_entity_query,
     looks_like_entity_ask,
 )
-from yuko.services.gate import ReplyClock, decide
+from yuko.services.gate import ReplyClock, decide, is_moderation_tag_request
 from yuko.services.language import choose_language
 from yuko.services.memory import MemoryService
 from yuko.services.moderation import (
     NUDGE_STICKER_MOOD,
+    FloodTracker,
     NudgeCooldown,
     nudge_text,
     should_auto_nudge,
@@ -179,6 +180,7 @@ class _TurnState:
     anime_hit: dict | None = None
     franchise_hit: object | None = None
     picker_screen: Screen | None = None
+    staff_case: object | None = None
 
 
 class ChatTurnLock:
@@ -342,11 +344,13 @@ class TurnService:
         web: WebSearch | None = None,
         embedder: Embedder | None = None,
         nudge_cooldown: NudgeCooldown | None = None,
+        flood_tracker: FloodTracker | None = None,
         reply_clock: ReplyClock | None = None,
         locks: ChatTurnLock | None = None,
         picker: object | None = None,
         ops: object | None = None,
         watch: object | None = None,
+        reports: object | None = None,
     ) -> None:
         self._messages = messages
         self._users = users
@@ -370,11 +374,13 @@ class TurnService:
         )
         self._embedder = embedder
         self._nudges = nudge_cooldown or NudgeCooldown()
+        self._flood = flood_tracker or FloodTracker()
         self._clock = reply_clock or ReplyClock()
         self._locks = locks or ChatTurnLock()
         self._picker = picker
         self._ops = ops
         self._watch = watch
+        self._reports = reports
         self._intent_ambiguous = False
 
     async def handle(self, request: TurnRequest) -> TurnResult:
@@ -437,6 +443,8 @@ class TurnService:
         messages: tuple[OutgoingMessage, ...] = (),
         **extra: object,
     ) -> TurnResult:
+        if "staff_case" not in extra and state.staff_case is not None:
+            extra = {**extra, "staff_case": state.staff_case}
         return TurnResult(
             kind=kind,
             messages=messages,
@@ -466,6 +474,12 @@ class TurnService:
 
     async def moderate(self, state: _TurnState) -> TurnResult | None:
         state.steps.append("moderate")
+        tagged = await self._maybe_mention_review(state)
+        if tagged is not None:
+            return tagged
+        flooded = await self._maybe_flood_alert(state)
+        if flooded is not None:
+            return flooded
         keywords = [item.keyword for item in await self._moderation.list_keywords()]
         # Soft café banter skips auto-nudge; hard abuse / staff terms still fire.
         if not should_auto_nudge(state.text, keywords):
@@ -488,6 +502,70 @@ class TurnService:
             ),
             sticker_mood=mood,
         )
+
+    async def _maybe_mention_review(self, state: _TurnState) -> TurnResult | None:
+        """Reply/tag Юко on someone else's message → Support moderation review."""
+        if self._reports is None or not is_moderation_tag_request(state.request):
+            return None
+        req = state.request
+        reason = state.text
+        # Strip @mention / bare name so triage gets a clean reporter note when possible.
+        bot_name = (req.bot_username or "").lstrip("@")
+        if bot_name:
+            reason = re.sub(rf"@{re.escape(bot_name)}\b", " ", reason, flags=re.IGNORECASE)
+        for name in ("юко", "yuko", "yoko", "youko", "юка", "йоко"):
+            reason = re.sub(rf"\b{name}\b", " ", reason, flags=re.IGNORECASE)
+        reason = " ".join(reason.split()).strip()
+        case = await self._reports.open_mention_review_case(
+            chat_id=req.chat_id,
+            thread_id=req.thread_id,
+            reporter_id=req.user_id,
+            reporter_name=req.display_name or req.username or "",
+            reported_user_id=int(req.reply_to_user_id or 0),
+            reported_name=req.reply_to_display_name or req.reply_to_username or "",
+            reported_message_id=req.reply_to_message_id,
+            excerpt=req.reply_text or "",
+            reason=reason,
+            language=state.language,
+            message_date=req.reply_message_date,
+            reported_username=req.reply_to_username,
+            chat_type=req.chat_type,
+        )
+        state.staff_case = case
+        ack = case.ack or catalog(state.language).REVIEW_ACK
+        return self._result(
+            state,
+            "moderation_review",
+            (OutgoingMessage(text=ack),),
+            staff_case=case,
+        )
+
+    async def _maybe_flood_alert(self, state: _TurnState) -> TurnResult | None:
+        """Many messages at once → Support alert with Block/No (+ delete)."""
+        req = state.request
+        if req.chat_type not in {"group", "supergroup"}:
+            return None
+        hit = self._flood.observe(req.chat_id, req.user_id)
+        if hit.should_alert and self._reports is not None:
+            case = await self._reports.open_flood_case(
+                chat_id=req.chat_id,
+                thread_id=req.thread_id,
+                reported_user_id=req.user_id,
+                reported_name=req.display_name or req.username or "",
+                reported_message_id=req.telegram_message_id,
+                excerpt=state.text,
+                message_count=hit.count,
+                message_date=req.message_date,
+                reported_username=req.username,
+                bot_user_id=req.bot_id,
+                chat_type=req.chat_type,
+            )
+            state.staff_case = case
+            return self._result(state, "flood_alert", staff_case=case)
+        if hit.flooding:
+            # Still over the burst threshold — skip the LLM for this line.
+            return self._result(state, "silence")
+        return None
 
     async def check_privacy(self, state: _TurnState) -> TurnResult | None:
         state.steps.append("check_privacy")

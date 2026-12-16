@@ -13,9 +13,12 @@ from aiogram.types import Message
 from yuko.integrations.anime import AnimeLookup
 from yuko.services.memory import MemoryService
 from yuko.services.privacy import PrivacyService
+from yuko.services.reports import ReportService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
 from yuko.services.turn import TurnService
 from yuko.telegram.context import BotIdentity, apply_prepared_media, command_target, turn_request_from_message
+from yuko.telegram.handlers.commands import _refresh_delete_rights
+from yuko.telegram.handlers.staff import post_staff_case
 from yuko.telegram.media import prepare_media
 from yuko.telegram.presenters.send import send_turn_result
 
@@ -64,6 +67,7 @@ async def handle_message(
     anime: AnimeLookup | None = None,
     memory: MemoryService | None = None,
     privacy: PrivacyService | None = None,
+    reports: ReportService | None = None,
     watch=None,
 ) -> None:
     if message.from_user is None:
@@ -83,6 +87,9 @@ async def handle_message(
         from yuko.telegram.presenters.send import show_draft
 
         await show_draft(bot, message.chat.id, message.message_id or 1, "")
+    # Keep delete-rights fresh so flood / mention-review Support cases can offer Delete.
+    if reports is not None and not private:
+        await _refresh_delete_rights(bot, message, reports, bot_identity)
     async with typing(bot, message.chat.id, None):
         prepared = await prepare_media(bot, message)
         request = apply_prepared_media(turn_request_from_message(message, bot=bot_identity), prepared)
@@ -93,6 +100,15 @@ async def handle_message(
             except Exception:
                 pass
         result = await turns.handle(request)
+
+    if result.staff_case is not None and reports is not None:
+        await post_staff_case(
+            bot=bot,
+            reports=reports,
+            case=result.staff_case,
+            source=message,
+            bot_identity=bot_identity,
+        )
 
     lookup = anime.search if anime is not None else None
     await send_turn_result(

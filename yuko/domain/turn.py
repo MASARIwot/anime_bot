@@ -6,6 +6,8 @@ These types stay free of Telegram objects so handlers and services can share the
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
 
 from yuko.domain.view import ConfirmationPrompt, Screen
 from yuko.domain.watch import WatchPrompt
@@ -28,6 +30,8 @@ class TurnRequest:
     text: str
     reply_to_message_id: int | None = None
     reply_to_user_id: int | None = None
+    reply_to_display_name: str = ""
+    reply_to_username: str | None = None
     telegram_message_id: int | None = None
     language_code: str | None = None
     media_bytes: bytes | None = None
@@ -42,6 +46,8 @@ class TurnRequest:
     bot_username: str = ""
     media_bytes_list: tuple[bytes, ...] = ()
     media_mime: str | None = None
+    message_date: datetime | None = None
+    reply_message_date: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,3 +95,4 @@ class TurnResult:
     chat_type: str = ""
     screen: Screen | None = None
     watch_prompt: WatchPrompt | None = None
+    staff_case: Any | None = None

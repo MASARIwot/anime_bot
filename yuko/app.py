@@ -163,6 +163,15 @@ async def build_runtime(
         users=users,
         ops=ops_service,
     )
+    reports = ReportService(
+        moderation=moderation,
+        users=users,
+        chats=chats,
+        pending=pending,
+        config=config,
+        triage=PydanticTriageAgent(models),
+        privacy=privacy,
+    )
     turns = TurnService(
         messages=messages_repo,
         users=users,
@@ -183,15 +192,7 @@ async def build_runtime(
         picker=picker,
         ops=ops_service,
         watch=watch_service,
-    )
-    reports = ReportService(
-        moderation=moderation,
-        users=users,
-        chats=chats,
-        pending=pending,
-        config=config,
-        triage=PydanticTriageAgent(models),
-        privacy=privacy,
+        reports=reports,
     )
     commands_service = CommandService(
         users=users,
