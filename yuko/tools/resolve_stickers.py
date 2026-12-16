@@ -1,19 +1,21 @@
 """Refresh sticker catalog file_ids from Telegram getStickerSet.
 
 Examples:
-  BOT_TOKEN=... python -m yuko.tools.resolve_stickers
+  python -m yuko.tools.resolve_stickers --token "$BOT_TOKEN"
   python -m yuko.tools.resolve_stickers --dump path/to/yuko-chan-sticker-set.json
   python -m yuko.tools.resolve_stickers --dump dump.json --out yuko/data/stickers.json
 
 file_ids are bot-scoped. Run this with the bot that will send stickers
 (TEST or production), or pass a dump produced by that bot.
+
+Pass the token on --token (not via env reads inside yuko/) so ConfigLoader
+remains the only rewrite module that touches process environment.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import urllib.error
 import urllib.request
@@ -42,7 +44,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--dump",
         type=Path,
-        help="Path to a getStickerSet JSON dump (skips BOT_TOKEN fetch)",
+        help="Path to a getStickerSet JSON dump (skips live Telegram fetch)",
+    )
+    parser.add_argument(
+        "--token",
+        help="Bot token for getStickerSet (required unless --dump is set)",
     )
     parser.add_argument(
         "--catalog",
@@ -66,9 +72,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.dump:
         dump = json.loads(args.dump.read_text(encoding="utf-8"))
     else:
-        token = os.environ.get("BOT_TOKEN") or ""
+        token = (args.token or "").strip()
         if not token:
-            print("BOT_TOKEN required unless --dump is set", file=sys.stderr)
+            print("--token required unless --dump is set", file=sys.stderr)
             return 2
         try:
             dump = _fetch_sticker_set(token, args.set_name)
