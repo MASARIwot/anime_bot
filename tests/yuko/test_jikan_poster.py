@@ -11,7 +11,13 @@ from aiogram.types import Chat, Message, User
 from yuko.domain.turn import OutgoingMessage, TurnResult
 from yuko.integrations.anime import JikanClient
 from yuko.services.stickers import StickerCatalog, StickerCooldown
-from yuko.services.turn import poster_image_from_hit, should_send_poster
+from yuko.services.turn import (
+    extract_poster_query,
+    poster_image_from_hit,
+    resolve_poster_title,
+    should_send_poster,
+    wants_poster_ask,
+)
 from yuko.telegram.presenters.send import honest_poster_text, send_turn_result
 
 
@@ -129,10 +135,51 @@ async def test_jikan_search_cache_avoids_second_network_call() -> None:
 
 def test_should_send_poster_for_explicit_poster_ask() -> None:
     assert should_send_poster("покажи постер Mushishi", None, "Mushishi") is True
+    assert wants_poster_ask("скинь фото Frieren") is True
+    assert wants_poster_ask("find images of High School DxD") is True
+    assert wants_poster_ask("Юко, просто матча") is False
+    assert wants_poster_ask("покажи що думаєш") is False
+    assert should_send_poster("скинь фото Frieren", None, "Sousou no Frieren") is True
+    assert extract_poster_query("скинь постер Frieren") == "Frieren"
+    assert extract_poster_query("find images of High School DxD") == "High School DxD"
     assert poster_image_from_hit(
         "Mushishi",
         {"title": "Mushishi", "image_url": "https://example.test/poster.jpg"},
     ) == "https://example.test/poster.jpg"
+
+
+def test_resolve_poster_title_uses_hit_when_model_omits_anime_image() -> None:
+    hit = {
+        "title": "Sousou no Frieren",
+        "image_url": "https://example.test/frieren.jpg",
+    }
+    assert (
+        resolve_poster_title(
+            "скинь фото Frieren",
+            anime_image=None,
+            anime_context=None,
+            anime_hit=hit,
+        )
+        == "Sousou no Frieren"
+    )
+    assert (
+        resolve_poster_title(
+            "просто балакаємо",
+            anime_image=None,
+            anime_context=None,
+            anime_hit=hit,
+        )
+        is None
+    )
+    assert (
+        resolve_poster_title(
+            "постер DxD",
+            anime_image="High School DxD",
+            anime_context=None,
+            anime_hit=None,
+        )
+        == "High School DxD"
+    )
 
 
 def test_honest_poster_text_strips_false_claim() -> None:

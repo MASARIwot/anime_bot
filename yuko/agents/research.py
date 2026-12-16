@@ -19,6 +19,7 @@ title is a short heading. findings is the report body.
 sources lists URLs or source names that appear in the lookup results.
 changed is false when the findings match the previous report and nothing new appeared.
 When the audience is a group, keep the wording mild, short, and roughly PG-13.
+Mild fanservice mentions and official promo art are fine; do not include extreme porn or explicit sexual detail.
 """
 
 

@@ -133,12 +133,21 @@ class EntityLookupChain:
         if not hit or not str(hit.get("title") or "").strip():
             return None
         source = str(hit.get("source") or "anime API")
+        has_poster = bool(hit.get("image_url"))
+        poster_note = (
+            "Official poster image is available. "
+            "Set anime_image to this exact title so Telegram attaches the photo. "
+            "Do not substitute Pinterest, Etsy, or shopping links for the poster."
+            if has_poster
+            else "No poster URL in live data."
+        )
         block = (
             f"[Live anime data from {source}, {today}:]\n"
             f"Title: {hit.get('title')}\n"
             f"Score: {hit.get('score')} | Status: {hit.get('status')}\n"
             f"Synopsis: {hit.get('synopsis')}\n"
-            f"URL: {hit.get('url')}"
+            f"URL: {hit.get('url')}\n"
+            f"{poster_note}"
         )
         return EntityLookupHit(
             source="anime",
