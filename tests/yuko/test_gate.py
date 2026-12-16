@@ -60,8 +60,20 @@ def test_keyword_chime_in_respects_cooldown() -> None:
     clock.mark(-100, now=now)
     blocked = decide(_request(text="порадь аніме"), clock=clock, now=now + timedelta(seconds=10))
     assert blocked.should_reply is False
-    later = decide(_request(text="порадь аніме"), clock=clock, now=now + timedelta(seconds=31))
+    later = decide(_request(text="порадь аніме"), clock=clock, now=now + timedelta(seconds=46))
     assert later.should_reply is True
+
+
+def test_casual_group_noise_stays_silent() -> None:
+    assert decide(_request(text="anyone free for coffee later?")).should_reply is False
+    assert decide(_request(text="Mushishi is such a calming show")).should_reply is False
+    assert decide(_request(text="weird weather today")).should_reply is False
+
+
+def test_directed_ask_without_mention_still_opens() -> None:
+    decision = decide(_request(text="recommend something calm like Mushishi"))
+    assert decision.should_reply is True
+    assert decision.reason == "keyword"
 
 
 def test_reply_to_bot_uses_stored_snippet() -> None:

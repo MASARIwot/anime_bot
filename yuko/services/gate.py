@@ -16,43 +16,13 @@ NAME_TRIGGER_KEYWORDS = (
     "йоко",
 )
 
-TRIGGER_KEYWORDS = (
-    "аніме",
-    "дивитись",
-    "серія",
-    "серіал",
-    "манга",
+# Directed asks without @/name. Casual nouns like "coffee" / anime asides stay silent.
+DIRECTED_ASK_KEYWORDS = (
     "рекомендуй",
     "порадь",
-    "каву",
-    "меню",
-    "напій",
-    "замовити",
-    "чай",
     "що взяти",
     "що випити",
-    "вже подивився",
-    "вже подивилась",
-    "дропнув",
-    "дропнула",
-    "10 з 10",
-    "шедевр",
-    "мотлох",
-    "anime",
-    "watch",
-    "episode",
-    "manga",
     "recommend",
-    "coffee",
-    "menu",
-    "drink",
-    "order",
-    "tea",
-    "anyone seen",
-    "just finished",
-    "dropped",
-    "10/10",
-    "mid",
     "google",
     "search",
     "news",
@@ -62,7 +32,10 @@ TRIGGER_KEYWORDS = (
     "новини",
 )
 
-KEYWORD_COOLDOWN = timedelta(seconds=30)
+# Kept for tests / callers that still import the old name.
+TRIGGER_KEYWORDS = DIRECTED_ASK_KEYWORDS
+
+KEYWORD_COOLDOWN = timedelta(seconds=45)
 GROUP_TYPES = {"group", "supergroup"}
 
 
@@ -140,7 +113,8 @@ def decide(
     if any(name in lower for name in NAME_TRIGGER_KEYWORDS):
         return GateDecision(True, "name", name_ping=True)
 
-    has_trigger = any(keyword in lower for keyword in TRIGGER_KEYWORDS)
+    # Only clear directed asks (recommend / search / news…), not ambient topic nouns.
+    has_trigger = any(keyword in lower for keyword in DIRECTED_ASK_KEYWORDS)
     cooling = clock.within(request.chat_id, now=now) if clock is not None else False
     if has_trigger and not cooling:
         return GateDecision(True, "keyword")

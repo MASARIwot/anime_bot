@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 
 from aiogram import Bot
 from aiogram.enums import ChatAction
@@ -13,8 +14,9 @@ from aiogram.types import EphemeralMessageParameters, Message
 from yuko.domain.view import RichDocument
 from yuko.telegram.presenters.rich import rich_message_for
 
-from yuko.domain.turn import TurnResult
+from yuko.domain.turn import OutgoingMessage, TurnResult
 from yuko.domain.view import Screen
+from yuko.i18n import catalog as strings
 from yuko.services.memory import MemoryService
 from yuko.services.privacy import PrivacyService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
@@ -27,6 +29,9 @@ logger = logging.getLogger(__name__)
 
 
 DRAFT_MIN_CHARS = 280
+_POSTER_CLAIM = re.compile(
+    r"(?im)^(?:here'?s|here is|ось)\s+(?:the\s+)?(?:poster|постер)\b.*$",
+)
 
 
 def ephemeral_supported() -> bool:
@@ -313,6 +318,64 @@ async def send_watch_prompt(
         )
 
 
+def honest_poster_text(text: str, *, language: str) -> str:
+    """Drop false 'here's the poster' claims and add a short unavailable notice."""
+    notice = strings(language).POSTER_UNAVAILABLE
+    cleaned = _POSTER_CLAIM.sub("", text or "").strip()
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    if not cleaned:
+        return notice
+    if notice.lower() in cleaned.lower():
+        return cleaned
+    return f"{cleaned}\n\n{notice}"
+
+
+async def _send_poster(
+    *,
+    bot: Bot,
+    message: Message,
+    result: TurnResult,
+    poster_lookup,
+    send_kwargs: dict,
+) -> bool:
+    """Send a poster photo when possible. Returns True if a photo went out."""
+    if not result.poster_title and not result.poster_url:
+        return False
+    anime: dict | None = None
+    image_url = result.poster_url
+    if image_url:
+        anime = {
+            "title": result.poster_title or "",
+            "score": "",
+            "image_url": image_url,
+            "trailer_url": None,
+        }
+    elif poster_lookup is not None and result.poster_title:
+        try:
+            anime = await poster_lookup(result.poster_title)
+        except Exception:
+            anime = None
+        image_url = (anime or {}).get("image_url")
+    if not anime or not image_url:
+        return False
+    title = anime.get("title") or result.poster_title or ""
+    score = anime.get("score")
+    caption_bits = [str(title)]
+    if score not in (None, "", "N/A"):
+        caption_bits.append(str(score))
+    caption = prepared_text(" — ".join(caption_bits), already_html=False)
+    if anime.get("trailer_url"):
+        caption += "\n" + prepared_text(str(anime["trailer_url"]), already_html=False)
+    caption = caption[:1024]
+    try:
+        await bot.send_chat_action(message.chat.id, ChatAction.UPLOAD_PHOTO)
+        await message.answer_photo(image_url, caption=caption, **send_kwargs)
+        return True
+    except Exception:
+        logger.warning("Poster send failed for chat %s", message.chat.id)
+        return False
+
+
 async def send_turn_result(
     *,
     bot: Bot,
@@ -356,29 +419,33 @@ async def send_turn_result(
             except Exception:
                 logger.warning("Sticker send failed for chat %s", message.chat.id)
 
-        if result.poster_title and poster_lookup is not None:
-            try:
-                anime = await poster_lookup(result.poster_title)
-            except Exception:
-                anime = None
-            if anime and anime.get("image_url"):
-                caption = prepared_text(
-                    f"{anime.get('title')} — {anime.get('score')}",
-                    already_html=False,
-                )
-                if anime.get("trailer_url"):
-                    caption += "\n" + prepared_text(str(anime["trailer_url"]), already_html=False)
-                caption = caption[:1024]
-                try:
-                    await bot.send_chat_action(message.chat.id, ChatAction.UPLOAD_PHOTO)
-                    await message.answer_photo(anime["image_url"], caption=caption, **send_kwargs)
-                except Exception:
-                    logger.warning("Poster send failed for chat %s", message.chat.id)
+        poster_expected = bool(result.poster_title or result.poster_url)
+        poster_sent = False
+        if poster_expected:
+            poster_sent = await _send_poster(
+                bot=bot,
+                message=message,
+                result=result,
+                poster_lookup=poster_lookup,
+                send_kwargs=send_kwargs,
+            )
 
         private = result.chat_type == "private" or str(message.chat.type) == "private"
         for outgoing in result.messages:
             if not outgoing.text:
                 continue
+            text = outgoing.text
+            if poster_expected and not poster_sent:
+                text = honest_poster_text(text, language=result.language)
+                outgoing = OutgoingMessage(
+                    text=text,
+                    sticker_file_id=outgoing.sticker_file_id,
+                    photo_file_id=outgoing.photo_file_id,
+                    photo_url=outgoing.photo_url,
+                    sticker_mood=outgoing.sticker_mood,
+                    html=outgoing.html,
+                    disable_preview=outgoing.disable_preview,
+                )
             body = prepared_text(outgoing.text, already_html=outgoing.html)
             reply_kwargs = dict(send_kwargs)
             if result.screen is not None:
