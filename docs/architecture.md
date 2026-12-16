@@ -90,7 +90,7 @@ Known themes agents should not re-discover blindly:
 - **`/tasks` keyboard** — one labeled row per task (**UA-first**, e.g. `Пауза · n` / `Скасувати · n`; EN i18n keys stay); tidy status lines (no cluttered `— —`); clear stale force-reply placeholders when listing or advancing setup.
 - **Jikan** — often unreachable from Mac Compose; fail-fast + honest empty paths.
 - **Posters** — success often depends on **AniList** when Jikan is down (verified Totoro/Mushishi).
-- **Genshin catalog** — #16 landed genshin.dev client; live path prefers **gsi.fly.dev** with fail-fast genshin.dev secondary (`genshin.dev` / `genshin.jmp.blue` may 502/521 from Mac). UA Cyrillic names (Альбедо, Ху Тао) resolve via `CatalogNameResolver` alias + transliteration before API search.
+- **Genshin catalog** — #16 landed genshin.dev client; live path prefers **gsi.fly.dev** with fail-fast genshin.dev secondary (`genshin.dev` / `genshin.jmp.blue` may 502/521 from Mac). UA Cyrillic names (Альбедо, Ху Тао) resolve via `CatalogNameResolver` alias + transliteration before API search. Character photo asks attach gsi media (direct image URL or YouTube thumb) via the same Telegram `send_photo` path as anime posters.
 - **Ambiguous names** — `entity_lookup` chains franchise → anime → web; do not build a catalog embedding index for this.
 - **Language** — ~99% real traffic is Ukrainian; prefer UA for user-facing `/tasks` and similar UX examples; keep EN catalogs working.
 

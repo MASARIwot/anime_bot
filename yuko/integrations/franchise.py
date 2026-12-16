@@ -184,7 +184,40 @@ def format_entry_context(entry: CatalogEntry, *, source_label: str, as_of: str |
         lines.append(f"URL: {entry.source_url}")
     if entry.image_url:
         lines.append(f"Image: {entry.image_url}")
-    return "\n".join(lines)
+    return ensure_franchise_image_note("\n".join(lines), entry)
+
+
+_IMAGE_AVAILABLE_NOTE = (
+    "Official character image is available. "
+    "Telegram will attach it when the user asked for a photo/art — "
+    "do not say you cannot send images; wiki/Fandom links are optional extras only."
+)
+_IMAGE_MISSING_NOTE = (
+    "No direct image URL in catalog media; say so honestly if asked for a photo."
+)
+
+
+def ensure_franchise_image_note(
+    block: str,
+    entry: CatalogEntry,
+    *,
+    photo_ask: bool = False,
+) -> str:
+    """Append attach/miss guidance so custom format_context implementations stay honest.
+
+    When ``photo_ask`` is false, only reinforce an available Image URL (no “missing photo”
+    nag on ordinary lore asks).
+    """
+    text = (block or "").rstrip()
+    if entry.image_url:
+        if "Image:" not in text:
+            text = f"{text}\nImage: {entry.image_url}"
+        if _IMAGE_AVAILABLE_NOTE not in text:
+            text = f"{text}\n{_IMAGE_AVAILABLE_NOTE}"
+        return text
+    if photo_ask and _IMAGE_MISSING_NOTE not in text:
+        text = f"{text}\n{_IMAGE_MISSING_NOTE}"
+    return text
 
 
 def extract_catalog_query(text: str, *, franchise_keywords: Sequence[str] = ()) -> str | None:

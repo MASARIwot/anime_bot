@@ -13,7 +13,12 @@ from typing import Literal
 
 from yuko.domain.franchise import CatalogEntry
 from yuko.integrations.anime import AnimeLookup
-from yuko.integrations.franchise import CatalogRegistry, extract_catalog_query, format_entry_context
+from yuko.integrations.franchise import (
+    CatalogRegistry,
+    ensure_franchise_image_note,
+    extract_catalog_query,
+    format_entry_context,
+)
 from yuko.integrations.web_search import WebSearch, normalize_query
 
 logger = logging.getLogger(__name__)
@@ -115,6 +120,7 @@ class EntityLookupChain:
             block = catalog.format_context(entry, as_of=today)
         else:
             block = format_entry_context(entry, source_label=entry.franchise_id, as_of=today)
+        block = ensure_franchise_image_note(block, entry)
         return EntityLookupHit(
             source="franchise",
             query=query,
