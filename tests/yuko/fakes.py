@@ -18,14 +18,21 @@ class FakeVibe:
 
 
 class FakeIntent:
-    def __init__(self, intent: str = "none", query: str | None = None) -> None:
+    def __init__(
+        self,
+        intent: str = "none",
+        query: str | None = None,
+        *,
+        ambiguous: bool = False,
+    ) -> None:
         self.intent = intent
         self.query = query
+        self.ambiguous = ambiguous
         self.calls = 0
 
     async def classify(self, *, text: str, context: str, deps: AgentDeps) -> IntentResult:
         self.calls += 1
-        return IntentResult(intent=self.intent, query=self.query)
+        return IntentResult(intent=self.intent, query=self.query, ambiguous=self.ambiguous)
 
 
 class FakeReply:
@@ -65,7 +72,17 @@ class FakeEmbedder:
 
 
 class FakeAnime:
+    def __init__(self, *, miss: bool = False, hits: dict[str, dict] | None = None) -> None:
+        self.miss = miss
+        self.hits = hits or {}
+        self.search_calls: list[str] = []
+
     async def search(self, query: str) -> dict | None:
+        self.search_calls.append(query)
+        if self.miss:
+            return None
+        if query in self.hits:
+            return self.hits[query]
         return {
             "mal_id": 1,
             "title": query,
@@ -137,8 +154,9 @@ class FakeGenshinCatalog:
         )
 
     def matches(self, text: str) -> bool:
+        # Mirror real GenshinDevClient: franchise cues only, not bare character names.
         lower = (text or "").lower()
-        return "genshin" in lower or "геншин" in lower or "albedo" in lower
+        return "genshin" in lower or "геншин" in lower or "геншін" in lower
 
     async def search(self, query: str, *, kinds=None):
         self.calls.append(query)
@@ -178,11 +196,20 @@ class FakeTranslator:
 
 
 class FakeWeb:
+    def __init__(self, *, miss: bool = False) -> None:
+        self.miss = miss
+        self.context_calls: list[str] = []
+
     async def results(self, query: str, limit: int = 5) -> list[dict[str, str]]:
+        if self.miss:
+            return []
         return [{"title": "Result", "snippet": query, "url": "https://example.test"}]
 
     async def context(self, query: str, limit: int = 4) -> str:
-        return f"[Live web results for: {query}]"
+        self.context_calls.append(query)
+        if self.miss:
+            return "[Web search found no clear results]"
+        return f"[Live web results for: {query}]\n1. Result\n{query}\nSource: https://example.test"
 
 
 def ordinary_fact(key: str = "usual_drink", value: str = "матча") -> RememberCandidate:

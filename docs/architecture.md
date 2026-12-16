@@ -28,6 +28,7 @@ Do not delete `main.py`, `agent/`, `handlers/`, `services/`, `config.py`, or `pe
 - **One injected config** — `yuko.settings.ConfigLoader` (built once at startup from env). No hardcoded admin/chat IDs in the rewrite.
 - **OpenAI** — default chat model `gpt-6-luna` (reasoning effort `none` for Telegram latency); classify/translate default `gpt-4o-mini`; embeddings `text-embedding-3-small`. Model names are settings.
 - **Integrations** — Anime lookup (Jikan primary + AniList GraphQL fallback), franchise catalogs (Genshin via gsi.fly.dev primary + genshin.dev fail-fast secondary), DuckDuckGo (search), ffmpeg keyframes (video) under `yuko/integrations/`.
+- **Ambiguous-name tools** — for “tell me about X” / unclear entity (`entity_lookup`), `EntityLookupChain` tries franchise catalog → anime → web and stops on the first solid hit. Memory embeddings stay for user prefs/facts only (no catalog vector DB).
 
 Dependency ranges live in **`pyproject.toml`**. Docker/CI install the pinned **`requirements.txt`** (`pip-compile` output). There is no `project.toml`.
 
@@ -52,7 +53,7 @@ Startup (`yuko/main.py`): load `ConfigLoader` → open engine/pool → run Alemb
 | `settings.py` | Env validation; single `ConfigLoader` |
 | `domain/` | Plain dataclasses/enums; no I/O |
 | `repositories/` | SQLAlchemy sessions; SQL stays here |
-| `services/` | Turn pipeline, gate, memory, menu, reports, watch, scheduler, … |
+| `services/` | Turn pipeline, gate, memory, menu, reports, watch, scheduler, entity lookup chain, … |
 | `agents/` | PydanticAI agents (reply, vibe, intent, triage, …) |
 | `telegram/` | Handlers, middleware, presenters, delivery |
 | `integrations/` | External HTTP / media / OpenAI client wrapper; `anime.py` + `anilist.py` fallback chain; `franchise.py` registry + `gsi_fly.py` / `genshin.py` catalog chain |
@@ -85,6 +86,7 @@ Known themes agents should not re-discover blindly:
 - **Jikan** — often unreachable from Mac Compose; fail-fast + honest empty paths.
 - **Posters** — success often depends on **AniList** when Jikan is down (verified Totoro/Mushishi).
 - **Genshin catalog** — #16 landed genshin.dev client; live path prefers **gsi.fly.dev** with fail-fast genshin.dev secondary (`genshin.dev` / `genshin.jmp.blue` may 502/521 from Mac).
+- **Ambiguous names** — `entity_lookup` chains franchise → anime → web; do not build a catalog embedding index for this.
 - **Language** — ~99% real traffic is Ukrainian; prefer UA for user-facing `/tasks` and similar UX examples; keep EN catalogs working.
 
 ## Out of scope for drive-by changes

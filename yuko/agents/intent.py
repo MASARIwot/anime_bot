@@ -17,11 +17,18 @@ Use recent context to resolve follow-ups.
 intent is one of:
 - anime_airing: asking what is currently airing
 - anime_search: asking about a specific anime; query is the English or romaji title
-- game_search: asking about a game franchise entity (character, weapon, …), especially Genshin Impact; query is the English entity name
+- game_search: asking about a game franchise entity (character, weapon, …) when the franchise is clear (e.g. Genshin Impact); query is the English entity name
+- entity_lookup: asking “tell me about X” / “розкажи про X” / “хто такий X” when it is unclear whether X is a game character, anime title, or something else; query is the subject name
 - web_search: asking to search, find news, or get current info not about one anime title or game entity
 - watch_create: asking to watch, follow, or periodically check a subject later
 - none: casual chat, coffee, opinions
 Set ambiguous when the subject is unclear.
+Prefer entity_lookup over anime_search or game_search when the user only names a person/thing without saying anime or a game franchise.
+Ukrainian examples:
+"розкажи про Альбедо" → entity_lookup, query Albedo (ambiguous)
+"хто така Райден у геншині?" → game_search, query Raiden
+"розкажи про Атаку Титанів" → anime_search, query Attack on Titan
+"що таке DDR5?" → entity_lookup, query DDR5
 """
 
 

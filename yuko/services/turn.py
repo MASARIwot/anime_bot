@@ -24,6 +24,11 @@ from yuko.repositories.messages import MessageRepository
 from yuko.repositories.moderation import ModerationRepository
 from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.repositories.users import UserRepository
+from yuko.services.entity_lookup import (
+    EntityLookupChain,
+    extract_entity_query,
+    looks_like_entity_ask,
+)
 from yuko.services.gate import ReplyClock, decide
 from yuko.services.language import choose_language
 from yuko.services.memory import MemoryService
@@ -255,6 +260,11 @@ class TurnService:
         self._anime = anime
         self._catalogs = catalogs or CatalogRegistry()
         self._web = web
+        self._entity_lookup = EntityLookupChain(
+            catalogs=self._catalogs if self._catalogs else None,
+            anime=anime,
+            web=web,
+        )
         self._embedder = embedder
         self._nudges = nudge_cooldown or NudgeCooldown()
         self._clock = reply_clock or ReplyClock()
@@ -501,6 +511,13 @@ class TurnService:
                 extract_catalog_query(state.text, franchise_keywords=GENSHIN_KEYWORDS)
                 or state.query
             )
+        # Ambiguous / “tell me about X”: franchise → anime → web (not memory embeddings).
+        if self._should_entity_lookup(state):
+            state.intent = "entity_lookup"
+            state.query = (
+                state.query
+                or extract_entity_query(state.text, franchise_keywords=GENSHIN_KEYWORDS)
+            )
         if state.intent == "watch_create":
             self._clock.mark(request.chat_id)
             if self._watch is not None:
@@ -553,6 +570,8 @@ class TurnService:
                     state.anime_context = state.tool_context
             elif state.intent == "game_search" and self._catalogs:
                 await self._prefetch_franchise(state, today=today)
+            elif state.intent == "entity_lookup":
+                await self._prefetch_entity_lookup(state, today=today)
             elif state.intent in {"vision", "video"} and self._catalogs:
                 await self._prefetch_franchise_for_vision(state, today=today)
             elif state.intent == "web_search" and state.query and self._web is not None:
@@ -680,6 +699,47 @@ class TurnService:
         if any(hint in lower for hint in GAME_ASK_HINTS):
             return True
         return extract_catalog_query(text, franchise_keywords=GENSHIN_KEYWORDS) is not None
+
+    def _should_entity_lookup(self, state: _TurnState) -> bool:
+        if state.intent == "entity_lookup":
+            return True
+        # Classifier marked the subject unclear while picking anime/game — run the chain.
+        if self._intent_ambiguous and state.intent in {"anime_search", "game_search", "none"}:
+            if state.query or extract_entity_query(state.text, franchise_keywords=GENSHIN_KEYWORDS):
+                # Keep clear franchise asks on the dedicated game path.
+                if state.intent == "game_search" and self._catalogs and self._catalogs.matching(state.text):
+                    return False
+                return True
+        if state.intent != "none":
+            return False
+        if not looks_like_entity_ask(state.text):
+            return False
+        return (
+            extract_entity_query(state.text, franchise_keywords=GENSHIN_KEYWORDS) is not None
+            or bool(state.query)
+        )
+
+    async def _prefetch_entity_lookup(self, state: _TurnState, *, today: str) -> None:
+        query = (state.query or "").strip()
+        if not query:
+            query = extract_entity_query(state.text, franchise_keywords=GENSHIN_KEYWORDS) or ""
+        if not query:
+            return
+        hit = await self._entity_lookup.resolve(query, text_hint=state.text, today=today)
+        if hit is None:
+            state.tool_context = (
+                f"[Entity lookup for {query!r} found no solid franchise, anime, or web hit "
+                f"as of {today}. Say you could not confirm facts right now.]"
+            )
+            return
+        state.tool_context = hit.context
+        if hit.source == "franchise":
+            state.franchise_hit = hit.franchise_entry
+            state.franchise_context = hit.context
+        elif hit.source == "anime":
+            state.anime_hit = hit.anime_hit
+            state.anime_context = hit.context
+        # web: tool_context only
 
     async def _prefetch_franchise(self, state: _TurnState, *, today: str) -> None:
         query = (state.query or "").strip()

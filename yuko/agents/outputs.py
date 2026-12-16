@@ -16,6 +16,7 @@ class IntentOutput(BaseModel):
         "anime_search",
         "anime_airing",
         "game_search",
+        "entity_lookup",
         "web_search",
         "vision",
         "video",
