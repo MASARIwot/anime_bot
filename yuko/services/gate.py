@@ -76,6 +76,28 @@ def _mentions_bot(request: TurnRequest) -> bool:
     return False
 
 
+def addresses_bot(request: TurnRequest) -> bool:
+    """True when the user @mentions the bot or uses a name trigger (Юко / Yuko…)."""
+    if _mentions_bot(request):
+        return True
+    lower = (request.text or "").lower()
+    return any(name in lower for name in NAME_TRIGGER_KEYWORDS)
+
+
+def is_moderation_tag_request(request: TurnRequest) -> bool:
+    """Reply to another person's message while tagging Yuko → Support review.
+
+    Replies to the bot itself stay ordinary conversation.
+    """
+    if request.chat_type not in GROUP_TYPES:
+        return False
+    if request.reply_to_message_id is None or request.reply_to_user_id is None:
+        return False
+    if request.bot_id and request.reply_to_user_id == request.bot_id:
+        return False
+    return addresses_bot(request)
+
+
 def decide(
     request: TurnRequest,
     *,

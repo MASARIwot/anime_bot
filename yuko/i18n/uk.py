@@ -157,6 +157,38 @@ REPORT_WRONG_CHAT = "Дії зі скаргами доступні лише в �
 REPORT_NO_KEYWORD = "Немає слова для блок-листа."
 REPORT_DELETE_DENIED = "Видалення недоступне: потрібні права адміністратора і вікно видалення."
 REPORT_DELETE_FAILED = "Не вдалося видалити повідомлення."
+FLOOD_STAFF = (
+    "<b>Флуд у чаті</b>\n\n"
+    "<b>Хто:</b> {reported}\n"
+    "<b>Частота:</b> {count} повідомлень за {window} с\n"
+    "<b>Чат:</b> <code>{chat_id}</code>\n"
+    "<b>Справа:</b> <code>{report_id}</code>\n"
+    "{link_line}\n\n"
+    "<b>Останнє повідомлення:</b>\n"
+    "<blockquote>{excerpt}</blockquote>"
+)
+FLOOD_LINK = 'Посилання: <a href="{url}">{url}</a>'
+FLOOD_NO_LINK = "Посилання на повідомлення недоступне."
+FLOOD_BLOCK = "Заблокувати"
+FLOOD_NO = "Ні"
+FLOOD_BLOCKED = "Користувача заблоковано в чаті."
+FLOOD_BLOCKED_WARN_ONLY = (
+    "Записано як флуд (попередження). Заблокувати в Telegram не вдалося — "
+    "перевір права бота на обмеження учасників."
+)
+FLOOD_REASON = "флуд"
+REVIEW_STAFF = (
+    "<b>Перевірка модерації</b>\n\n"
+    "<b>Позначив:</b> {reporter}\n"
+    "<b>На кого:</b> {reported}\n"
+    "<b>Чат:</b> <code>{chat_id}</code>\n"
+    "<b>Справа:</b> <code>{report_id}</code>\n"
+    "{link_line}\n\n"
+    "<b>Повідомлення:</b>\n"
+    "<blockquote>{excerpt}</blockquote>"
+)
+REVIEW_ACK = "Дивлюсь це повідомлення — передала в Support."
+REVIEW_REASON = "перевірка"
 WATCH_CLARIFY = "Назва неоднозначна. Обери, за чим стежити, або напиши точну назву у відповіді."
 WATCH_CLARIFY_EMPTY = "Уточни назву. Напиши її у відповіді, і я запропоную варіанти, якщо знайду кілька."
 WATCH_OTHER = "Інша назва"

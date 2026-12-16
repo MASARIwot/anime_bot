@@ -81,6 +81,12 @@ Required env: `BOT_TOKEN`, `OPENAI_API_KEY`, `DATABASE_URL` (Compose-provided), 
 
 Alarm chat (`ALARM_CHAT_ID`) gets membership events (added/left/kicked/rights) and anomalous reappearance: a chat marked `left`/`kicked` that starts receiving messages again without a join update. Missing `chats` rows are bootstrapped silently on first message (cold DB is not a “bot detected” incident). Alarm text includes chat id, title, type, and a Telegram deep link (`t.me/c/…` for `-100…` chats, otherwise `tg://openmessage` with chat_id + message_id when known).
 
+## Moderation → Support (`MODERATION_CHAT_ID`)
+
+- `/report` (reply) → triage + staff keyboard (dismiss / warn / keyword / delete).
+- **Flood** (many messages in a short window, groups) → Support alert with deep link + quote, inline **Block / No** (+ **Delete** when rights allow). Block tries `banChatMember` and records a warn.
+- **Reply/tag Юко** on someone else's message → same Support Block/No (+ delete) path after triage; short ack in-chat. Replies to the bot stay ordinary conversation.
+
 ## Live UX / ops debt (pointer)
 
 Project store checklist (not in git): `docs/yuko-live-ux-debt.md` under the MVS-BOT-20 Project store. Keep it current when live TEST finds UX or egress debt.

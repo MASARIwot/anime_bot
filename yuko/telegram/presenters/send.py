@@ -406,7 +406,10 @@ async def send_turn_result(
             privacy=privacy,
         )
         return
-    if (result.kind == "silence" or not result.messages) and not result.confirmations:
+    if (
+        (result.kind == "silence" or result.kind == "flood_alert" or not result.messages)
+        and not result.confirmations
+    ):
         return
 
     thread_id = result.thread_id or None

@@ -3,12 +3,17 @@
 Café policy: public auto-nudges stay rare and light. Soft seed insults are
 skipped so banter is not overwhelming; hard abuse / threats still nudge.
 Staff-added keywords always count for auto-nudge.
+
+Flood detection is process-local: many messages in a short window open a
+Support/moderation case (see ReportService.open_flood_case).
 """
 
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta
+from collections import defaultdict, deque
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
 import pymorphy3
 
@@ -20,6 +25,11 @@ _WORD_RE = re.compile(r"\b[а-яіїєґa-z]+\b", re.UNICODE)
 NUDGE_COOLDOWN = timedelta(minutes=30)
 # Playful scolding sticker for café nudges (must exist in stickers.json).
 NUDGE_STICKER_MOOD = "shy"
+
+# Group flood → Support alert (process-local; same shape as nudge cooldown).
+FLOOD_THRESHOLD = 5
+FLOOD_WINDOW = timedelta(seconds=10)
+FLOOD_ALERT_COOLDOWN = timedelta(minutes=5)
 
 
 def _lemma(word: str) -> str:
@@ -101,3 +111,63 @@ class NudgeCooldown:
 def nudge_text(language: str, name: str) -> str:
     safe = name.strip() or ("you" if language == "en" else "ти")
     return catalog(language).NUDGE.format(name=safe)
+
+
+@dataclass(frozen=True, slots=True)
+class FloodHit:
+    """Outcome of observing one inbound group message for flood."""
+
+    count: int
+    crossed: bool
+    flooding: bool
+    should_alert: bool
+
+
+class FloodTracker:
+    """Count recent messages per chat+user and decide when to alert Support.
+
+    State stays in process memory for one instance (same as NudgeCooldown).
+    """
+
+    def __init__(
+        self,
+        *,
+        threshold: int = FLOOD_THRESHOLD,
+        window: timedelta = FLOOD_WINDOW,
+        alert_cooldown: timedelta = FLOOD_ALERT_COOLDOWN,
+    ) -> None:
+        self._threshold = max(2, int(threshold))
+        self._window = window
+        self._alert_cooldown = alert_cooldown
+        self._hits: dict[tuple[int, int], deque[datetime]] = defaultdict(deque)
+        self._alerted_at: dict[tuple[int, int], datetime] = {}
+
+    def observe(
+        self,
+        chat_id: int,
+        user_id: int,
+        *,
+        now: datetime | None = None,
+    ) -> FloodHit:
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        key = (int(chat_id), int(user_id))
+        bucket = self._hits[key]
+        bucket.append(current)
+        cutoff = current - self._window
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        count = len(bucket)
+        flooding = count >= self._threshold
+        last_alert = self._alerted_at.get(key)
+        cooled = last_alert is None or current - last_alert >= self._alert_cooldown
+        should_alert = flooding and cooled
+        if should_alert:
+            self._alerted_at[key] = current
+        return FloodHit(
+            count=count,
+            crossed=flooding and cooled,
+            flooding=flooding,
+            should_alert=should_alert,
+        )

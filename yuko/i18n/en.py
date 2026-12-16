@@ -156,6 +156,38 @@ REPORT_WRONG_CHAT = "Report actions are available only in the moderation chat."
 REPORT_NO_KEYWORD = "There is no blocklist word for this case."
 REPORT_DELETE_DENIED = "Delete is unavailable: admin delete rights and the delete window are required."
 REPORT_DELETE_FAILED = "The message could not be deleted."
+FLOOD_STAFF = (
+    "<b>Flood in chat</b>\n\n"
+    "<b>Who:</b> {reported}\n"
+    "<b>Rate:</b> {count} messages in {window} s\n"
+    "<b>Chat:</b> <code>{chat_id}</code>\n"
+    "<b>Case:</b> <code>{report_id}</code>\n"
+    "{link_line}\n\n"
+    "<b>Latest message:</b>\n"
+    "<blockquote>{excerpt}</blockquote>"
+)
+FLOOD_LINK = 'Link: <a href="{url}">{url}</a>'
+FLOOD_NO_LINK = "Message link is unavailable."
+FLOOD_BLOCK = "Block"
+FLOOD_NO = "No"
+FLOOD_BLOCKED = "The user was banned in the chat."
+FLOOD_BLOCKED_WARN_ONLY = (
+    "Recorded as flood (warning). Telegram ban failed — "
+    "check that the bot can restrict members."
+)
+FLOOD_REASON = "flood"
+REVIEW_STAFF = (
+    "<b>Moderation review</b>\n\n"
+    "<b>Flagged by:</b> {reporter}\n"
+    "<b>About:</b> {reported}\n"
+    "<b>Chat:</b> <code>{chat_id}</code>\n"
+    "<b>Case:</b> <code>{report_id}</code>\n"
+    "{link_line}\n\n"
+    "<b>Message:</b>\n"
+    "<blockquote>{excerpt}</blockquote>"
+)
+REVIEW_ACK = "Looking at that message — sent it to Support."
+REVIEW_REASON = "review"
 WATCH_CLARIFY = "That name is unclear. Choose what to watch, or reply with the exact name."
 WATCH_CLARIFY_EMPTY = "Please clarify the name. Reply with it, and I will offer choices if several match."
 WATCH_OTHER = "Another name"

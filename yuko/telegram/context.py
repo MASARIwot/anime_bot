@@ -114,6 +114,7 @@ def turn_request_from_message(
     user = message.from_user
     reply = message.reply_to_message
     reply_text = _reply_excerpt(message)
+    reply_user = reply.from_user if reply is not None else None
     return TurnRequest(
         chat_id=message.chat.id,
         user_id=user.id if user else 0,
@@ -121,7 +122,9 @@ def turn_request_from_message(
         thread_id=thread_id_of(message),
         text=message_text(message),
         reply_to_message_id=reply.message_id if reply else None,
-        reply_to_user_id=reply.from_user.id if reply and reply.from_user else None,
+        reply_to_user_id=reply_user.id if reply_user else None,
+        reply_to_display_name=(reply_user.first_name if reply_user else "") or "",
+        reply_to_username=reply_user.username if reply_user else None,
         telegram_message_id=message.message_id,
         language_code=user.language_code if user else None,
         media_bytes=media_bytes,
@@ -135,6 +138,8 @@ def turn_request_from_message(
         bot_id=bot.id,
         bot_username=bot.username,
         media_mime=media_mime,
+        message_date=message.date,
+        reply_message_date=reply.date if reply is not None else None,
     )
 
 
