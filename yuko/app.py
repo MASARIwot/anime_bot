@@ -20,8 +20,9 @@ from yuko.agents.summarize import PydanticSummarizer
 from yuko.agents.vibe import PydanticVibeAgent
 from yuko.integrations.anilist import AniListClient
 from yuko.integrations.anime import AnimeLookup, FallbackAnimeLookup, JikanClient
-from yuko.integrations.franchise import CatalogRegistry
+from yuko.integrations.franchise import CatalogRegistry, FallbackFranchiseCatalog
 from yuko.integrations.genshin import GenshinDevClient
+from yuko.integrations.gsi_fly import GsiFlyClient
 from yuko.integrations.models import ModelClient
 from yuko.integrations.web_search import DuckDuckGoSearch
 from yuko.repositories.chats import PostgresChatRepository
@@ -124,7 +125,13 @@ async def build_runtime(
             AniListClient(endpoint=config.anilist_api_url),
         )
     )
-    genshin = GenshinDevClient(base_url=config.genshin_api_base)
+    # Prefer working gsi.fly.dev first; fail-fast genshin.dev as secondary (newer chars/weapons).
+    genshin = FallbackFranchiseCatalog(
+        (
+            GsiFlyClient(base_url=config.gsi_fly_api_base),
+            GenshinDevClient(base_url=config.genshin_api_base),
+        )
+    )
     catalogs = CatalogRegistry((genshin,))
     web = DuckDuckGoSearch()
     watches = PostgresWatchTaskRepository(sessions)
