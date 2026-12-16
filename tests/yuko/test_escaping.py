@@ -25,15 +25,30 @@ def test_prepared_text_passes_trusted_html_through() -> None:
     assert prepared_text("<b>Меню</b>", already_html=True) == "<b>Меню</b>"
 
 
-def test_prepared_text_escapes_raw_tags_and_ampersands() -> None:
-    """Docs: <, >, & outside tags → &lt; &gt; &amp;."""
+def test_prepared_text_escapes_unsafe_tags_and_ampersands() -> None:
+    """Docs: <, >, & outside tags → &lt; &gt; &amp;. Unsafe tags stay escaped."""
     assert prepared_text("<script>", already_html=False) == "&lt;script&gt;"
-    assert (
-        prepared_text("<b>не html</b> & ще", already_html=False)
-        == "&lt;b&gt;не html&lt;/b&gt; &amp; ще"
-    )
     assert escape_html("<b>hi</b> & you") == "&lt;b&gt;hi&lt;/b&gt; &amp; you"
+    assert prepared_text("A & B", already_html=False) == "A &amp; B"
     assert '"' in prepared_text('скажи "привіт"', already_html=False)
+
+
+def test_llm_html_italic_not_double_escaped() -> None:
+    """Café bug: model emitted <i>Immoral Guild</i>; escaping made tags literal."""
+    raw = "Спробуй <i>Immoral Guild</i> — легкий екшен."
+    assert prepared_text(raw, already_html=False) == (
+        "Спробуй <i>Immoral Guild</i> — легкий екшен."
+    )
+    # Entity-encoded form from a confused model must also become real tags.
+    assert prepared_text("Дивись &lt;i&gt;Immoral Guild&lt;/i&gt;", already_html=False) == (
+        "Дивись <i>Immoral Guild</i>"
+    )
+    assert prepared_text("<b>не html</b> & ще", already_html=False) == (
+        "<b>не html</b> &amp; ще"
+    )
+    assert prepared_text("<em>DxD</em> і <strong>ого</strong>", already_html=False) == (
+        "<i>DxD</i> і <b>ого</b>"
+    )
 
 
 def test_ua_bold_title_becomes_telegram_html() -> None:
@@ -130,3 +145,9 @@ def test_emitted_tags_are_telegram_html_allowlist() -> None:
     # After removing allow-listed tags, no raw angle-bracket tags remain.
     stripped = _EMITTED_TAG.sub("", sample)
     assert "<" not in stripped
+
+
+def test_markdown_bold_inside_link_label() -> None:
+    assert prepared_text("[**DxD**](https://example.com/)", already_html=False) == (
+        '<a href="https://example.com/"><b>DxD</b></a>'
+    )

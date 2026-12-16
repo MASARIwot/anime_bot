@@ -475,8 +475,9 @@ async def test_deletion_follows_accepted_rules(sessions) -> None:
 
 
 def test_escaping_covers_model_text_and_dynamic_values() -> None:
-    assert prepared_text("<b>не html</b> & ще", already_html=False) == "&lt;b&gt;не html&lt;/b&gt; &amp; ще"
+    assert prepared_text("<b>не html</b> & ще", already_html=False) == "<b>не html</b> &amp; ще"
     assert prepared_text("<b>Menu</b>", already_html=True) == "<b>Menu</b>"
+    assert prepared_text("<script>", already_html=False) == "&lt;script&gt;"
     assert escape_html("<script>") == "&lt;script&gt;"
     assert "&lt;" in escape_html("матча <i>")
 

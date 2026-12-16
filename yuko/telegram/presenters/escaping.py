@@ -2,17 +2,17 @@
 
 Outbound chat uses ParseMode.HTML (bot default). Trusted screens set
 ``already_html=True`` and pass markup they built themselves. Model / plain
-text goes through ``prepared_text(..., already_html=False)``, which escapes
-untrusted content and converts common LLM Markdown to Telegram HTML so users
-do not see literal ``**asterisks**``.
+text goes through ``prepared_text(..., already_html=False)``, which:
+
+1. Normalizes entities (``html.unescape``)
+2. Keeps Telegram-safe HTML the model already emitted (``<i>…</i>``, …)
+3. Escapes everything else (``<`` ``>`` ``&``)
+4. Converts common Markdown (``**bold**``, links, …) to Telegram HTML
+
+So users never see literal ``**asterisks**`` or literal ``<i>tags</i>``.
 
 Emitted tags follow Telegram Bot API HTML style
-(https://core.telegram.org/bots/api#formatting-options): ``b``, ``i``, ``s``,
-``tg-spoiler``, ``a``, ``code``, ``pre`` (with optional nested
-``code class="language-…"``), and ``blockquote``. Literal ``<``, ``>``, ``&``
-outside tags are escaped as ``&lt;``, ``&gt;``, ``&amp;``. Nesting keeps
-``code``/``pre`` as siblings of bold/italic/strike/spoiler (Telegram forbids
-those pairs containing each other).
+(https://core.telegram.org/bots/api#formatting-options).
 """
 
 from __future__ import annotations
@@ -34,6 +34,21 @@ _STRIKE = re.compile(r"~~(?!\s)(.+?)(?<!\s)~~")
 _BLOCKQUOTE = re.compile(r"(?m)^(>(?: .*)?(?:\n>(?: .*)?)*)$")
 _PLACEHOLDER = re.compile(r"\x00(\d+)\x00")
 
+# Innermost Telegram-safe paired tags the model may already emit.
+_SAFE_PAIR = re.compile(
+    r"<(b|strong|i|em|u|ins|s|strike|del|code|tg-spoiler)>([^<]*)</\1>"
+    r"|<span\s+class=[\"']tg-spoiler[\"']>([^<]*)</span>"
+    r"|<a\s+href=[\"'](https?://[^\"']+|tg://user\?id=\d+)[\"']>([^<]*)</a>",
+    re.I,
+)
+_TAG_ALIAS = {
+    "strong": "b",
+    "em": "i",
+    "ins": "u",
+    "strike": "s",
+    "del": "s",
+}
+
 
 def escape_html(text: str) -> str:
     return html.escape(text or "", quote=False)
@@ -51,9 +66,12 @@ def prepared_text(text: str, *, already_html: bool) -> str:
 
 
 def markdownish_to_telegram_html(text: str) -> str:
-    """Escape plain text and convert common LLM Markdown to Telegram HTML."""
+    """Escape plain text and convert common LLM Markdown / safe HTML to Telegram HTML."""
     if not text:
         return ""
+
+    # Normalize so "&lt;i&gt;x&lt;/i&gt;" and "<i>x</i>" are handled the same.
+    text = html.unescape(text)
 
     spots: list[str] = []
 
@@ -82,11 +100,37 @@ def markdownish_to_telegram_html(text: str) -> str:
 
     def take_links(value: str) -> str:
         def repl(match: re.Match[str]) -> str:
-            label = escape_html(match.group(1))
+            label = _format_label(match.group(1))
             href = html.escape(match.group(2), quote=True)
             return stash(f'<a href="{href}">{label}</a>')
 
         return _LINK.sub(repl, value)
+
+    def take_existing_html(value: str) -> str:
+        """Keep Telegram-allow-listed tags the model already wrote; escape their bodies."""
+
+        def repl(match: re.Match[str]) -> str:
+            if match.group(1):
+                tag = _TAG_ALIAS.get(match.group(1).lower(), match.group(1).lower())
+                inner = escape_html(match.group(2))
+                inner = _apply_inline_markup(inner)
+                return stash(f"<{tag}>{inner}</{tag}>")
+            raw = match.group(0)
+            lower = raw.lower()
+            if lower.startswith("<span"):
+                inner = escape_html(match.group(3) or "")
+                inner = _apply_inline_markup(inner)
+                return stash(f"<tg-spoiler>{inner}</tg-spoiler>")
+            href = html.escape(match.group(4) or "", quote=True)
+            inner = escape_html(match.group(5) or "")
+            inner = _apply_inline_markup(inner)
+            return stash(f'<a href="{href}">{inner}</a>')
+
+        previous = None
+        while previous != value:
+            previous = value
+            value = _SAFE_PAIR.sub(repl, value)
+        return value
 
     def strip_quote_prefix(block: str) -> str:
         lines: list[str] = []
@@ -102,13 +146,11 @@ def markdownish_to_telegram_html(text: str) -> str:
     working = take_fences(text)
     working = take_inline_code(working)
     working = take_links(working)
+    working = take_existing_html(working)
 
-    # Blockquotes before escaping so leading ">" is not turned into &gt;.
     def take_blockquotes(value: str) -> str:
         def repl(match: re.Match[str]) -> str:
             inner = strip_quote_prefix(match.group(1))
-            # Escape + inline markup on the quote body, then stash the finished
-            # HTML so later restores do not leave nested placeholders.
             body = escape_html(inner)
             body = _apply_inline_markup(body)
             body = _resolve(body, spots)
@@ -122,6 +164,12 @@ def markdownish_to_telegram_html(text: str) -> str:
     return _resolve(working, spots)
 
 
+def _format_label(label: str) -> str:
+    """Escape a Markdown link label and convert inner ``**bold**`` / ``*italic*``."""
+    body = escape_html(label)
+    return _apply_inline_markup(body)
+
+
 def _resolve(value: str, spots: list[str]) -> str:
     """Replace placeholders; repeat so nested stashes expand fully."""
     previous = None
@@ -133,7 +181,7 @@ def _resolve(value: str, spots: list[str]) -> str:
 
 def _wrap_tag(tag: str, inner: str) -> str:
     """Wrap text in ``tag``, splitting around placeholders so ``code``/``pre``
-    (and other stashed HTML) stay siblings — never nested inside b/i/s/spoiler.
+    stay siblings — never nested inside b/i/s/spoiler.
     """
     if not inner:
         return ""
@@ -158,7 +206,6 @@ def _apply_inline_markup(working: str) -> str:
     """Apply spoiler/bold/italic/strike after HTML escape of plain segments."""
 
     def bold_italic(match: re.Match[str]) -> str:
-        # ***text*** → <b><i>text</i></b> (properly nested, never crossed).
         return _wrap_tag("b", _wrap_tag("i", match.group(1)))
 
     working = _BOLD_ITALIC.sub(bold_italic, working)
