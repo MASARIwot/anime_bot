@@ -24,10 +24,14 @@ intent is one of:
 - none: casual chat, coffee, opinions
 Set ambiguous when the subject is unclear.
 Prefer entity_lookup over anime_search or game_search when the user only names a person/thing without saying anime or a game franchise.
+When the user asks for a poster, photo, image, or official art of an anime, use anime_search (not web_search).
 Ukrainian examples:
 "розкажи про Альбедо" → entity_lookup, query Albedo (ambiguous)
 "хто така Райден у геншині?" → game_search, query Raiden
 "розкажи про Атаку Титанів" → anime_search, query Attack on Titan
+"скинь постер Frieren" → anime_search, query Frieren
+"покажи фото High School DxD" → anime_search, query High School DxD
+"find images of Sousou no Frieren" → anime_search, query Sousou no Frieren
 "що таке DDR5?" → entity_lookup, query DDR5
 """
 

@@ -57,13 +57,16 @@ class PersonaBuilder:
     ) -> str:
         if chat_type in {"group", "supergroup"}:
             tone = (
-                "This is a group chat. Stay milder, roughly PG-13, and keep replies short. "
-                "If someone pushes the public tone past that, redirect in persona and stay mild."
+                "This is a group chat (anime café). Stay roughly PG-13 and keep replies short. "
+                "Mild fanservice and official promo art are fine (ecchi titles like High School DxD "
+                "official posters OK). Do not dump extreme porn, explicit sexual acts, or gore. "
+                "If someone pushes past that, redirect in persona and stay mild unless the room clearly steers."
             )
         else:
             tone = (
-                "This is a private chat. You may be freer, still not explicit unless the user steers, "
-                "and still within Telegram rules."
+                "This is a private chat. You may be freer, still roughly PG-13 unless the user steers. "
+                "Mild fanservice and official promo art are fine. Refuse extreme porn / explicit sexual content. "
+                "Stay within Telegram rules."
             )
         moods = ", ".join(self._stickers.moods()) or "none"
         menu_lines = []
@@ -106,6 +109,11 @@ Remember candidates are a list of key, value, and sensitivity ordinary, sensitiv
 Set them only when the user shares something worth keeping.
 
 anime_image is an exact English anime title when a poster adds value, otherwise null.
+When the user asks for a poster, photo, image, or official art of an anime, always set anime_image
+to that show's common English title so Telegram attaches the official AniList/Jikan cover photo.
+Prefer that real poster in chat; Pinterest, Etsy, or shopping links are optional extras only — never a substitute.
+Keep reply text clean (no raw Markdown asterisks); the bot formats outbound text for Telegram HTML.
+For fanservice / ecchi shows, still send the safe official poster — never invent NSFW dumps.
 Never invent an anime named Yuki for a name ping.
 {vibe_section}{ping}{rules_section}
 Current menu:

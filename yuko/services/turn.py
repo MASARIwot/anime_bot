@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -26,6 +27,7 @@ from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.repositories.users import UserRepository
 from yuko.services.entity_lookup import (
     EntityLookupChain,
+    _BOT_NOISE,
     extract_entity_query,
     looks_like_entity_ask,
 )
@@ -71,6 +73,29 @@ ANIME_IMAGE_KEYWORDS = (
     "постер",
     "скрін",
     "screenshot",
+)
+
+# Explicit asks for a visual (poster / photo / art). Prefer anime lookup + answer_photo
+# over web shopping links (Pinterest/Etsy). Require a media word (not bare "покажи").
+_POSTER_ASK_RE = re.compile(
+    r"(?i)(?:"
+    r"\bposters?\b|\bпостер(?:и|ів|а)?\b|"
+    r"\bфото\b|\bфотк\w*|\bкартинк\w*|\bзображен\w*|"
+    r"\bimages?\b|\bpictures?\b|\bphotosets?\b|\bpics\b|"
+    r"\bарт\b|\bofficial art\b|\bpromo art\b|\bпромо[- ]?арт\b|"
+    r"\bскрін\w*|\bscreenshots?\b"
+    r")"
+)
+
+_POSTER_QUERY_NOISE = re.compile(
+    r"\b("
+    r"poster|постер|фото|фотку|фотка|фотки|картинка|картинки|картинку|зображення|"
+    r"image|images|picture|pictures|photoset|pics|арт|art|скрін|скріншот|screenshot|"
+    r"скинь|надішли|покажи|show|send|me|the|a|an|of|for|please|будь\s*ласка|"
+    r"find|look|up|search|google|пошукай|погугли|знайди|"
+    r"official|офіційн\w*|anime|аніме|manga|манга"
+    r")\b",
+    re.IGNORECASE,
 )
 
 NAME_ONLY = {
@@ -198,12 +223,33 @@ def wants_media_analysis(
     return any(hint in lower for hint in VISION_HINTS) or "?" in lower
 
 
+def wants_poster_ask(text: str) -> bool:
+    """True when the user is asking for a poster, photo, or official art of a show."""
+    lower = " ".join((text or "").lower().split())
+    if not lower or lower in NAME_ONLY:
+        return False
+    return _POSTER_ASK_RE.search(lower) is not None
+
+
+def extract_poster_query(text: str) -> str | None:
+    """Best-effort anime title from a poster/photo ask."""
+    cleaned = _BOT_NOISE.sub(" ", text or "")
+    cleaned = _POSTER_QUERY_NOISE.sub(" ", cleaned)
+    cleaned = re.sub(r"[^\w\s\-':.]", " ", cleaned, flags=re.UNICODE)
+    cleaned = " ".join(cleaned.split()).strip(" -_.:'")
+    if len(cleaned) < 2:
+        return None
+    return cleaned
+
+
 def should_send_poster(text: str, anime_context: str | None, title: str | None) -> bool:
     if not title:
         return False
     lower = " ".join((text or "").lower().split())
     if lower in NAME_ONLY:
         return False
+    if wants_poster_ask(text):
+        return True
     if any(keyword in lower for keyword in ANIME_IMAGE_KEYWORDS):
         return True
     if anime_context and (
@@ -231,6 +277,23 @@ def poster_image_from_hit(title: str | None, hit: dict | None, airing: list[dict
         if needle == name or needle in name or name in needle:
             return str(image)
     return None
+
+
+def resolve_poster_title(
+    text: str,
+    *,
+    anime_image: str | None,
+    anime_context: str | None,
+    anime_hit: dict | None,
+) -> str | None:
+    """Pick a poster title: model anime_image, else the live anime hit on a poster ask."""
+    title = (anime_image or "").strip() or None
+    if not title and wants_poster_ask(text) and anime_hit:
+        hit_title = str(anime_hit.get("title") or "").strip()
+        title = hit_title or None
+    if not should_send_poster(text, anime_context, title):
+        return None
+    return title
 
 
 class TurnService:
@@ -527,6 +590,8 @@ class TurnService:
                 extract_catalog_query(state.text, franchise_keywords=GENSHIN_KEYWORDS)
                 or state.query
             )
+        # Poster/photo asks must use anime lookup media, not web shopping links.
+        self._prefer_anime_for_poster_ask(state)
         # Ambiguous / “tell me about X”: franchise → anime → web (not memory embeddings).
         if self._should_entity_lookup(state):
             state.intent = "entity_lookup"
@@ -534,6 +599,8 @@ class TurnService:
                 state.query
                 or extract_entity_query(state.text, franchise_keywords=GENSHIN_KEYWORDS)
             )
+        # Re-assert after entity_lookup: visual asks still prefer anime posters.
+        self._prefer_anime_for_poster_ask(state)
         if state.intent == "watch_create":
             self._clock.mark(request.chat_id)
             if self._watch is not None:
@@ -576,12 +643,22 @@ class TurnService:
                 if anime:
                     state.anime_hit = anime
                     source = str(anime.get("source") or "anime API")
+                    has_poster = bool(anime.get("image_url"))
+                    poster_note = (
+                        "Official poster image is available. "
+                        "Set anime_image to this exact title so Telegram attaches the photo. "
+                        "Do not substitute Pinterest, Etsy, or shopping links for the poster; "
+                        "links are optional extras only."
+                        if has_poster
+                        else "No poster URL in live data; say so honestly if asked for a photo."
+                    )
                     state.tool_context = (
                         f"[Live anime data from {source}, {today}:]\n"
                         f"Title: {anime.get('title')}\n"
                         f"Score: {anime.get('score')} | Status: {anime.get('status')}\n"
                         f"Synopsis: {anime.get('synopsis')}\n"
-                        f"URL: {anime.get('url')}"
+                        f"URL: {anime.get('url')}\n"
+                        f"{poster_note}"
                     )
                     state.anime_context = state.tool_context
             elif state.intent == "game_search" and self._catalogs:
@@ -670,8 +747,17 @@ class TurnService:
         if not draft.text and not draft.sticker:
             return self._result(state, "silence")
         mood = draft.sticker if draft.sticker in self._stickers.moods() else None
-        poster_title = draft.anime_image if should_send_poster(state.text, state.anime_context, draft.anime_image) else None
-        poster_url = poster_image_from_hit(poster_title, state.anime_hit, state.airing_shows) if poster_title else None
+        poster_title = resolve_poster_title(
+            state.text,
+            anime_image=draft.anime_image,
+            anime_context=state.anime_context,
+            anime_hit=state.anime_hit,
+        )
+        poster_url = (
+            poster_image_from_hit(poster_title, state.anime_hit, state.airing_shows)
+            if poster_title
+            else None
+        )
         kind = "fallback" if draft.text == catalog(state.language).FALLBACK else "reply"
         return self._result(
             state,
@@ -718,6 +804,22 @@ class TurnService:
         if any(hint in lower for hint in GAME_ASK_HINTS):
             return True
         return extract_catalog_query(text, franchise_keywords=GENSHIN_KEYWORDS) is not None
+
+    def _prefer_anime_for_poster_ask(self, state: _TurnState) -> None:
+        """Route poster/photo asks to anime_search so AniList/Jikan media can attach."""
+        if self._anime is None or not wants_poster_ask(state.text):
+            return
+        if state.intent not in {"web_search", "none", "entity_lookup"}:
+            return
+        # Prefer a cleaned title from the user text; web queries often add pinterest/etsy noise.
+        query = extract_poster_query(state.text) or (state.query or "").strip()
+        if not query:
+            return
+        # Skip when the ask is clearly a franchise catalog entity (e.g. Genshin art).
+        if self._catalogs and self._looks_like_game_search(state.text):
+            return
+        state.intent = "anime_search"
+        state.query = query
 
     def _should_entity_lookup(self, state: _TurnState) -> bool:
         if state.intent == "entity_lookup":
