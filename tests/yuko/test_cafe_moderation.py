@@ -37,7 +37,9 @@ def test_hard_abuse_and_threats_still_auto_nudge() -> None:
     assert should_auto_nudge("ти мудак", keywords) is True
     assert should_auto_nudge("іди нахуй", keywords) is True
     assert should_auto_nudge("hate you", keywords) is True
+    # Apostrophe in seed phrase must still match after punctuation normalize.
     assert should_auto_nudge("вб'ю тебе", keywords) is True
+    assert should_auto_nudge("вбий себе", keywords) is True
     hard = auto_nudge_keywords(keywords)
     assert "тупий" not in {item.lower() for item in hard}
     assert "мудак" in {item.lower() for item in hard}

@@ -61,7 +61,8 @@ def split_keywords(keywords: list[str]) -> tuple[set[str], list[str]]:
 def matches_blocklist(text: str, keywords: list[str]) -> bool:
     norm = normalize(text)
     lemmas, phrases = split_keywords(keywords)
-    if any(phrase in norm for phrase in phrases):
+    # Normalize phrases too so apostrophes (вб'ю) match after punctuation stripping.
+    if any(normalize(phrase) in norm for phrase in phrases if phrase.strip()):
         return True
     words = {_lemma(word) for word in _WORD_RE.findall(norm)}
     return bool(words & lemmas)
