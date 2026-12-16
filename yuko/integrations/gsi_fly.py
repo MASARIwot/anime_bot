@@ -36,6 +36,11 @@ _IMAGE_URL_RE = re.compile(
     r"^https?://\S+\.(?:png|jpe?g|webp|gif)(?:\?\S*)?$",
     re.IGNORECASE,
 )
+# gsi /media often lists YouTube trailers instead of direct art; Telegram can attach the thumb.
+_YOUTUBE_ID_RE = re.compile(
+    r"(?:youtube\.com/(?:watch\?v=|shorts/|embed/)|youtu\.be/)([A-Za-z0-9_-]{6,})",
+    re.IGNORECASE,
+)
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -77,13 +82,28 @@ def _compact_name(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", (value or "").lower())
 
 
-def _first_image_url(payload: Any) -> str | None:
-    """Walk media/detail JSON for a direct image URL when present."""
-    if isinstance(payload, str):
-        text = payload.strip()
-        if _IMAGE_URL_RE.match(text):
-            return text
+def _youtube_thumbnail(url: str) -> str | None:
+    """Turn a YouTube watch/share URL into a direct JPEG Telegram can send_photo."""
+    match = _YOUTUBE_ID_RE.search((url or "").strip())
+    if not match:
         return None
+    video_id = match.group(1)
+    return f"https://img.youtube.com/vi/{video_id}/hqdefault.jpg"
+
+
+def _as_image_url(value: str) -> str | None:
+    text = (value or "").strip()
+    if not text:
+        return None
+    if _IMAGE_URL_RE.match(text):
+        return text
+    return _youtube_thumbnail(text)
+
+
+def _first_image_url(payload: Any) -> str | None:
+    """Walk media/detail JSON for a direct image URL (or YouTube thumb) when present."""
+    if isinstance(payload, str):
+        return _as_image_url(payload)
     if isinstance(payload, list):
         for item in payload:
             hit = _first_image_url(item)
@@ -91,7 +111,23 @@ def _first_image_url(payload: Any) -> str | None:
                 return hit
         return None
     if isinstance(payload, dict):
-        for key in ("image_url", "image", "icon", "portrait", "card", "url"):
+        # Prefer stills / artwork before video-derived thumbs.
+        for key in (
+            "image_url",
+            "image",
+            "icon",
+            "portrait",
+            "card",
+            "artwork",
+            "url",
+            "videos",
+            "cameos",
+            "promotion",
+            "birthday",
+            "holiday",
+        ):
+            if key not in payload:
+                continue
             hit = _first_image_url(payload.get(key))
             if hit:
                 return hit

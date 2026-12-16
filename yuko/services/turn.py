@@ -18,7 +18,11 @@ from yuko.domain.turn import OutgoingMessage, ReplyDraft, TurnRequest, TurnResul
 from yuko.domain.view import ConfirmationPrompt, Screen
 from yuko.i18n import catalog
 from yuko.integrations.anime import AnimeLookup
-from yuko.integrations.franchise import CatalogRegistry, extract_catalog_query
+from yuko.integrations.franchise import (
+    CatalogRegistry,
+    ensure_franchise_image_note,
+    extract_catalog_query,
+)
 from yuko.integrations.genshin import MATCH_KEYWORDS as GENSHIN_KEYWORDS
 from yuko.integrations.web_search import WebSearch, normalize_query
 from yuko.repositories.messages import MessageRepository
@@ -86,7 +90,7 @@ _POSTER_ASK_RE = re.compile(
     r"(?i)(?:"
     r"\bposters?\b|\bпостер(?:и|ів|а)?\b|"
     r"\bфото\b|\bфотк\w*|\bкартинк\w*|\bзображен\w*|"
-    r"\bimages?\b|\bpictures?\b|\bphotosets?\b|\bpics\b|"
+    r"\bimages?\b|\bpictures?\b|\bphotos?\b|\bphotosets?\b|\bpics\b|"
     r"\bарт\b|\bofficial art\b|\bpromo art\b|\bпромо[- ]?арт\b|"
     r"\bскрін\w*|\bscreenshots?\b"
     r")"
@@ -96,8 +100,10 @@ _POSTER_QUERY_NOISE = re.compile(
     r"\b("
     r"poster|постер|фото|фотку|фотка|фотки|картинка|картинки|картинку|зображення|"
     r"image|images|picture|pictures|photoset|pics|арт|art|скрін|скріншот|screenshot|"
-    r"скинь|надішли|покажи|show|send|me|the|a|an|of|for|please|будь\s*ласка|"
+    r"скинь|надішли|покажи|закинь|закинути|кинь|кинути|сюди|here|"
+    r"show|send|me|the|a|an|of|for|please|будь\s*ласка|"
     r"find|look|up|search|google|пошукай|погугли|знайди|"
+    r"is|are|there|any|have|got|є|"
     r"official|офіційн\w*|anime|аніме|manga|манга"
     r")\b",
     re.IGNORECASE,
@@ -299,6 +305,20 @@ def resolve_poster_title(
     if not should_send_poster(text, anime_context, title):
         return None
     return title
+
+
+def resolve_franchise_poster(
+    text: str,
+    franchise_hit: object | None,
+) -> tuple[str | None, str | None]:
+    """Attach franchise catalog media (e.g. Genshin from gsi) like anime posters."""
+    if franchise_hit is None or not wants_poster_ask(text):
+        return None, None
+    image_url = getattr(franchise_hit, "image_url", None)
+    name = getattr(franchise_hit, "name", None)
+    if not image_url or not name:
+        return None, None
+    return str(name).strip() or None, str(image_url).strip() or None
 
 
 class TurnService:
@@ -772,6 +792,14 @@ class TurnService:
             if poster_title
             else None
         )
+        # Franchise catalog media (Genshin gsi/genshin.dev) — same Telegram send_photo path.
+        if not poster_url:
+            franchise_title, franchise_url = resolve_franchise_poster(
+                state.text, state.franchise_hit
+            )
+            if franchise_url:
+                poster_title = franchise_title
+                poster_url = franchise_url
         kind = "fallback" if draft.text == catalog(state.language).FALLBACK else "reply"
         return self._result(
             state,
@@ -820,17 +848,30 @@ class TurnService:
         return extract_catalog_query(text, franchise_keywords=GENSHIN_KEYWORDS) is not None
 
     def _prefer_anime_for_poster_ask(self, state: _TurnState) -> None:
-        """Route poster/photo asks to anime_search so AniList/Jikan media can attach."""
-        if self._anime is None or not wants_poster_ask(state.text):
+        """Route poster/photo asks toward lookup that can attach media (not shopping links).
+
+        Prefer entity_lookup (franchise → anime → web) when catalogs are wired so Genshin
+        character photos attach from gsi media; plain anime_search when no catalogs.
+        Never clobber an existing entity_lookup / game_search intent.
+        """
+        if not wants_poster_ask(state.text):
             return
-        if state.intent not in {"web_search", "none", "entity_lookup"}:
+        if state.intent in {"entity_lookup", "game_search"}:
+            return
+        if state.intent not in {"web_search", "none", "anime_search"}:
             return
         # Prefer a cleaned title from the user text; web queries often add pinterest/etsy noise.
         query = extract_poster_query(state.text) or (state.query or "").strip()
         if not query:
             return
-        # Skip when the ask is clearly a franchise catalog entity (e.g. Genshin art).
+        # Skip override when the ask is clearly a franchise catalog entity (e.g. Genshin art).
         if self._catalogs and self._looks_like_game_search(state.text):
+            return
+        if self._catalogs:
+            state.intent = "entity_lookup"
+            state.query = query
+            return
+        if self._anime is None:
             return
         state.intent = "anime_search"
         state.query = query
@@ -867,13 +908,17 @@ class TurnService:
                 f"as of {today}. Say you could not confirm facts right now.]"
             )
             return
-        state.tool_context = hit.context
-        if hit.source == "franchise":
+        context = hit.context
+        if hit.source == "franchise" and hit.franchise_entry is not None:
+            context = ensure_franchise_image_note(
+                context, hit.franchise_entry, photo_ask=wants_poster_ask(state.text)
+            )
             state.franchise_hit = hit.franchise_entry
-            state.franchise_context = hit.context
+            state.franchise_context = context
         elif hit.source == "anime":
             state.anime_hit = hit.anime_hit
-            state.anime_context = hit.context
+            state.anime_context = context
+        state.tool_context = context
         # web: tool_context only
 
     async def _prefetch_franchise(self, state: _TurnState, *, today: str) -> None:
@@ -898,6 +943,9 @@ class TurnService:
             from yuko.integrations.franchise import format_entry_context
 
             block = format_entry_context(entry, source_label=entry.franchise_id, as_of=today)
+        block = ensure_franchise_image_note(
+            block, entry, photo_ask=wants_poster_ask(state.text)
+        )
         state.franchise_hit = entry
         state.tool_context = block
         state.franchise_context = block

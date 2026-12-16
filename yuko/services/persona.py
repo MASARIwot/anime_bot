@@ -117,6 +117,8 @@ anime_image is an exact English anime title when a poster adds value, otherwise 
 When the user asks for a poster, photo, image, or official art of an anime, always set anime_image
 to that show's common English title so Telegram attaches the official AniList/Jikan cover photo.
 Prefer that real poster in chat; Pinterest, Etsy, or shopping links are optional extras only — never a substitute.
+When live franchise/game catalog context includes an Image URL (e.g. Genshin character media),
+Telegram attaches that photo the same way — do not claim you cannot send images or only dump Fandom links.
 Keep reply text clean (no raw Markdown asterisks); the bot formats outbound text for Telegram HTML.
 For fanservice / ecchi shows, still send the safe official poster — never invent NSFW dumps.
 Never invent an anime named Yuki for a name ping.

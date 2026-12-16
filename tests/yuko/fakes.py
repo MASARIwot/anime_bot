@@ -162,6 +162,14 @@ class FakeGenshinCatalog:
         self.calls.append(query)
         if self.miss:
             return None
+        needle = (query or "").strip().lower()
+        name = (self.entry.name or "").strip().lower()
+        aliases = {name, "альбедо"} if name == "albedo" else {name}
+        # Avoid stealing anime poster asks (e.g. Frieren) when this fake is the default catalog.
+        if needle and not any(
+            needle == alias or needle in alias or alias in needle for alias in aliases if alias
+        ):
+            return None
         return self.entry
 
     async def get(self, kind: str, entity_id: str):
