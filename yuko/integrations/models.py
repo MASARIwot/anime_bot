@@ -4,13 +4,19 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from enum import StrEnum
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from openai import AsyncOpenAI
-from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.providers.openai import OpenAIProvider
 
 from yuko.settings import ConfigLoader
+
+# Luna (and other GPT-6 reasoning models) default to medium effort; keep Telegram turns fast.
+DEFAULT_CHAT_REASONING_EFFORT: Literal["none", "low"] = "none"
+CHAT_MODEL_SETTINGS = OpenAIChatModelSettings(
+    openai_reasoning_effort=DEFAULT_CHAT_REASONING_EFFORT
+)
 
 
 class ModelRole(StrEnum):
@@ -71,10 +77,13 @@ class ModelClient:
         if role == ModelRole.EMBEDDING and model_name is None:
             raise ValueError("embedding calls use embed(), not a chat model")
         name = self.model_name_for(role, model_name)
-        cached = self._models.get(name)
+        # Chat role gets low/none reasoning effort; classify/translate stay on cheap non-reasoning models.
+        cache_key = f"{name}:chat" if role == ModelRole.CHAT else name
+        cached = self._models.get(cache_key)
         if cached is None:
-            cached = OpenAIChatModel(name, provider=self._provider)
-            self._models[name] = cached
+            settings = CHAT_MODEL_SETTINGS if role == ModelRole.CHAT else None
+            cached = OpenAIChatModel(name, provider=self._provider, settings=settings)
+            self._models[cache_key] = cached
         return cached
 
     async def embed(

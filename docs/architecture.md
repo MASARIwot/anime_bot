@@ -26,7 +26,7 @@ Do not delete `main.py`, `agent/`, `handlers/`, `services/`, `config.py`, or `pe
 - **Application services** (`yuko/services/`) own the turn pipeline, commands, watch jobs, reports, retention.
 - **SQLAlchemy 2 async + asyncpg + Alembic** — repositories in `yuko/repositories/`; migrations in `yuko/db/migrations/`.
 - **One injected config** — `yuko.settings.ConfigLoader` (built once at startup from env). No hardcoded admin/chat IDs in the rewrite.
-- **OpenAI** — default chat model `gpt-4o-mini`; embeddings `text-embedding-3-small`. Model names are settings.
+- **OpenAI** — default chat model `gpt-6-luna` (reasoning effort `none` for Telegram latency); classify/translate default `gpt-4o-mini`; embeddings `text-embedding-3-small`. Model names are settings.
 - **Integrations** — Jikan (anime), DuckDuckGo (search), ffmpeg keyframes (video) under `yuko/integrations/`.
 
 Dependency ranges live in **`pyproject.toml`**. Docker/CI install the pinned **`requirements.txt`** (`pip-compile` output). There is no `project.toml`.
