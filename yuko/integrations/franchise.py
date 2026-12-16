@@ -6,11 +6,14 @@ Turn tooling asks the registry — it does not hard-code one API.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Sequence
 from typing import Protocol
 
 from yuko.domain.franchise import CatalogEntry
+
+logger = logging.getLogger(__name__)
 
 # Strip common vision / ask phrasing so leftover text can be a search query.
 _QUERY_NOISE = re.compile(
@@ -43,6 +46,74 @@ class FranchiseCatalog(Protocol):
     async def get(self, kind: str, entity_id: str) -> CatalogEntry | None: ...
 
     def format_context(self, entry: CatalogEntry, *, as_of: str | None = None) -> str: ...
+
+
+class FallbackFranchiseCatalog:
+    """Try franchise providers in order; move on when search/get misses or raises.
+
+    Use when one franchise has multiple hosts (working primary + fail-fast secondary).
+    Identity (franchise_id / display_name / matches / vision_hint) comes from the first provider.
+    """
+
+    def __init__(self, providers: Sequence[FranchiseCatalog]) -> None:
+        if not providers:
+            raise ValueError("FallbackFranchiseCatalog needs at least one provider")
+        self._providers = list(providers)
+
+    @property
+    def providers(self) -> tuple[FranchiseCatalog, ...]:
+        return tuple(self._providers)
+
+    @property
+    def franchise_id(self) -> str:
+        return self._providers[0].franchise_id
+
+    @property
+    def display_name(self) -> str:
+        return self._providers[0].display_name
+
+    def matches(self, text: str) -> bool:
+        return self._providers[0].matches(text)
+
+    async def search(self, query: str, *, kinds: Sequence[str] | None = None) -> CatalogEntry | None:
+        for provider in self._providers:
+            try:
+                hit = await provider.search(query, kinds=kinds)
+            except Exception as exc:
+                logger.info(
+                    "Franchise search fallback: %s failed (%s)",
+                    type(provider).__name__,
+                    type(exc).__name__,
+                )
+                continue
+            if hit is not None:
+                return hit
+        return None
+
+    async def get(self, kind: str, entity_id: str) -> CatalogEntry | None:
+        for provider in self._providers:
+            try:
+                hit = await provider.get(kind, entity_id)
+            except Exception as exc:
+                logger.info(
+                    "Franchise get fallback: %s failed (%s)",
+                    type(provider).__name__,
+                    type(exc).__name__,
+                )
+                continue
+            if hit is not None:
+                return hit
+        return None
+
+    def format_context(self, entry: CatalogEntry, *, as_of: str | None = None) -> str:
+        return self._providers[0].format_context(entry, as_of=as_of)
+
+    def vision_hint(self, *, as_of: str | None = None) -> str:
+        hint = getattr(self._providers[0], "vision_hint", None)
+        if callable(hint):
+            return hint(as_of=as_of)
+        stamp = f", {as_of}" if as_of else ""
+        return f"[User is discussing {self.display_name} while sharing media{stamp}.]"
 
 
 class CatalogRegistry:

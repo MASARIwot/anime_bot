@@ -75,6 +75,7 @@ class Settings(BaseSettings):
     import_origin_chat_id: int | None = Field(default=None, alias="IMPORT_ORIGIN_CHAT_ID")
     import_source_path: str = Field(default="data/yuko.db", alias="IMPORT_SOURCE_PATH")
     genshin_api_base: str = Field(default="https://genshin.jmp.blue", alias="GENSHIN_API_BASE")
+    gsi_fly_api_base: str = Field(default="https://gsi.fly.dev", alias="GSI_FLY_API_BASE")
     anilist_api_url: str = Field(default="https://graphql.anilist.co", alias="ANILIST_API_URL")
 
     @field_validator("bot_token", "openai_api_key", mode="before")
@@ -122,6 +123,13 @@ class Settings(BaseSettings):
     def _genshin_base(cls, value: Any) -> str:
         if value is None or (isinstance(value, str) and not value.strip()):
             return "https://genshin.jmp.blue"
+        return str(value).strip().rstrip("/")
+
+    @field_validator("gsi_fly_api_base", mode="before")
+    @classmethod
+    def _gsi_fly_base(cls, value: Any) -> str:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "https://gsi.fly.dev"
         return str(value).strip().rstrip("/")
 
     @field_validator("anilist_api_url", mode="before")
@@ -252,6 +260,10 @@ class ConfigLoader:
     @property
     def genshin_api_base(self) -> str:
         return self._settings.genshin_api_base
+
+    @property
+    def gsi_fly_api_base(self) -> str:
+        return self._settings.gsi_fly_api_base
 
     @property
     def anilist_api_url(self) -> str:

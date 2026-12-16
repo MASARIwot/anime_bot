@@ -77,14 +77,18 @@ def test_sqlite_url_is_rejected() -> None:
 def test_franchise_and_anilist_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     _base_env(monkeypatch)
     monkeypatch.delenv("GENSHIN_API_BASE", raising=False)
+    monkeypatch.delenv("GSI_FLY_API_BASE", raising=False)
     monkeypatch.delenv("ANILIST_API_URL", raising=False)
     config = ConfigLoader.from_environment(_env_file=None)
     assert config.genshin_api_base == "https://genshin.jmp.blue"
+    assert config.gsi_fly_api_base == "https://gsi.fly.dev"
     assert config.anilist_api_url == "https://graphql.anilist.co"
     monkeypatch.setenv("GENSHIN_API_BASE", "https://genshin.example/")
+    monkeypatch.setenv("GSI_FLY_API_BASE", "https://gsi.example/")
     monkeypatch.setenv("ANILIST_API_URL", "https://anilist.example/graphql/")
     config = ConfigLoader.from_environment(_env_file=None)
     assert config.genshin_api_base == "https://genshin.example"
+    assert config.gsi_fly_api_base == "https://gsi.example"
     assert config.anilist_api_url == "https://anilist.example/graphql"
 
 
