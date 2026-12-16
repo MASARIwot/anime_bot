@@ -31,12 +31,19 @@ class AppConfig:
     random_reply_chance: float
 
 
+# Legacy flat map — prefer yuko/data/stickers.json for the rewrite.
+# file_ids below are TEST-bot scoped (Yuko_chan); refresh per bot if needed.
 _STICKERS = {
-    "greeting": "BQADAgADjAgAAgP7RwJ0HApK033ZMQI",
-    "sad": "BQADAgADiggAAgP7RwISczJpa9hUMAI",
-    "shy": "BQADAgADjggAAgP7RwL4PBpeqRsWGwI",
-    "scared": "BQADAgADjQcAAgP7RwJ1CBW45lNNHAI",
-    "kso": "BQADAgADkAgAAgP7RwJM4vHYO_YI4QI",
+    "greeting": "CAACAgIAAxUAAWsjIbpjmLsAARdKk07pHSj-w-XOYwACHTAAAv8z0EvQRZDqqozymj0E",
+    "sad": "CAACAgIAAxUAAWsjIbon7qfEsnLzTWowODnit1n-AAKKCAACA_tHAhJzMmlr2FQwPQQ",
+    "shy": "CAACAgIAAxkDAAICIGsi9_KnkhVUks5myD6UF2eXeZg2AAKOCAACA_tHAvg8Gl6pGxYbPQQ",
+    "scared": "CAACAgIAAxUAAWsjIbqv0_XcZ0TqI76rDOgUIgtYAAK6QAACkKoJSdXO0KWIrOIFPQQ",
+    "kso": "CAACAgIAAxUAAWsjIbpOJ1u5zs_w2S-Ui2CVX79KAAKQCAACA_tHAkzi8dg79gjhPQQ",
+    "happy": "CAACAgIAAxkDAAICFmsi98zyrrW7Tb3OjMj-02v3cnVZAAKMCAACA_tHAnQcCkrTfdkxPQQ",
+    "celebrate": "CAACAgIAAxUAAWsjIbpWUsphvIwnNDNy88FzS6ZDAALqPwACXLYJS1Prdf4Y-Yk8PQQ",
+    "tease": "CAACAgIAAxUAAWsjIborJVJvPpdtQ_kfyOi1j46QAAJ8MAAC7eW4S4fWirSigAcGPQQ",
+    "warn-light": "CAACAgIAAxUAAWsjIbqLMt6bNrb_d0n0RWzNOFIxAAKsNAACqUppSUDOBYe9nw8BPQQ",
+    "confused": "CAACAgIAAxUAAWsjIbrwT6pv277DZ7ZWmQekE7j3AALyCAACA_tHArjE4OwLz-jdPQQ",
 }
 
 

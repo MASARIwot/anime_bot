@@ -488,7 +488,9 @@ class TurnService:
             return None
         name = state.request.display_name or state.request.username or ""
         text = nudge_text(state.language, name)
-        mood = NUDGE_STICKER_MOOD if NUDGE_STICKER_MOOD in self._stickers.moods() else "kso"
+        mood = self._stickers.pick_cafe_mod_mood(NUDGE_STICKER_MOOD) or (
+            NUDGE_STICKER_MOOD if NUDGE_STICKER_MOOD in self._stickers.moods() else "shy"
+        )
         file_id = self._stickers.file_id_for(mood)
         return self._result(
             state,

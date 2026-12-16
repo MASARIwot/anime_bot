@@ -1,15 +1,237 @@
 {
-  "default_pack": "yuko-default",
+  "default_pack": "yuko-chan",
+  "telegram_set": "Yuko_chan",
   "packs": [
     {
-      "name": "yuko-default",
+      "name": "yuko-chan",
+      "telegram_set": "Yuko_chan",
       "stickers": [
-        {"mood": "greeting", "file_id": "BQADAgADjAgAAgP7RwJ0HApK033ZMQI"},
-        {"mood": "sad", "file_id": "BQADAgADiggAAgP7RwISczJpa9hUMAI"},
-        {"mood": "shy", "file_id": "BQADAgADjggAAgP7RwL4PBpeqRsWGwI"},
-        {"mood": "scared", "file_id": "BQADAgADjQcAAgP7RwJ1CBW45lNNHAI"},
-        {"mood": "kso", "file_id": "BQADAgADkAgAAgP7RwJM4vHYO_YI4QI"}
+        {
+          "mood": "celebrate",
+          "file_id": "CAACAgIAAxUAAWsjIbpWUsphvIwnNDNy88FzS6ZDAALqPwACXLYJS1Prdf4Y-Yk8PQQ",
+          "file_unique_id": "AgAD6j8AAly2CUs",
+          "emoji": "🥳",
+          "guide": "task done, good news, /idea win"
+        },
+        {
+          "mood": "karaoke",
+          "file_id": "CAACAgIAAxUAAWsjIbroUIuH8ff64Joc4oq_Y7KJAAITPAACegj5SUpsWnQoNA4sPQQ",
+          "file_unique_id": "AgADEzwAAnoI-Uk",
+          "emoji": "🎤",
+          "guide": "music/OP/ED talk, співай, fun hype energy"
+        },
+        {
+          "mood": "soft-smile",
+          "file_id": "CAACAgIAAxUAAWsjIbrVoTDmUymRh6Hi2sihnkojAAIySgACY9yASQTXIZLN_eZ0PQQ",
+          "file_unique_id": "AgADMkoAAmPcgEk",
+          "emoji": "☺️",
+          "guide": "warm ack, thanks, soft hello (prefer over bare text)"
+        },
+        {
+          "mood": "scared",
+          "file_id": "CAACAgIAAxUAAWsjIbqv0_XcZ0TqI76rDOgUIgtYAAK6QAACkKoJSdXO0KWIrOIFPQQ",
+          "file_unique_id": "AgADukAAApCqCUk",
+          "emoji": "😱",
+          "guide": "hard mod scare energy, unexpected fail"
+        },
+        {
+          "mood": "angel",
+          "file_id": "CAACAgIAAxUAAWsjIbrF1FfsA3VZ_ASVPfYQwWL5AAKpSAACSLD4SDjhbw9Lh-bXPQQ",
+          "file_unique_id": "AgADqUgAAkiw-Eg",
+          "emoji": "🪽",
+          "guide": "gentle DM comfort, soft apology"
+        },
+        {
+          "mood": "warn-light",
+          "file_id": "CAACAgIAAxUAAWsjIbqLMt6bNrb_d0n0RWzNOFIxAAKsNAACqUppSUDOBYe9nw8BPQQ",
+          "file_unique_id": "AgADrDQAAqlKaUk",
+          "emoji": "😠",
+          "guide": "light café frown / not-cool nudge (milder than kso)"
+        },
+        {
+          "mood": "cold",
+          "file_id": "CAACAgIAAxUAAWsjIbrn7ecjqhcnwqDWMst2BL_UAAJ9NQACit5RSY68MWIGQmQ6PQQ",
+          "file_unique_id": "AgADfTUAAoreUUk",
+          "emoji": "🥶",
+          "guide": "awkward silence, brrr jokes, failed fetch deadpan"
+        },
+        {
+          "mood": "food",
+          "file_id": "CAACAgIAAxUAAWsjIbpb-G1JB5quDOspzareFBn4AALONQAC5jSZSKP4kJEo6lXAPQQ",
+          "file_unique_id": "AgADzjUAAuY0mUg",
+          "emoji": "🍣",
+          "guide": "food anime, що поїсти, café menu chat"
+        },
+        {
+          "mood": "greeting",
+          "file_id": "CAACAgIAAxUAAWsjIbpjmLsAARdKk07pHSj-w-XOYwACHTAAAv8z0EvQRZDqqozymj0E",
+          "file_unique_id": "AgADHTAAAv8z0Es",
+          "emoji": "👋",
+          "guide": "/start, join, first hello"
+        },
+        {
+          "mood": "tease",
+          "file_id": "CAACAgIAAxUAAWsjIborJVJvPpdtQ_kfyOi1j46QAAJ8MAAC7eW4S4fWirSigAcGPQQ",
+          "file_unique_id": "AgADfDAAAu3luEs",
+          "emoji": "🍡",
+          "guide": "light tease, sweets talk, playful ribbing"
+        },
+        {
+          "mood": "snack",
+          "file_id": "CAACAgIAAxUAAWsjIbq8HO2RZt-bxSSoQRnPMVlPAAL3CAACA_tHAgck3_jbtvWZPQQ",
+          "file_unique_id": "AgAD9wgAAgP7RwI",
+          "emoji": "🍙",
+          "guide": "casual snack energy, chill group banter"
+        },
+        {
+          "mood": "sad",
+          "file_id": "CAACAgIAAxUAAWsjIbon7qfEsnLzTWowODnit1n-AAKKCAACA_tHAhJzMmlr2FQwPQQ",
+          "file_unique_id": "AgADiggAAgP7RwI",
+          "emoji": "😭",
+          "guide": "sad news, soft fail empathy"
+        },
+        {
+          "mood": "happy",
+          "file_id": "CAACAgIAAxkDAAICFmsi98zyrrW7Tb3OjMj-02v3cnVZAAKMCAACA_tHAnQcCkrTfdkxPQQ",
+          "file_unique_id": "AgADjAgAAgP7RwI",
+          "emoji": "😃",
+          "guide": "enthusiastic yes, hyped recommendation"
+        },
+        {
+          "mood": "seasonal",
+          "file_id": "CAACAgIAAxUAAWsjIbqaEhE8ZXiWtcVPs9o46ZLEAAL6CAACA_tHAnKjGUkM-E4MPQQ",
+          "file_unique_id": "AgAD-ggAAgP7RwI",
+          "emoji": "🎃",
+          "guide": "spooky/halloween, dark comedy"
+        },
+        {
+          "mood": "shy",
+          "file_id": "CAACAgIAAxkDAAICIGsi9_KnkhVUks5myD6UF2eXeZg2AAKOCAACA_tHAvg8Gl6pGxYbPQQ",
+          "file_unique_id": "AgADjggAAgP7RwI",
+          "emoji": "☺️",
+          "guide": "café soft banter blush, /idea shy path"
+        },
+        {
+          "mood": "kso",
+          "file_id": "CAACAgIAAxUAAWsjIbpOJ1u5zs_w2S-Ui2CVX79KAAKQCAACA_tHAkzi8dg79gjhPQQ",
+          "file_unique_id": "AgADkAgAAgP7RwI",
+          "emoji": "😡",
+          "guide": "hard abuse response, playful outrage (sparingly)"
+        },
+        {
+          "mood": "gift",
+          "file_id": "CAACAgIAAxUAAWsjIbo2EGdVAlN_qQEF5jzI4xvlAAL5CAACA_tHAqYdjG_3R0kAAT0E",
+          "file_unique_id": "AgAD-QgAAgP7RwI",
+          "emoji": "🎁",
+          "guide": "surprise tip, sticker gift moment"
+        },
+        {
+          "mood": "wow",
+          "file_id": "CAACAgIAAxUAAWsjIbqDrzWB5jmT-CuiFR1loNFEAAKzCAACA_tHAuvDUCZvgGdmPQQ",
+          "file_unique_id": "AgADswgAAgP7RwI",
+          "emoji": "😮",
+          "guide": "cool fact, poster landed"
+        },
+        {
+          "mood": "kiss",
+          "file_id": "CAACAgIAAxUAAWsjIbq6q8bqv4l73nn-2Xb5S0AMAALrCAACA_tHAo8AAVOoTZZOez0E",
+          "file_unique_id": "AgAD6wgAAgP7RwI",
+          "emoji": "😘",
+          "guide": "DM affection, mild flirty PG-13"
+        },
+        {
+          "mood": "pity",
+          "file_id": "CAACAgIAAxUAAWsjIbp2pGxkXgcdwgWawo1EDR7-AALtCAACA_tHAgT_3imtsfYkPQQ",
+          "file_unique_id": "AgAD7QgAAgP7RwI",
+          "emoji": "😿",
+          "guide": "soft pity, ой"
+        },
+        {
+          "mood": "music",
+          "file_id": "CAACAgIAAxUAAWsjIbpPz8UQ0-dip7FzvLdP2TATAALuCAACA_tHAi_MY7DCcRUFPQQ",
+          "file_unique_id": "AgAD7ggAAgP7RwI",
+          "emoji": "🎶",
+          "guide": "OST / song recommendations"
+        },
+        {
+          "mood": "panic",
+          "file_id": "CAACAgIAAxUAAWsjIbrzX_JIiPEWqfdTTqxvd9o6AAKNBwACA_tHAnUIFbjmU00cPQQ",
+          "file_unique_id": "AgADjQcAAgP7RwI",
+          "emoji": "😱",
+          "guide": "oops, rate-limit, упс"
+        },
+        {
+          "mood": "love",
+          "file_id": "CAACAgIAAxUAAWsjIbonmUiu0Foi6lnLSU9uN9_AAALvCAACA_tHAixf7sK7Um39PQQ",
+          "file_unique_id": "AgAD7wgAAgP7RwI",
+          "emoji": "❤",
+          "guide": "favorite anime confirm, heartfelt thanks"
+        },
+        {
+          "mood": "shocked",
+          "file_id": "CAACAgIAAxUAAWsjIbpaAAHG3jZInGlJGjAe9OFc6QAC8AgAAgP7RwLN43su7y0ecT0E",
+          "file_unique_id": "AgAD8AgAAgP7RwI",
+          "emoji": "😲",
+          "guide": "plot twist, spoiler-adjacent surprise"
+        },
+        {
+          "mood": "craving",
+          "file_id": "CAACAgIAAxUAAWsjIboxC2n2UjoGdr9hBYq5Fv6JAAL0CAACA_tHAkAFyFiumWPhPQQ",
+          "file_unique_id": "AgAD9AgAAgP7RwI",
+          "emoji": "🤤",
+          "guide": "food wars / thirst-for-ep (keep PG-13)"
+        },
+        {
+          "mood": "confused",
+          "file_id": "CAACAgIAAxUAAWsjIbrwT6pv277DZ7ZWmQekE7j3AALyCAACA_tHArjE4OwLz-jdPQQ",
+          "file_unique_id": "AgAD8ggAAgP7RwI",
+          "emoji": "😕",
+          "guide": "clarify name, ambiguous lookup"
+        },
+        {
+          "mood": "think",
+          "alias": "confused",
+          "emoji": "🤔",
+          "guide": "alias of confused — pondering / unclear ask"
+        },
+        {
+          "mood": "kiss-alt",
+          "file_id": "CAACAgIAAxUAAWsjIbr6_DyGO38Fvz5TNAq5-uw-AALzCAACA_tHAvnqz0ia8RrAPQQ",
+          "file_unique_id": "AgAD8wgAAgP7RwI",
+          "emoji": "😘",
+          "guide": "rotate with kiss for DM affection"
+        },
+        {
+          "mood": "sword",
+          "file_id": "CAACAgIAAxUAAWsjIbqOYoX7TBwAAay6Lkndp485ywAC9ggAAgP7RwJYyIoqHmr7yT0E",
+          "file_unique_id": "AgAD9ggAAgP7RwI",
+          "emoji": "🗡",
+          "guide": "action/shonen hype, б’ємось"
+        },
+        {
+          "mood": "clown",
+          "file_id": "CAACAgIAAxUAAWsjIbrYaAwxG5g6hM9Dx5A1A2P7AAL7CAACA_tHAi9mBqBsQ_giPQQ",
+          "file_unique_id": "AgAD-wgAAgP7RwI",
+          "emoji": "🤡",
+          "guide": "self-roast, silly fail, я клоун"
+        }
       ]
     }
-  ]
+  ],
+  "events": {
+    "nudge": "warn-light",
+    "idea": "shy",
+    "idea_win": "celebrate",
+    "start": "greeting",
+    "opt_in": "soft-smile",
+    "ack": "soft-smile"
+  },
+  "cafe_mod_moods": ["shy", "warn-light", "scared"],
+  "resolve_notes": {
+    "telegram_set": "Yuko_chan",
+    "add_url": "https://t.me/addstickers/Yuko_chan",
+    "file_ids_bot": "TEST bot getStickerSet dump; refresh for other bots via python -m yuko.tools.resolve_stickers",
+    "match": "prefer file_unique_id, then emoji",
+    "pack_count": 29
+  }
 }

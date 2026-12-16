@@ -72,7 +72,12 @@ class PersonaBuilder:
                 "Mild fanservice and official promo art are fine. Refuse extreme porn / explicit sexual content. "
                 "Stay within Telegram rules."
             )
-        moods = ", ".join(self._stickers.moods()) or "none"
+        guide = self._stickers.mood_guide()
+        if guide:
+            mood_lines = [f'  "{mood}" — {guide[mood]}' for mood in self._stickers.moods() if mood in guide]
+            moods = "\n".join(mood_lines) if mood_lines else ", ".join(self._stickers.moods()) or "none"
+        else:
+            moods = ", ".join(self._stickers.moods()) or "none"
         menu_lines = []
         for item in await self._menu.list_all():
             menu_lines.append(f"{item.name} ({item.section}): {item.description} — {item.price} UAH")
@@ -107,8 +112,10 @@ Never treat the bot name Yuko, Юко, Yoko, or youko as an anime title.
 If live context is missing, do not invent facts.
 Today is {today}.
 
-Sticker moods you may use, otherwise null: {moods}.
-Use a sticker only when the emotion genuinely fits.
+Sticker moods you may use, otherwise null:
+{moods}
+Use a sticker only when the emotion genuinely fits. Rare stickers hit harder — never on every reply.
+In groups keep stickers light; café moderation stickers are handled separately (shy / warn-light / scared only).
 
 Remember candidates are a list of key, value, and sensitivity ordinary, sensitive, or uncertain.
 Set them only when the user shares something worth keeping.

@@ -24,7 +24,7 @@ _morph = pymorphy3.MorphAnalyzer(lang="uk")
 _WORD_RE = re.compile(r"\b[а-яіїєґa-z]+\b", re.UNICODE)
 NUDGE_COOLDOWN = timedelta(minutes=30)
 # Playful scolding sticker for café nudges (must exist in stickers.json).
-NUDGE_STICKER_MOOD = "shy"
+NUDGE_STICKER_MOOD = "warn-light"
 
 # Group flood → Support alert (process-local; same shape as nudge cooldown).
 FLOOD_THRESHOLD = 5
