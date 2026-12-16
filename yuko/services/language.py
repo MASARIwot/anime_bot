@@ -23,13 +23,19 @@ def detect_language(text: str) -> str | None:
     return None
 
 
+def _is_slash_command(text: str) -> bool:
+    """True for Telegram slash commands (Latin by convention, not conversation)."""
+    return (text or "").lstrip().startswith("/")
+
+
 def choose_language(
     text: str,
     *,
     preferred: str | None = None,
     language_code: str | None = None,
 ) -> str:
-    detected = detect_language(text)
+    # Slash commands like /tasks are Latin tokens; do not let them override UI language.
+    detected = None if _is_slash_command(text) else detect_language(text)
     if detected:
         return detected
     if preferred in {"uk", "en"}:
