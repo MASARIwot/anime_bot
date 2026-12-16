@@ -84,7 +84,7 @@ class CallbackService:
                 actor_id,
                 str(action.payload.get("language") or "") or None,
                 language_code,
-                prefer_payload=action.kind == "menu_action",
+                prefer_payload=action.kind in {"menu_action", "pick", "news_action"},
             )
         strings = catalog(language)
         if action is None:
@@ -159,12 +159,20 @@ class CallbackService:
         where_chat = chat_id if chat_id is not None else action.chat_id
         where_thread = thread_id if thread_id else action.thread_id
         if action.kind == "pick" and verb == "pick" and self._picker is not None:
+            pick_language = str(action.payload.get("language") or language)
+            if pick_language not in {"uk", "en"}:
+                pick_language = language
             return await self._picker.choose(
                 action.payload,
-                language=language,
+                language=pick_language,
                 user_id=actor_id,
                 chat_id=where_chat,
                 thread_id=where_thread,
+            )
+        if action.kind == "news_action" and verb == "open" and self._picker is not None:
+            news_language = str(action.payload.get("language") or language)
+            return await self._picker.open(
+                action.payload | {"language": news_language}, where_chat, where_thread
             )
         if action.kind == "menu_action" and verb == "open" and self._menu is not None:
             menu_language = str(action.payload.get("language") or language)
