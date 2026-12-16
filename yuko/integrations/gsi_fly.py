@@ -18,6 +18,7 @@ from urllib.parse import quote
 import aiohttp
 
 from yuko.domain.franchise import CatalogEntry
+from yuko.integrations.catalog_names import CatalogNameResolver, default_genshin_name_resolver, title_case_latin
 from yuko.integrations.franchise import format_entry_context
 from yuko.integrations.genshin import DISPLAY_NAME, FRANCHISE_ID, MATCH_KEYWORDS
 
@@ -65,21 +66,11 @@ def _pretty_rarity(value: Any) -> str:
 
 def _title_case_name(query: str) -> str:
     """gsi search is case-sensitive; 'hu tao' must become 'Hu Tao'."""
-    cleaned = (query or "").replace("-", " ").replace("_", " ")
-    parts = [part for part in cleaned.split() if part]
-    return " ".join(part[:1].upper() + part[1:] if part else "" for part in parts)
+    return title_case_latin(query)
 
 
-def _name_candidates(query: str) -> list[str]:
-    raw = (query or "").strip()
-    if not raw:
-        return []
-    titled = _title_case_name(raw)
-    candidates: list[str] = []
-    for candidate in (raw, titled):
-        if candidate and candidate not in candidates:
-            candidates.append(candidate)
-    return candidates
+def _name_candidates(query: str, resolver: CatalogNameResolver) -> list[str]:
+    return list(resolver.candidates(query))
 
 
 def _compact_name(value: str) -> str:
@@ -121,11 +112,13 @@ class GsiFlyClient:
         timeout: aiohttp.ClientTimeout | None = None,
         max_attempts: int = _MAX_ATTEMPTS,
         retry_delay: float = _RETRY_DELAY_SECONDS,
+        name_resolver: CatalogNameResolver | None = None,
     ) -> None:
         self._base = (base_url or DEFAULT_GSI_FLY_BASE).rstrip("/")
         self._timeout = timeout or _REQUEST_TIMEOUT
         self._max_attempts = max(1, max_attempts)
         self._retry_delay = max(0.0, retry_delay)
+        self._names = name_resolver or default_genshin_name_resolver()
         self._index_cache: tuple[datetime, list[dict[str, Any]]] | None = None
         self._entry_cache: dict[str, tuple[datetime, CatalogEntry]] = {}
         self._last_transport_error = False
@@ -162,11 +155,12 @@ class GsiFlyClient:
         if needle.isdigit():
             return await self.get("characters", needle)
 
-        for candidate in _name_candidates(needle):
+        candidates = _name_candidates(needle, self._names)
+        for candidate in candidates:
             results = await self._search_by_name(candidate)
             if self._last_transport_error and not results:
                 return None
-            match = _best_search_hit(needle, results)
+            match = _best_search_hit(candidate, results) or _best_search_hit(needle, results)
             if match is not None:
                 entity_id = str(match.get("id") or "").strip()
                 if entity_id:
@@ -176,11 +170,12 @@ class GsiFlyClient:
         index = await self._list_characters()
         if self._last_transport_error and not index:
             return None
-        match = _best_search_hit(needle, index)
-        if match is not None:
-            entity_id = str(match.get("id") or "").strip()
-            if entity_id:
-                return await self.get("characters", entity_id)
+        for candidate in candidates:
+            match = _best_search_hit(candidate, index)
+            if match is not None:
+                entity_id = str(match.get("id") or "").strip()
+                if entity_id:
+                    return await self.get("characters", entity_id)
         return None
 
     async def get(self, kind: str, entity_id: str) -> CatalogEntry | None:
