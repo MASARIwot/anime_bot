@@ -34,7 +34,12 @@ from yuko.services.entity_lookup import (
 from yuko.services.gate import ReplyClock, decide
 from yuko.services.language import choose_language
 from yuko.services.memory import MemoryService
-from yuko.services.moderation import NudgeCooldown, matches_blocklist, nudge_text
+from yuko.services.moderation import (
+    NUDGE_STICKER_MOOD,
+    NudgeCooldown,
+    nudge_text,
+    should_auto_nudge,
+)
 from yuko.services.persona import PersonaBuilder
 from yuko.services.privacy import PrivacyService
 from yuko.services.recall import RecallService
@@ -442,17 +447,26 @@ class TurnService:
     async def moderate(self, state: _TurnState) -> TurnResult | None:
         state.steps.append("moderate")
         keywords = [item.keyword for item in await self._moderation.list_keywords()]
-        if not matches_blocklist(state.text, keywords):
+        # Soft café banter skips auto-nudge; hard abuse / staff terms still fire.
+        if not should_auto_nudge(state.text, keywords):
             return None
         if not self._nudges.allow(state.request.user_id):
             return None
         name = state.request.display_name or state.request.username or ""
         text = nudge_text(state.language, name)
+        mood = NUDGE_STICKER_MOOD if NUDGE_STICKER_MOOD in self._stickers.moods() else "kso"
+        file_id = self._stickers.file_id_for(mood)
         return self._result(
             state,
             "nudge",
-            (OutgoingMessage(text=text, sticker_mood="kso"),),
-            sticker_mood="kso",
+            (
+                OutgoingMessage(
+                    text=text,
+                    sticker_mood=mood,
+                    sticker_file_id=file_id,
+                ),
+            ),
+            sticker_mood=mood,
         )
 
     async def check_privacy(self, state: _TurnState) -> TurnResult | None:

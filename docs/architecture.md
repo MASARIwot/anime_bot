@@ -6,6 +6,7 @@ Short map for humans and coding agents. Prefer this file over older planning not
 
 - **Yuko** is a multi-chat anime café Telegram bot (Ukrainian + English).
 - Milder persona in groups, freer in DMs; public tone roughly PG-13 unless the user steers it.
+- Café voice stays light and funny (sometimes flirty); public auto-moderation is rare — hard line for spam/abuse/bots only.
 - Durable state is **chat-scoped** (personal state is chat + user).
 - Postgres is the production store for the rewrite. The legacy SQLite bot (`main.py`) remains until cutover.
 

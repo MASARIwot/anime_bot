@@ -2,7 +2,78 @@
 
 Copied from the current bot's default lemmas and phrases so a new database
 starts with the same moderation vocabulary.
+
+Soft seed words stay available for staff tools / reports, but public auto-nudges
+skip them so café moderation stays light (see ``SOFT_SEED_KEYWORDS``).
 """
+
+# Mild banter / filler / ribbing — do not auto-nudge in the café.
+SOFT_SEED_KEYWORDS: frozenset[str] = frozenset(
+    keyword.lower()
+    for keyword in (
+        "idiot",
+        "stupid",
+        "hate",
+        "kill",
+        "trash",
+        "moron",
+        "dumbass",
+        "loser",
+        "freak",
+        "pathetic",
+        "worthless",
+        "garbage",
+        "clown",
+        "imbecile",
+        "ugly",
+        "disgusting",
+        "блять",
+        "тупий",
+        "дурень",
+        "дура",
+        "дурепа",
+        "дурило",
+        "дурник",
+        "ідіот",
+        "ідіотка",
+        "ідіотський",
+        "кретин",
+        "кретинка",
+        "придурок",
+        "придурка",
+        "придуркуватий",
+        "телепень",
+        "бовдур",
+        "осел",
+        "ослиця",
+        "лошара",
+        "лох",
+        "лохиня",
+        "невдаха",
+        "лузер",
+        "нікчема",
+        "нікчемний",
+        "довбень",
+        "погань",
+        "свиня",
+        "тварюка",
+        "тварина",
+        "скотина",
+        "скот",
+        "мотлох",
+        "сміття",
+        "здохнути",
+        "shut up",
+        "заткни пащу",
+        "стули пельку",
+        "закрий рота",
+        "заткнись",
+        "заткнися",
+        "відвали",
+        "іди до біса",
+        "іди на хрін",
+    )
+)
 
 DEFAULT_BLOCKLIST: tuple[str, ...] = tuple(
     keyword.lower()

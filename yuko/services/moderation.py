@@ -1,4 +1,9 @@
-"""Lemma and phrase blocklist matching, with a per-user nudge cooldown."""
+"""Lemma and phrase blocklist matching, with a per-user nudge cooldown.
+
+Café policy: public auto-nudges stay rare and light. Soft seed insults are
+skipped so banter is not overwhelming; hard abuse / threats still nudge.
+Staff-added keywords always count for auto-nudge.
+"""
 
 from __future__ import annotations
 
@@ -7,11 +12,14 @@ from datetime import datetime, timedelta
 
 import pymorphy3
 
+from yuko.db.blocklist_seed import SOFT_SEED_KEYWORDS
 from yuko.i18n import catalog
 
 _morph = pymorphy3.MorphAnalyzer(lang="uk")
 _WORD_RE = re.compile(r"\b[а-яіїєґa-z]+\b", re.UNICODE)
 NUDGE_COOLDOWN = timedelta(minutes=30)
+# Playful scolding sticker for café nudges (must exist in stickers.json).
+NUDGE_STICKER_MOOD = "shy"
 
 
 def _lemma(word: str) -> str:
@@ -59,6 +67,20 @@ def matches_blocklist(text: str, keywords: list[str]) -> bool:
     return bool(words & lemmas)
 
 
+def auto_nudge_keywords(keywords: list[str]) -> list[str]:
+    """Keywords that may trigger a public café nudge.
+
+    Soft seed banter is filtered out. Anything staff added (not in the soft
+    seed set) still nudges, including hard abuse terms from the default seed.
+    """
+    return [item for item in keywords if item.strip().lower() not in SOFT_SEED_KEYWORDS]
+
+
+def should_auto_nudge(text: str, keywords: list[str]) -> bool:
+    """True only for hard abuse / threats / staff-added terms — not mild ribbing."""
+    return matches_blocklist(text, auto_nudge_keywords(keywords))
+
+
 class NudgeCooldown:
     """Nudge cooldowns stay in process memory for one instance."""
 
@@ -76,5 +98,5 @@ class NudgeCooldown:
 
 
 def nudge_text(language: str, name: str) -> str:
-    safe = name.strip() or "ти"
+    safe = name.strip() or ("you" if language == "en" else "ти")
     return catalog(language).NUDGE.format(name=safe)
