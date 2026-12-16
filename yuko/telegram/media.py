@@ -25,6 +25,33 @@ class PreparedMedia:
     frames: tuple[bytes, ...] = ()
 
 
+class RecentMediaCache:
+    """In-process nearby photo/video bytes per chat (reply_to miss → still vision)."""
+
+    def __init__(self) -> None:
+        self._by_chat: dict[int, PreparedMedia] = {}
+
+    def remember(self, chat_id: int, prepared: PreparedMedia) -> None:
+        if prepared.kind in {"photo", "video", "animation"} and (
+            prepared.data or prepared.frames
+        ):
+            self._by_chat[chat_id] = prepared
+
+    def get(self, chat_id: int) -> PreparedMedia | None:
+        return self._by_chat.get(chat_id)
+
+    def clear(self) -> None:
+        self._by_chat.clear()
+
+
+# Process-local: follow-ups like "на фото ти" after a prior photo turn.
+_RECENT_MEDIA = RecentMediaCache()
+
+
+def recent_media_cache() -> RecentMediaCache:
+    return _RECENT_MEDIA
+
+
 def _is_image_document(source: Any | None) -> bool:
     if source is None:
         return False

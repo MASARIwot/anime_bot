@@ -19,4 +19,10 @@ def reset_runtime_state():
     runtime_state._last_sticker.clear()
     runtime_state._last_reply.clear()
     runtime_state._bot_messages.clear()
+    try:
+        from yuko.telegram.media import recent_media_cache
+
+        recent_media_cache().clear()
+    except Exception:
+        pass
     yield

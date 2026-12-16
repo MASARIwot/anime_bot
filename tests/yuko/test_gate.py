@@ -3,7 +3,13 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from yuko.domain.turn import Mention, TurnRequest
-from yuko.services.gate import ReplyClock, decide
+from yuko.services.gate import (
+    ReplyClock,
+    decide,
+    is_moderation_tag_request,
+    looks_like_clear_report,
+    reply_has_visual_media,
+)
 from yuko.services.moderation import matches_blocklist
 from yuko.services.stickers import StickerCatalog
 from yuko.telegram.presenters.escaping import escape_html, prepared_text
@@ -89,6 +95,33 @@ def test_reply_to_bot_uses_stored_snippet() -> None:
 def test_reply_to_another_person_stays_closed_without_other_triggers() -> None:
     decision = decide(_request(text="згоден", reply_to_message_id=12, reply_to_user_id=3))
     assert decision.should_reply is False
+
+
+def test_photo_tag_skips_support_unless_clear_report() -> None:
+    photo = _request(
+        text="Юко це ти",
+        reply_to_message_id=44,
+        reply_to_user_id=8,
+        media_kind="photo",
+        media_bytes=b"x",
+        reply_text="[photo]",
+    )
+    assert reply_has_visual_media(photo) is True
+    assert is_moderation_tag_request(photo) is False
+    assert looks_like_clear_report("Юко це спам на фото") is True
+    assert looks_like_clear_report("Юко це ти") is False
+    assert (
+        is_moderation_tag_request(
+            _request(
+                text="Юко заблокуй це",
+                reply_to_message_id=44,
+                reply_to_user_id=8,
+                media_kind="photo",
+                reply_text="[photo]",
+            )
+        )
+        is True
+    )
 
 
 def test_blocklist_matches_lemma_and_phrase() -> None:

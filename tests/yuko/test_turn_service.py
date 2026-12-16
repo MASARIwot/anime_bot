@@ -11,6 +11,7 @@ from yuko.repositories.facts import PostgresFactRepository
 from yuko.repositories.messages import PostgresMessageRepository
 from yuko.repositories.pending_actions import PostgresPendingActionRepository
 from yuko.repositories.users import PostgresUserRepository
+from yuko.services.turn import looks_like_repeat_nudge, replies_are_near_duplicates
 
 
 @pytest.mark.asyncio
@@ -157,6 +158,48 @@ async def test_watch_intent_leaves_the_chat_reply_path(sessions) -> None:
     assert result.kind == "reply"
     assert reply.calls == 0
     assert "present" not in result.steps
+
+
+def test_repeat_nudge_and_near_duplicate_helpers() -> None:
+    assert looks_like_repeat_nudge("Так подивися")
+    assert looks_like_repeat_nudge("Юко так подивися")
+    assert looks_like_repeat_nudge("look again")
+    assert not looks_like_repeat_nudge("Юко яке аніме я просив?")
+    assert replies_are_near_duplicates(
+        "Ти просив ARIA The ANIMATION — легке й затишне.",
+        "Ти просив ARIA The ANIMATION — легке і затишне!",
+    )
+    assert not replies_are_near_duplicates("Матча?", "ARIA The ANIMATION")
+
+
+@pytest.mark.asyncio
+async def test_followup_nudge_does_not_resend_same_anime_answer(sessions) -> None:
+    """Live TEST: «яке аніме я просив» then «так подивися» must not duplicate ARIA."""
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Олександр")
+    aria = "Ти просив ARIA The ANIMATION — легке кафешне аніме."
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        reply=FakeReply(ReplyDraft(text=aria, language="uk")),
+    )
+    first = await turns.handle(
+        turn(chat_type="private", chat_id=7, user_id=7, text="Юко яке аніме я просив?")
+    )
+    assert first.kind == "reply"
+    assert first.messages[0].text == aria
+    second = await turns.handle(
+        turn(
+            chat_type="private",
+            chat_id=7,
+            user_id=7,
+            text="Так подивися",
+            telegram_message_id=11,
+        )
+    )
+    assert second.kind == "reply"
+    assert second.messages[0].text != aria
+    assert "dedupe_reply" in second.steps
+    assert "щойно" in second.messages[0].text.lower()
 
 
 @pytest.mark.asyncio

@@ -15,11 +15,11 @@ from yuko.services.memory import MemoryService
 from yuko.services.privacy import PrivacyService
 from yuko.services.reports import ReportService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
-from yuko.services.turn import TurnService
+from yuko.services.turn import TurnService, wants_nearby_media
 from yuko.telegram.context import BotIdentity, apply_prepared_media, command_target, turn_request_from_message
 from yuko.telegram.handlers.commands import _refresh_delete_rights
 from yuko.telegram.handlers.staff import post_staff_case
-from yuko.telegram.media import prepare_media
+from yuko.telegram.media import prepare_media, recent_media_cache
 from yuko.telegram.presenters.send import send_turn_result
 
 logger = logging.getLogger(__name__)
@@ -92,6 +92,15 @@ async def handle_message(
         await _refresh_delete_rights(bot, message, reports, bot_identity)
     async with typing(bot, message.chat.id, None):
         prepared = await prepare_media(bot, message)
+        cache = recent_media_cache()
+        text_for_media = message.text or message.caption or ""
+        # Follow-up "на фото ти" may reply to the bot, not the photo — reuse nearby bytes.
+        if prepared.kind is None and wants_nearby_media(text_for_media):
+            nearby = cache.get(message.chat.id)
+            if nearby is not None and nearby.kind is not None:
+                prepared = nearby
+        elif prepared.kind is not None:
+            cache.remember(message.chat.id, prepared)
         request = apply_prepared_media(turn_request_from_message(message, bot=bot_identity), prepared)
         if request.media_kind in {"photo", "video", "animation"}:
             try:

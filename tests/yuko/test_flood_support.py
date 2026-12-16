@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from tests.yuko.fakes import FakeReply
 from tests.yuko.helpers import build_turns, turn
-from yuko.domain.turn import Mention
+from yuko.domain.turn import Mention, ReplyDraft
 from yuko.i18n import uk
 from yuko.repositories.chats import PostgresChatRepository
 from yuko.repositories.moderation import PostgresModerationRepository
@@ -104,6 +104,45 @@ def test_is_moderation_tag_request_requires_reply_to_other_user() -> None:
                 text="Юко, глянь",
                 reply_to_message_id=44,
                 reply_to_user_id=8,
+            )
+        )
+        is True
+    )
+    # Photo / identity asks stay on vision — not Support — unless clearly a report.
+    assert (
+        is_moderation_tag_request(
+            turn(
+                text="Юко це ти",
+                reply_to_message_id=44,
+                reply_to_user_id=8,
+                media_kind="photo",
+                media_bytes=b"img",
+                reply_text="[photo]",
+            )
+        )
+        is False
+    )
+    assert (
+        is_moderation_tag_request(
+            turn(
+                text="@yuko_bot глянь",
+                mentions=(Mention(username="yuko_bot"),),
+                reply_to_message_id=44,
+                reply_to_user_id=8,
+                reply_text="[photo] скрін",
+            )
+        )
+        is False
+    )
+    assert (
+        is_moderation_tag_request(
+            turn(
+                text="Юко це спам",
+                reply_to_message_id=44,
+                reply_to_user_id=8,
+                media_kind="photo",
+                media_bytes=b"img",
+                reply_text="[photo]",
             )
         )
         is True
@@ -391,3 +430,41 @@ async def test_turn_mention_tag_opens_review_case(sessions, settings) -> None:
     assert result.messages and uk.REVIEW_ACK in result.messages[0].text
     assert triage.calls == 1
     assert reply.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_photo_identity_tag_uses_vision_not_support(sessions, settings) -> None:
+    """Live TEST: «Юко це ти» on a photo must vision, not Support ack."""
+    chats = PostgresChatRepository(sessions)
+    await chats.upsert(chat_id=-100, chat_type="supergroup", title="Кафе", bot_is_admin=True, can_delete_messages=True)
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    await users.upsert(user_id=8, first_name="Ігор", username="ihor")
+    triage = FakeTriage()
+    reports = _reports(sessions, settings, triage)
+    turns, reply, intent, _vibe = await build_turns(
+        sessions,
+        reply=FakeReply(ReplyDraft(text="Хе, ні, це не я ☕", language="uk")),
+    )
+    turns._reports = reports
+    result = await turns.handle(
+        turn(
+            text="Юко це ти",
+            reply_to_message_id=44,
+            reply_to_user_id=8,
+            reply_to_display_name="Ігор",
+            reply_to_username="ihor",
+            reply_text="[photo]",
+            reply_message_date=datetime.now(timezone.utc),
+            media_kind="photo",
+            media_bytes=b"face-bytes",
+            media_bytes_list=(b"face-bytes",),
+        )
+    )
+    assert result.kind == "reply"
+    assert result.staff_case is None
+    assert triage.calls == 0
+    assert intent.calls == 0
+    assert reply.calls == 1
+    assert reply.last_images == (b"face-bytes",)
+    assert "Analyze the image" in reply.last_user_text
