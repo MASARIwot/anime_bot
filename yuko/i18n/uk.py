@@ -19,11 +19,12 @@ HELP_PRIVATE = (
     "/dontreadme — перестати читати твої повідомлення.\n"
     "/readmeplease — знову читати.\n"
     "/idea текст — надіслати відгук.\n"
-    "/report — поскаржитись, відповівши на повідомлення."
+    "/report — поскаржитись, відповівши на повідомлення.\n"
+    "/moderate — передати повідомлення в Support (відповіддю на нього)."
 )
 HELP_GROUP = (
     "<b>Команди в групі</b>\n\n"
-    "/help, /menu, /news, /search, /report, /privacy, /idea\n\n"
+    "/help, /menu, /news, /search, /report, /moderate, /privacy, /idea\n\n"
     "Особисті команди, зокрема /settings і /memory, доступні в особистих повідомленнях.\n"
     "Згадай мене, відповідай на моє повідомлення або назви мене на ім'я — і я відповім."
 )
@@ -61,6 +62,10 @@ SEARCH_TITLE = "<b>Результати для:</b> {query}"
 REPORT_NEED_REPLY = (
     "Відповідай командою /report на повідомлення, яке хочеш поскаржити.\n"
     "Можна додати причину: <code>/report причина</code>"
+)
+MODERATE_NEED_REPLY = (
+    "Відповідай командою /moderate на повідомлення учасника, яке треба перевірити в Support.\n"
+    "Можна додати причину: <code>/moderate причина</code>"
 )
 REPORT_ACK = "Отримала, розбираюся."
 REPORT_STAFF = (

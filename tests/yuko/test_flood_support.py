@@ -308,6 +308,62 @@ async def test_turn_flood_opens_staff_case(sessions, settings) -> None:
 
 
 @pytest.mark.asyncio
+async def test_reply_moderate_opens_support_alert_with_block_no_delete(sessions, settings) -> None:
+    """Reply /moderate reuses the #31 mention-review Support path (not /report keyboard)."""
+    chats = PostgresChatRepository(sessions)
+    await chats.upsert(chat_id=-100, chat_type="supergroup", title="Кафе", bot_is_admin=True, can_delete_messages=True)
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    await users.upsert(user_id=8, first_name="Ігор", username="ihor")
+    triage = FakeTriage()
+    service = _reports(sessions, settings, triage)
+    case = await service.open_mention_review_case(
+        chat_id=-100,
+        thread_id=0,
+        reporter_id=7,
+        reporter_name="Оля",
+        reported_user_id=8,
+        reported_name="Ігор",
+        reported_message_id=44,
+        excerpt="ти дурень <b>spam</b>",
+        reason="образливо",
+        language="uk",
+        message_date=datetime.now(timezone.utc),
+        reported_username="ihor",
+    )
+    assert triage.calls == 1
+    assert case.report_id is not None
+    assert case.moderation_chat_id == settings.moderation_chat_id
+    assert case.ack == uk.REVIEW_ACK
+    assert case.staff_text is not None
+    assert "Перевірка" in case.staff_text
+    assert "&lt;b&gt;spam&lt;/b&gt;" in case.staff_text
+    assert "t.me/c/" in case.staff_text or "openmessage" in case.staff_text
+    assert case.buttons == ("flood_block", "dismiss", "delete")
+    assert "warn" not in case.buttons
+    assert "block" not in case.buttons  # keyword block from /report, not Support Block
+    labels = [button.text for row in (case.screen.rows if case.screen else ()) for button in row]
+    assert uk.FLOOD_BLOCK in labels
+    assert uk.FLOOD_NO in labels
+    assert uk.REPORT_DELETE in labels
+    assert case.forward is True
+    assert case.forward_message_id == 44
+
+
+def test_moderate_need_reply_copy_is_ukrainian_first() -> None:
+    assert "/moderate" in uk.MODERATE_NEED_REPLY
+    assert "Support" in uk.MODERATE_NEED_REPLY
+    assert "/moderate" in uk.HELP_GROUP
+
+
+def test_group_command_menu_includes_moderate() -> None:
+    from yuko.telegram.command_scopes import group_commands
+
+    assert "moderate" in {item.command for item in group_commands("uk")}
+    assert "moderate" in {item.command for item in group_commands("en")}
+
+
+@pytest.mark.asyncio
 async def test_turn_mention_tag_opens_review_case(sessions, settings) -> None:
     chats = PostgresChatRepository(sessions)
     await chats.upsert(chat_id=-100, chat_type="supergroup", title="Кафе", bot_is_admin=True, can_delete_messages=True)

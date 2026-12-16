@@ -19,11 +19,12 @@ HELP_PRIVATE = (
     "/dontreadme — stop reading your messages.\n"
     "/readmeplease — start reading again.\n"
     "/idea text — send feedback.\n"
-    "/report — report a message by replying to it."
+    "/report — report a message by replying to it.\n"
+    "/moderate — send a message to Support (reply to it)."
 )
 HELP_GROUP = (
     "<b>Group commands</b>\n\n"
-    "/help, /menu, /news, /search, /report, /privacy, /idea\n\n"
+    "/help, /menu, /news, /search, /report, /moderate, /privacy, /idea\n\n"
     "Personal commands, including /settings and /memory, are available in the direct chat.\n"
     "Mention me, reply to my message, or say my name, and I will answer."
 )
@@ -60,6 +61,10 @@ SEARCH_TITLE = "<b>Results for:</b> {query}"
 REPORT_NEED_REPLY = (
     "Reply with /report to the message you want to report.\n"
     "You can add a reason: <code>/report reason</code>"
+)
+MODERATE_NEED_REPLY = (
+    "Reply with /moderate to a member's message you want Support to review.\n"
+    "You can add a reason: <code>/moderate reason</code>"
 )
 REPORT_ACK = "Got it. I am looking into this."
 REPORT_STAFF = (
