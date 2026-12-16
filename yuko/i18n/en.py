@@ -71,6 +71,7 @@ REPORT_STAFF = (
 )
 NUDGE = "hey {name}, let's skip that, okay?"
 FALLBACK = "Give me a second, my thoughts wandered. Say that again?"
+POSTER_UNAVAILABLE = "I couldn't fetch the poster image right now."
 WATCH_LATER = "I am not setting up scheduled watches from this message yet. You can just ask."
 PENDING_WAIT = "Please finish the earlier question first."
 MEMORY_TITLE = "Memory in this chat"

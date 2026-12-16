@@ -60,6 +60,10 @@ ANIME_IMAGE_KEYWORDS = (
     "season",
     "сезон",
     "recommend",
+    "poster",
+    "постер",
+    "скрін",
+    "screenshot",
 )
 
 NAME_ONLY = {
@@ -116,6 +120,7 @@ class _TurnState:
     preferred_language: str | None = None
     confirmations: tuple[ConfirmationPrompt, ...] = ()
     airing_shows: list[dict] = field(default_factory=list)
+    anime_hit: dict | None = None
     picker_screen: Screen | None = None
 
 
@@ -168,6 +173,26 @@ def should_send_poster(text: str, anime_context: str | None, title: str | None) 
     if anime_context and ("[Live anime data" in anime_context or "[Live currently-airing" in anime_context):
         return True
     return False
+
+
+def poster_image_from_hit(title: str | None, hit: dict | None, airing: list[dict] | None = None) -> str | None:
+    """Reuse an image URL already fetched in this turn so poster send skips a second Jikan call."""
+    needle = (title or "").strip().lower()
+    if not needle:
+        return None
+    candidates: list[dict] = []
+    if hit:
+        candidates.append(hit)
+    if airing:
+        candidates.extend(airing)
+    for show in candidates:
+        name = str(show.get("title") or "").strip().lower()
+        image = show.get("image_url")
+        if not image:
+            continue
+        if needle == name or needle in name or name in needle:
+            return str(image)
+    return None
 
 
 class TurnService:
@@ -489,6 +514,7 @@ class TurnService:
             elif state.intent == "anime_search" and state.query and self._anime is not None:
                 anime = await self._anime.search(state.query)
                 if anime:
+                    state.anime_hit = anime
                     state.tool_context = (
                         f"[Live anime data from Jikan API, {today}:]\n"
                         f"Title: {anime.get('title')}\n"
@@ -575,6 +601,7 @@ class TurnService:
             return self._result(state, "silence")
         mood = draft.sticker if draft.sticker in self._stickers.moods() else None
         poster_title = draft.anime_image if should_send_poster(state.text, state.anime_context, draft.anime_image) else None
+        poster_url = poster_image_from_hit(poster_title, state.anime_hit, state.airing_shows) if poster_title else None
         kind = "fallback" if draft.text == catalog(state.language).FALLBACK else "reply"
         return self._result(
             state,
@@ -582,6 +609,7 @@ class TurnService:
             (OutgoingMessage(text=draft.text, sticker_mood=mood),),
             sticker_mood=mood,
             poster_title=poster_title,
+            poster_url=poster_url,
             screen=state.picker_screen,
         )
 

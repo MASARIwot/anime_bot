@@ -13,9 +13,12 @@ import aiohttp
 logger = logging.getLogger(__name__)
 
 JIKAN_BASE = "https://api.jikan.moe/v4"
-_MAX_ATTEMPTS = 3
-_RETRY_DELAY_SECONDS = 1.5
+# Fail fast: never hold a turn for minutes waiting on Jikan.
+_MAX_ATTEMPTS = 2
+_RETRY_DELAY_SECONDS = 0.35
+_REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=6, connect=2.5, sock_read=4)
 _AIRING_CACHE_TTL_SECONDS = 600
+_SEARCH_CACHE_TTL_SECONDS = 900
 
 
 class AnimeLookup(Protocol):
@@ -42,7 +45,14 @@ def _extract_trailer_url(trailer: dict | None) -> str | None:
 
 def _show_from_payload(item: dict[str, Any], *, synopsis_limit: int) -> dict[str, Any]:
     images = item.get("images", {})
-    image_url = images.get("jpg", {}).get("large_image_url") or images.get("jpg", {}).get("image_url")
+    jpg = images.get("jpg") or {}
+    webp = images.get("webp") or {}
+    image_url = (
+        jpg.get("large_image_url")
+        or jpg.get("image_url")
+        or webp.get("large_image_url")
+        or webp.get("image_url")
+    )
     synopsis = item.get("synopsis") or ""
     if len(synopsis) > synopsis_limit:
         synopsis = synopsis[:synopsis_limit] + "..."
@@ -59,31 +69,66 @@ def _show_from_payload(item: dict[str, Any], *, synopsis_limit: int) -> dict[str
 
 
 class JikanClient:
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        timeout: aiohttp.ClientTimeout | None = None,
+        max_attempts: int = _MAX_ATTEMPTS,
+        retry_delay: float = _RETRY_DELAY_SECONDS,
+    ) -> None:
+        self._timeout = timeout or _REQUEST_TIMEOUT
+        self._max_attempts = max(1, max_attempts)
+        self._retry_delay = max(0.0, retry_delay)
         self._airing: list[dict[str, Any]] | None = None
         self._fetched_at: datetime | None = None
+        self._search_cache: dict[str, tuple[datetime, dict[str, Any]]] = {}
 
     async def _get_json(self, url: str, label: str) -> dict | None:
-        for attempt in range(1, _MAX_ATTEMPTS + 1):
+        for attempt in range(1, self._max_attempts + 1):
             try:
-                async with aiohttp.ClientSession(skip_auto_headers=["Accept-Encoding"]) as session:
+                async with aiohttp.ClientSession(
+                    timeout=self._timeout,
+                    skip_auto_headers=["Accept-Encoding"],
+                ) as session:
                     async with session.get(url) as response:
                         data = await response.json(content_type=None)
                         if response.status == 200:
                             return data
-                        if response.status >= 500 and attempt < _MAX_ATTEMPTS:
-                            await asyncio.sleep(_RETRY_DELAY_SECONDS)
+                        if response.status >= 500 and attempt < self._max_attempts:
+                            await asyncio.sleep(self._retry_delay)
                             continue
                         logger.warning("Jikan %s returned %s", label, response.status)
                         return None
             except Exception as exc:
-                if attempt < _MAX_ATTEMPTS:
+                if attempt < self._max_attempts:
                     logger.info("Jikan %s error on attempt %s: %s", label, attempt, type(exc).__name__)
-                    await asyncio.sleep(_RETRY_DELAY_SECONDS)
+                    await asyncio.sleep(self._retry_delay)
                     continue
                 logger.warning("Jikan %s failed: %s", label, type(exc).__name__)
                 return None
         return None
+
+    def _remember_search(self, query: str, show: dict[str, Any]) -> None:
+        key = query.strip().lower()
+        if not key:
+            return
+        self._search_cache[key] = (datetime.now(), show)
+        title = str(show.get("title") or "").strip().lower()
+        if title and title != key:
+            self._search_cache[title] = (datetime.now(), show)
+
+    def _cached_search(self, query: str) -> dict[str, Any] | None:
+        key = query.strip().lower()
+        if not key:
+            return None
+        hit = self._search_cache.get(key)
+        if hit is None:
+            return None
+        fetched_at, show = hit
+        if datetime.now() - fetched_at > timedelta(seconds=_SEARCH_CACHE_TTL_SECONDS):
+            self._search_cache.pop(key, None)
+            return None
+        return dict(show)
 
     async def currently_airing(self, limit: int = 8) -> list[dict[str, Any]]:
         now = datetime.now()
@@ -95,13 +140,21 @@ class JikanClient:
             return self._airing[:limit]
         data = await self._get_json(f"{JIKAN_BASE}/seasons/now", "seasons/now")
         if data is None:
+            # Prefer stale cache over blocking the turn again.
             return self._airing[:limit] if self._airing else []
         shows = [_show_from_payload(item, synopsis_limit=120) for item in data.get("data", [])]
         self._airing = shows
         self._fetched_at = now
+        for show in shows:
+            title = str(show.get("title") or "")
+            if title:
+                self._remember_search(title, show)
         return shows[:limit]
 
     def _cached_by_title(self, query: str) -> dict[str, Any] | None:
+        cached = self._cached_search(query)
+        if cached:
+            return cached
         if not self._airing:
             return None
         needle = query.strip().lower()
@@ -126,7 +179,9 @@ class JikanClient:
         results = data.get("data") or []
         if not results:
             return None
-        return _show_from_payload(results[0], synopsis_limit=200)
+        show = _show_from_payload(results[0], synopsis_limit=200)
+        self._remember_search(query, show)
+        return show
 
     async def search_many(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
         needle = (query or "").strip()
@@ -139,4 +194,7 @@ class JikanClient:
         if data is None:
             found = await self.search(needle)
             return [found] if found else []
-        return [_show_from_payload(item, synopsis_limit=120) for item in (data.get("data") or [])[:limit]]
+        shows = [_show_from_payload(item, synopsis_limit=120) for item in (data.get("data") or [])[:limit]]
+        for show in shows:
+            self._remember_search(str(show.get("title") or needle), show)
+        return shows

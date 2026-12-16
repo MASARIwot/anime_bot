@@ -77,13 +77,21 @@ async def handle_message(
         _ = target
         return
 
-    prepared = await prepare_media(bot, message)
-    request = apply_prepared_media(turn_request_from_message(message, bot=bot_identity), prepared)
-    if str(message.chat.type) == "private":
+    # Show typing/draft before media download + tools so the chat is not dead during waits.
+    private = str(message.chat.type) == "private"
+    if private:
         from yuko.telegram.presenters.send import show_draft
 
         await show_draft(bot, message.chat.id, message.message_id or 1, "")
-    async with typing(bot, message.chat.id, request.media_kind):
+    async with typing(bot, message.chat.id, None):
+        prepared = await prepare_media(bot, message)
+        request = apply_prepared_media(turn_request_from_message(message, bot=bot_identity), prepared)
+        if request.media_kind in {"photo", "video", "animation"}:
+            try:
+                action = ChatAction.UPLOAD_PHOTO if request.media_kind == "photo" else ChatAction.UPLOAD_VIDEO
+                await bot.send_chat_action(message.chat.id, action)
+            except Exception:
+                pass
         result = await turns.handle(request)
 
     lookup = anime.search if anime is not None else None
