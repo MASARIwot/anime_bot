@@ -67,6 +67,7 @@ class FakeEmbedder:
 class FakeAnime:
     async def search(self, query: str) -> dict | None:
         return {
+            "mal_id": 1,
             "title": query,
             "score": 8,
             "status": "Finished",
@@ -74,6 +75,7 @@ class FakeAnime:
             "url": "https://example.test",
             "image_url": "https://example.test/poster.jpg",
             "trailer_url": None,
+            "source": "fake",
         }
 
     async def currently_airing(self, limit: int = 8) -> list[dict]:
@@ -85,8 +87,83 @@ class FakeAnime:
                 "synopsis": "An elf mage travels after the quest.",
                 "image_url": "https://example.test/frieren.jpg",
                 "trailer_url": "https://example.test/trailer",
+                "source": "fake",
             }
         ][:limit]
+
+    async def search_many(self, query: str, limit: int = 5) -> list[dict]:
+        hit = await self.search(query)
+        return [hit] if hit else []
+
+
+class FakeFailingAnime:
+    """Primary that always misses — used to exercise FallbackAnimeLookup."""
+
+    def __init__(self) -> None:
+        self.search_calls = 0
+        self.airing_calls = 0
+
+    async def search(self, query: str) -> dict | None:
+        self.search_calls += 1
+        return None
+
+    async def currently_airing(self, limit: int = 8) -> list[dict]:
+        self.airing_calls += 1
+        return []
+
+    async def search_many(self, query: str, limit: int = 5) -> list[dict]:
+        self.search_calls += 1
+        return []
+
+
+class FakeGenshinCatalog:
+    franchise_id = "genshin"
+    display_name = "Genshin Impact"
+
+    def __init__(self, entry=None, *, miss: bool = False) -> None:
+        from yuko.domain.franchise import CatalogEntry
+
+        self.miss = miss
+        self.calls: list[str] = []
+        self.entry = entry or CatalogEntry(
+            franchise_id="genshin",
+            kind="character",
+            entity_id="albedo",
+            name="Albedo",
+            summary="Chief Alchemist of the Knights of Favonius.",
+            image_url="https://example.test/albedo.png",
+            source_url="https://example.test/characters/albedo",
+            attributes={"Element": "Geo", "Weapon": "Sword", "Nation": "Mondstadt"},
+        )
+
+    def matches(self, text: str) -> bool:
+        lower = (text or "").lower()
+        return "genshin" in lower or "геншин" in lower or "albedo" in lower
+
+    async def search(self, query: str, *, kinds=None):
+        self.calls.append(query)
+        if self.miss:
+            return None
+        return self.entry
+
+    async def get(self, kind: str, entity_id: str):
+        if self.miss:
+            return None
+        return self.entry
+
+    def format_context(self, entry, *, as_of: str | None = None) -> str:
+        stamp = f", {as_of}" if as_of else ""
+        return (
+            f"[Live Genshin Impact (character) data{stamp}]\n"
+            f"Kind: {entry.kind}\n"
+            f"Name: {entry.name}\n"
+            f"Element: {entry.attribute('Element')}\n"
+            f"Summary: {entry.summary}"
+        )
+
+    def vision_hint(self, *, as_of: str | None = None) -> str:
+        stamp = f", {as_of}" if as_of else ""
+        return f"[User is discussing Genshin Impact while sharing media{stamp}.]"
 
 
 class FakeTranslator:

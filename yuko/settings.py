@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     sticker_catalog_override: str | None = Field(default=None, alias="STICKER_CATALOG_OVERRIDE")
     import_origin_chat_id: int | None = Field(default=None, alias="IMPORT_ORIGIN_CHAT_ID")
     import_source_path: str = Field(default="data/yuko.db", alias="IMPORT_SOURCE_PATH")
+    genshin_api_base: str = Field(default="https://genshin.jmp.blue", alias="GENSHIN_API_BASE")
+    anilist_api_url: str = Field(default="https://graphql.anilist.co", alias="ANILIST_API_URL")
 
     @field_validator("bot_token", "openai_api_key", mode="before")
     @classmethod
@@ -114,6 +116,20 @@ class Settings(BaseSettings):
         if value is None or (isinstance(value, str) and not value.strip()):
             return "data/yuko.db"
         return str(value).strip()
+
+    @field_validator("genshin_api_base", mode="before")
+    @classmethod
+    def _genshin_base(cls, value: Any) -> str:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "https://genshin.jmp.blue"
+        return str(value).strip().rstrip("/")
+
+    @field_validator("anilist_api_url", mode="before")
+    @classmethod
+    def _anilist_url(cls, value: Any) -> str:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "https://graphql.anilist.co"
+        return str(value).strip().rstrip("/")
 
     @field_validator("feedback_chat_id", mode="before")
     @classmethod
@@ -232,3 +248,11 @@ class ConfigLoader:
     @property
     def import_source_path(self) -> str:
         return self._settings.import_source_path
+
+    @property
+    def genshin_api_base(self) -> str:
+        return self._settings.genshin_api_base
+
+    @property
+    def anilist_api_url(self) -> str:
+        return self._settings.anilist_api_url

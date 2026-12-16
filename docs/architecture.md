@@ -27,7 +27,7 @@ Do not delete `main.py`, `agent/`, `handlers/`, `services/`, `config.py`, or `pe
 - **SQLAlchemy 2 async + asyncpg + Alembic** — repositories in `yuko/repositories/`; migrations in `yuko/db/migrations/`.
 - **One injected config** — `yuko.settings.ConfigLoader` (built once at startup from env). No hardcoded admin/chat IDs in the rewrite.
 - **OpenAI** — default chat model `gpt-6-luna` (reasoning effort `none` for Telegram latency); classify/translate default `gpt-4o-mini`; embeddings `text-embedding-3-small`. Model names are settings.
-- **Integrations** — Jikan (anime), DuckDuckGo (search), ffmpeg keyframes (video) under `yuko/integrations/`.
+- **Integrations** — Anime lookup (Jikan primary + AniList GraphQL fallback), franchise catalogs (Genshin via genshin.dev first), DuckDuckGo (search), ffmpeg keyframes (video) under `yuko/integrations/`.
 
 Dependency ranges live in **`pyproject.toml`**. Docker/CI install the pinned **`requirements.txt`** (`pip-compile` output). There is no `project.toml`.
 
@@ -55,7 +55,7 @@ Startup (`yuko/main.py`): load `ConfigLoader` → open engine/pool → run Alemb
 | `services/` | Turn pipeline, gate, memory, menu, reports, watch, scheduler, … |
 | `agents/` | PydanticAI agents (reply, vibe, intent, triage, …) |
 | `telegram/` | Handlers, middleware, presenters, delivery |
-| `integrations/` | External HTTP / media / OpenAI client wrapper |
+| `integrations/` | External HTTP / media / OpenAI client wrapper; `anime.py` + `anilist.py` fallback chain; `franchise.py` registry + `genshin.py` static catalog |
 | `db/` | Engine/pool, Alembic env, blocklist seed |
 | `importer/` | One-shot SQLite → Postgres cutover helper |
 | `i18n/` / `data/` | Strings and static menu/sticker data |
