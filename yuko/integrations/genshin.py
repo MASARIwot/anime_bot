@@ -12,6 +12,7 @@ from urllib.parse import quote
 import aiohttp
 
 from yuko.domain.franchise import CatalogEntry
+from yuko.integrations.catalog_names import CatalogNameResolver, default_genshin_name_resolver
 from yuko.integrations.franchise import format_entry_context, slugify_entity
 
 logger = logging.getLogger(__name__)
@@ -77,12 +78,14 @@ class GenshinDevClient:
         max_attempts: int = _MAX_ATTEMPTS,
         retry_delay: float = _RETRY_DELAY_SECONDS,
         lang: str = "en",
+        name_resolver: CatalogNameResolver | None = None,
     ) -> None:
         self._base = (base_url or DEFAULT_GENSHIN_BASE).rstrip("/")
         self._timeout = timeout or _REQUEST_TIMEOUT
         self._max_attempts = max(1, max_attempts)
         self._retry_delay = max(0.0, retry_delay)
         self._lang = lang or "en"
+        self._names = name_resolver or default_genshin_name_resolver()
         self._index_cache: dict[str, tuple[datetime, list[str]]] = {}
         self._entry_cache: dict[str, tuple[datetime, CatalogEntry]] = {}
         self._last_transport_error = False
@@ -112,10 +115,15 @@ class GenshinDevClient:
         needle = (query or "").strip()
         if not needle:
             return None
-        slug = slugify_entity(needle)
         type_order = tuple(kinds) if kinds else _DEFAULT_KINDS
-        # 1) Direct id hit (albedo, hu-tao, skyward-blade).
-        if slug:
+        candidates = self._names.candidates(needle)
+        # 1) Direct id hit (albedo, hu-tao, skyward-blade) — try Latinized forms first.
+        tried_slugs: set[str] = set()
+        for candidate in candidates:
+            slug = slugify_entity(candidate)
+            if not slug or slug in tried_slugs:
+                continue
+            tried_slugs.add(slug)
             for kind in type_order:
                 entry = await self.get(kind, slug)
                 if entry is not None:
@@ -130,18 +138,25 @@ class GenshinDevClient:
                 return None
             if not index:
                 continue
-            match_id = _best_index_match(needle, slug, index)
-            if match_id:
-                entry = await self.get(kind, match_id)
-                if entry is not None:
-                    return entry
-                if self._last_transport_error:
-                    return None
+            for candidate in candidates:
+                slug = slugify_entity(candidate)
+                match_id = _best_index_match(candidate, slug, index)
+                if match_id:
+                    entry = await self.get(kind, match_id)
+                    if entry is not None:
+                        return entry
+                    if self._last_transport_error:
+                        return None
         return None
 
     async def get(self, kind: str, entity_id: str) -> CatalogEntry | None:
         kind_key = (kind or "").strip().lower()
-        entity_key = slugify_entity(entity_id) or (entity_id or "").strip().lower()
+        raw_id = (entity_id or "").strip()
+        entity_key = slugify_entity(raw_id)
+        if not entity_key:
+            entity_key = slugify_entity(self._names.latin_query(raw_id))
+        if not entity_key:
+            entity_key = raw_id.lower()
         if not kind_key or not entity_key:
             return None
         cache_key = f"{kind_key}:{entity_key}:{self._lang}"
