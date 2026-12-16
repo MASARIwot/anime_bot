@@ -99,8 +99,19 @@ def test_blocklist_matches_lemma_and_phrase() -> None:
 
 def test_sticker_catalog_keeps_default_moods_and_override() -> None:
     catalog = StickerCatalog.load()
-    assert set(catalog.moods()) >= {"greeting", "sad", "shy", "scared", "kso"}
+    assert set(catalog.moods()) >= {
+        "greeting",
+        "sad",
+        "shy",
+        "scared",
+        "kso",
+        "celebrate",
+        "tease",
+        "confused",
+        "warn-light",
+    }
     assert catalog.file_id_for("greeting")
+    assert catalog.file_id_for("warn-light")
     assert catalog.file_id_for("unknown-mood") is None
 
 

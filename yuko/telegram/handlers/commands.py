@@ -13,13 +13,35 @@ from yuko.services.memory import MemoryService
 from yuko.services.menu import MenuService
 from yuko.services.picker import AnimePickerService
 from yuko.services.privacy import PrivacyService
-from yuko.services.stickers import StickerCatalog
+from yuko.services.stickers import StickerCatalog, StickerCooldown
 from yuko.telegram.context import BotIdentity, command_target, thread_id_of
 from yuko.telegram.presenters.send import send_screen, try_ephemeral
 from yuko.telegram.presenters.keyboards import markup_for
 from yuko.telegram.presenters.escaping import prepared_text
 
 router = Router()
+
+
+async def _maybe_event_sticker(
+    message: Message,
+    stickers: StickerCatalog,
+    cooldown: StickerCooldown | None,
+    event: str,
+    *,
+    require_cooldown: bool = True,
+) -> None:
+    mood = stickers.event_mood(event)
+    file_id = stickers.file_id_for(mood)
+    if not file_id:
+        return
+    if require_cooldown and cooldown is not None and not cooldown.allow(message.chat.id):
+        return
+    if require_cooldown and cooldown is None:
+        return
+    try:
+        await message.answer_sticker(file_id)
+    except Exception:
+        pass
 
 
 def _aimed_elsewhere(message: Message, bot: BotIdentity) -> bool:
@@ -188,6 +210,8 @@ async def cmd_start(
     bot: Bot,
     memory: MemoryService,
     privacy: PrivacyService,
+    stickers: StickerCatalog | None = None,
+    sticker_cooldown: StickerCooldown | None = None,
     watch=None,
 ) -> None:
     if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
@@ -249,6 +273,8 @@ async def cmd_start(
             )
             return
     text = await commands.start(chat_type=str(message.chat.type), language=language, payload=command.args)
+    if stickers is not None and not (command.args or "").strip():
+        await _maybe_event_sticker(message, stickers, sticker_cooldown, "start")
     await message.reply(text)
 
 
@@ -377,10 +403,18 @@ async def cmd_opt_out(message: Message, commands: CommandService, bot_identity: 
 
 
 @router.message(Command("readmeplease"))
-async def cmd_opt_in(message: Message, commands: CommandService, bot_identity: BotIdentity) -> None:
+async def cmd_opt_in(
+    message: Message,
+    commands: CommandService,
+    bot_identity: BotIdentity,
+    stickers: StickerCatalog | None = None,
+    sticker_cooldown: StickerCooldown | None = None,
+) -> None:
     if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
         return
     language = await _language(commands, message)
+    if stickers is not None:
+        await _maybe_event_sticker(message, stickers, sticker_cooldown, "opt_in")
     await message.reply(await commands.opt_in(message.from_user.id, language))
 
 
@@ -392,6 +426,7 @@ async def cmd_idea(
     bot_identity: BotIdentity,
     bot: Bot,
     stickers: StickerCatalog,
+    sticker_cooldown: StickerCooldown | None = None,
     privacy: PrivacyService | None = None,
 ) -> None:
     if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
@@ -425,9 +460,11 @@ async def cmd_idea(
             )
         except Exception:
             pass
-    sticker = stickers.file_id_for("shy")
-    if sticker and body:
-        await message.answer_sticker(sticker)
+    if body:
+        # Body present → shy path; empty idea prompt stays text-only.
+        await _maybe_event_sticker(
+            message, stickers, sticker_cooldown, "idea", require_cooldown=False
+        )
     await message.reply(reply)
 
 
