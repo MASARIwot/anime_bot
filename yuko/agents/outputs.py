@@ -15,6 +15,7 @@ class IntentOutput(BaseModel):
     intent: Literal[
         "anime_search",
         "anime_airing",
+        "game_search",
         "web_search",
         "vision",
         "video",

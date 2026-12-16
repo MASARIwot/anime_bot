@@ -18,7 +18,10 @@ from yuko.agents.sensitivity import PydanticSensitivityAgent
 from yuko.agents.translate import PydanticTranslateAgent
 from yuko.agents.summarize import PydanticSummarizer
 from yuko.agents.vibe import PydanticVibeAgent
-from yuko.integrations.anime import JikanClient
+from yuko.integrations.anilist import AniListClient
+from yuko.integrations.anime import AnimeLookup, FallbackAnimeLookup, JikanClient
+from yuko.integrations.franchise import CatalogRegistry
+from yuko.integrations.genshin import GenshinDevClient
 from yuko.integrations.models import ModelClient
 from yuko.integrations.web_search import DuckDuckGoSearch
 from yuko.repositories.chats import PostgresChatRepository
@@ -70,7 +73,8 @@ class RewriteRuntime:
     callbacks: CallbackService
     stickers: StickerCatalog
     sticker_cooldown: StickerCooldown
-    anime: JikanClient
+    anime: AnimeLookup
+    catalogs: CatalogRegistry
     chats: PostgresChatRepository
     users: PostgresUserRepository
     identity: BotIdentity
@@ -114,7 +118,14 @@ async def build_runtime(
     await seed_menu_if_empty(menu)
 
     stickers = StickerCatalog.load(config.sticker_catalog_override)
-    anime = JikanClient()
+    anime = FallbackAnimeLookup(
+        (
+            JikanClient(),
+            AniListClient(endpoint=config.anilist_api_url),
+        )
+    )
+    genshin = GenshinDevClient(base_url=config.genshin_api_base)
+    catalogs = CatalogRegistry((genshin,))
     web = DuckDuckGoSearch()
     watches = PostgresWatchTaskRepository(sessions)
     deletable = PostgresDeletableMessageRepository(sessions)
@@ -159,6 +170,7 @@ async def build_runtime(
         intent=PydanticIntentAgent(models),
         reply=PydanticReplyAgent(models),
         anime=anime,
+        catalogs=catalogs,
         web=web,
         embedder=_Embedder(models),
         picker=picker,
@@ -215,6 +227,7 @@ async def build_runtime(
         stickers=stickers,
         sticker_cooldown=StickerCooldown(),
         anime=anime,
+        catalogs=catalogs,
         chats=chats,
         users=users,
         identity=identity or BotIdentity(id=0, username=""),
@@ -241,6 +254,7 @@ def build_dispatcher(runtime: RewriteRuntime) -> Dispatcher:
     dispatcher["sticker_cooldown"] = runtime.sticker_cooldown
     dispatcher["bot_identity"] = runtime.identity
     dispatcher["anime"] = runtime.anime
+    dispatcher["catalogs"] = runtime.catalogs
     dispatcher["menu_board"] = runtime.menu_board
     dispatcher["picker"] = runtime.picker
     dispatcher["ops"] = runtime.ops

@@ -15,10 +15,26 @@ from yuko.services.privacy import PrivacyService
 from yuko.services.recall import RecallService
 from yuko.services.stickers import StickerCatalog
 from yuko.services.turn import TurnService
-from tests.yuko.fakes import FakeAnime, FakeEmbedder, FakeIntent, FakeReply, FakeSensitivity, FakeVibe, FakeWeb
+from yuko.integrations.franchise import CatalogRegistry
+from tests.yuko.fakes import (
+    FakeAnime,
+    FakeEmbedder,
+    FakeGenshinCatalog,
+    FakeIntent,
+    FakeReply,
+    FakeSensitivity,
+    FakeVibe,
+    FakeWeb,
+)
 
 
-async def build_turns(sessions, *, reply: FakeReply | None = None, intent: FakeIntent | None = None) -> tuple[TurnService, FakeReply, FakeIntent, FakeVibe]:
+async def build_turns(
+    sessions,
+    *,
+    reply: FakeReply | None = None,
+    intent: FakeIntent | None = None,
+    catalogs: CatalogRegistry | None = None,
+) -> tuple[TurnService, FakeReply, FakeIntent, FakeVibe]:
     users = PostgresUserRepository(sessions)
     messages = PostgresMessageRepository(sessions)
     facts = PostgresFactRepository(sessions)
@@ -43,6 +59,7 @@ async def build_turns(sessions, *, reply: FakeReply | None = None, intent: FakeI
         intent=intent_agent,
         reply=reply_agent,
         anime=FakeAnime(),
+        catalogs=catalogs if catalogs is not None else CatalogRegistry((FakeGenshinCatalog(),)),
         web=FakeWeb(),
         embedder=FakeEmbedder(),
     )

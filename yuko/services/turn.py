@@ -17,6 +17,8 @@ from yuko.domain.turn import OutgoingMessage, ReplyDraft, TurnRequest, TurnResul
 from yuko.domain.view import ConfirmationPrompt, Screen
 from yuko.i18n import catalog
 from yuko.integrations.anime import AnimeLookup
+from yuko.integrations.franchise import CatalogRegistry, extract_catalog_query
+from yuko.integrations.genshin import MATCH_KEYWORDS as GENSHIN_KEYWORDS
 from yuko.integrations.web_search import WebSearch, normalize_query
 from yuko.repositories.messages import MessageRepository
 from yuko.repositories.moderation import ModerationRepository
@@ -94,6 +96,18 @@ WEB_FALLBACK = (
     "latest",
 )
 
+GAME_ASK_HINTS = (
+    "who is",
+    "what is",
+    "tell me",
+    "about",
+    "хто такий",
+    "хто така",
+    "що за",
+    "розкажи",
+    "про ",
+)
+
 
 class Embedder(Protocol):
     async def embed(self, texts: list[str]) -> list[list[float]]: ...
@@ -116,11 +130,13 @@ class _TurnState:
     query: str | None = None
     tool_context: str = ""
     anime_context: str | None = None
+    franchise_context: str | None = None
     draft: ReplyDraft | None = None
     preferred_language: str | None = None
     confirmations: tuple[ConfirmationPrompt, ...] = ()
     airing_shows: list[dict] = field(default_factory=list)
     anime_hit: dict | None = None
+    franchise_hit: object | None = None
     picker_screen: Screen | None = None
 
 
@@ -170,7 +186,9 @@ def should_send_poster(text: str, anime_context: str | None, title: str | None) 
         return False
     if any(keyword in lower for keyword in ANIME_IMAGE_KEYWORDS):
         return True
-    if anime_context and ("[Live anime data" in anime_context or "[Live currently-airing" in anime_context):
+    if anime_context and (
+        "[Live anime data" in anime_context or "[Live currently-airing anime" in anime_context
+    ):
         return True
     return False
 
@@ -212,6 +230,7 @@ class TurnService:
         intent: IntentClassifier,
         reply: ReplyGenerator,
         anime: AnimeLookup | None = None,
+        catalogs: CatalogRegistry | None = None,
         web: WebSearch | None = None,
         embedder: Embedder | None = None,
         nudge_cooldown: NudgeCooldown | None = None,
@@ -234,6 +253,7 @@ class TurnService:
         self._intent = intent
         self._reply = reply
         self._anime = anime
+        self._catalogs = catalogs or CatalogRegistry()
         self._web = web
         self._embedder = embedder
         self._nudges = nudge_cooldown or NudgeCooldown()
@@ -475,6 +495,12 @@ class TurnService:
         if state.intent == "none" and any(word in state.text.lower() for word in WEB_FALLBACK):
             state.intent = "web_search"
             state.query = normalize_query(state.text) or state.text
+        if state.intent == "none" and self._catalogs and self._looks_like_game_search(state.text):
+            state.intent = "game_search"
+            state.query = (
+                extract_catalog_query(state.text, franchise_keywords=GENSHIN_KEYWORDS)
+                or state.query
+            )
         if state.intent == "watch_create":
             self._clock.mark(request.chat_id)
             if self._watch is not None:
@@ -499,7 +525,8 @@ class TurnService:
                 shows = await self._anime.currently_airing(limit=8)
                 if shows:
                     state.airing_shows = list(shows)
-                    lines = [f"[Live currently-airing anime from Jikan API, {today}:]"]
+                    source = str(shows[0].get("source") or "anime API")
+                    lines = [f"[Live currently-airing anime from {source}, {today}:]"]
                     for show in shows:
                         lines.append(f"• {show.get('title')} — {show.get('score')} | {show.get('synopsis')}")
                     state.tool_context = "\n".join(lines)
@@ -515,14 +542,19 @@ class TurnService:
                 anime = await self._anime.search(state.query)
                 if anime:
                     state.anime_hit = anime
+                    source = str(anime.get("source") or "anime API")
                     state.tool_context = (
-                        f"[Live anime data from Jikan API, {today}:]\n"
+                        f"[Live anime data from {source}, {today}:]\n"
                         f"Title: {anime.get('title')}\n"
                         f"Score: {anime.get('score')} | Status: {anime.get('status')}\n"
                         f"Synopsis: {anime.get('synopsis')}\n"
                         f"URL: {anime.get('url')}"
                     )
                     state.anime_context = state.tool_context
+            elif state.intent == "game_search" and self._catalogs:
+                await self._prefetch_franchise(state, today=today)
+            elif state.intent in {"vision", "video"} and self._catalogs:
+                await self._prefetch_franchise_for_vision(state, today=today)
             elif state.intent == "web_search" and state.query and self._web is not None:
                 state.tool_context = await self._web.context(state.query)
         except Exception:
@@ -639,6 +671,75 @@ class TurnService:
         if not vectors:
             return None
         return list(vectors[0])
+
+    def _looks_like_game_search(self, text: str) -> bool:
+        matching = self._catalogs.matching(text)
+        if not matching:
+            return False
+        lower = text.lower()
+        if any(hint in lower for hint in GAME_ASK_HINTS):
+            return True
+        return extract_catalog_query(text, franchise_keywords=GENSHIN_KEYWORDS) is not None
+
+    async def _prefetch_franchise(self, state: _TurnState, *, today: str) -> None:
+        query = (state.query or "").strip()
+        if not query:
+            query = extract_catalog_query(state.text, franchise_keywords=GENSHIN_KEYWORDS) or ""
+        if not query:
+            return
+        entry = await self._catalogs.search(query, text_hint=state.text)
+        if entry is None:
+            # Honest miss: tell the model the static lookup failed/missed.
+            state.tool_context = (
+                f"[Franchise catalog lookup for {query!r} returned nothing as of {today}. "
+                "Say you could not confirm static game facts right now.]"
+            )
+            state.franchise_context = state.tool_context
+            return
+        catalog = self._catalogs.get(entry.franchise_id)
+        if catalog is not None:
+            block = catalog.format_context(entry, as_of=today)
+        else:
+            from yuko.integrations.franchise import format_entry_context
+
+            block = format_entry_context(entry, source_label=entry.franchise_id, as_of=today)
+        state.franchise_hit = entry
+        state.tool_context = block
+        state.franchise_context = block
+
+    async def _prefetch_franchise_for_vision(self, state: _TurnState, *, today: str) -> None:
+        matching = self._catalogs.matching(state.text)
+        if not matching:
+            return
+        query = extract_catalog_query(state.text, franchise_keywords=GENSHIN_KEYWORDS)
+        blocks: list[str] = []
+        for catalog in matching:
+            hint = getattr(catalog, "vision_hint", None)
+            if callable(hint):
+                blocks.append(hint(as_of=today))
+            else:
+                blocks.append(
+                    f"[User is discussing {catalog.display_name} while sharing media, {today}.]"
+                )
+        if query:
+            entry = await self._catalogs.search(query, text_hint=state.text)
+            if entry is not None:
+                state.franchise_hit = entry
+                catalog = self._catalogs.get(entry.franchise_id)
+                if catalog is not None:
+                    blocks.append(catalog.format_context(entry, as_of=today))
+                else:
+                    from yuko.integrations.franchise import format_entry_context
+
+                    blocks.append(
+                        format_entry_context(entry, source_label=entry.franchise_id, as_of=today)
+                    )
+            else:
+                blocks.append(
+                    f"[Franchise catalog lookup for {query!r} returned nothing as of {today}.]"
+                )
+        state.tool_context = "\n\n".join(blocks)
+        state.franchise_context = state.tool_context
 
     def _deps(self, state: _TurnState) -> AgentDeps:
         media: tuple[bytes, ...] = state.request.media_bytes_list

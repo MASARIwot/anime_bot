@@ -17,7 +17,8 @@ Use recent context to resolve follow-ups.
 intent is one of:
 - anime_airing: asking what is currently airing
 - anime_search: asking about a specific anime; query is the English or romaji title
-- web_search: asking to search, find news, or get current info not about one anime title
+- game_search: asking about a game franchise entity (character, weapon, …), especially Genshin Impact; query is the English entity name
+- web_search: asking to search, find news, or get current info not about one anime title or game entity
 - watch_create: asking to watch, follow, or periodically check a subject later
 - none: casual chat, coffee, opinions
 Set ambiguous when the subject is unclear.
