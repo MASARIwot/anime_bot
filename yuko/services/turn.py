@@ -176,9 +176,24 @@ def normalize_ingest(request: TurnRequest) -> str:
     return " ".join(base.split()) if base else ""
 
 
-def wants_media_analysis(text: str, media_kind: str | None) -> bool:
+def wants_media_analysis(
+    text: str,
+    media_kind: str | None,
+    *,
+    has_bytes: bool = False,
+) -> bool:
+    """True when this turn should run the vision/video path.
+
+    Downloaded photo/video bytes always win: a mention or reply on a post that
+    already has a picture must reach the vision model even without an exact
+    "що на фото" phrase. Without bytes, keep the stricter caption/hint check
+    so a bare ``[photo]`` marker from a failed download does not force vision
+    unless the user clearly asked about the media.
+    """
     if not media_kind:
         return False
+    if has_bytes and media_kind in {"photo", "video", "animation"}:
+        return True
     lower = " ".join((text or "").lower().split())
     return any(hint in lower for hint in VISION_HINTS) or "?" in lower
 
@@ -481,7 +496,8 @@ class TurnService:
     async def route_intent(self, state: _TurnState) -> TurnResult | None:
         state.steps.append("route_intent")
         request = state.request
-        if wants_media_analysis(state.text, request.media_kind):
+        has_bytes = bool(request.media_bytes_list or request.media_bytes)
+        if wants_media_analysis(state.text, request.media_kind, has_bytes=has_bytes):
             if request.media_kind in {"video", "animation"}:
                 state.intent = "video"
             else:
@@ -591,17 +607,20 @@ class TurnService:
         parts = [state.recalled_block, state.tool_context, state.reply_context, state.text]
         user_text = "\n\n".join(part for part in parts if part)
         images: tuple[bytes, ...] = ()
+        if state.request.media_bytes_list:
+            images = state.request.media_bytes_list
+        elif state.request.media_bytes:
+            images = (state.request.media_bytes,)
         if state.intent in {"vision", "video"}:
-            if state.request.media_bytes_list:
-                images = state.request.media_bytes_list
-            elif state.request.media_bytes:
-                images = (state.request.media_bytes,)
             if not images:
                 user_text += "\n\n[Media could not be prepared. Answer from the caption and say the picture was unavailable.]"
             elif state.intent == "vision":
                 user_text += "\n\n[User asked about an image. Analyze the image when bytes are present.]"
             else:
                 user_text += "\n\n[User asked about a short video. Analyze the frames when bytes are present.]"
+        elif images:
+            # Mention/reply attached media even when the classifier picked another intent.
+            user_text += "\n\n[User shared media with this message. Consider the image(s) when answering.]"
         try:
             state.draft = await self._reply.generate(
                 system=system,

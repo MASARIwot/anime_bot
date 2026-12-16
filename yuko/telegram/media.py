@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from aiogram.types import Message
 
@@ -24,24 +25,36 @@ class PreparedMedia:
     frames: tuple[bytes, ...] = ()
 
 
-def _is_image_document(message: Message | None) -> bool:
-    if message is None or message.document is None:
+def _is_image_document(source: Any | None) -> bool:
+    if source is None:
         return False
-    mime = message.document.mime_type or ""
+    document = getattr(source, "document", None)
+    if document is None:
+        return False
+    mime = document.mime_type or ""
     return mime.startswith("image/")
 
 
-def _has_visual(message: Message | None) -> bool:
-    if message is None:
+def _has_visual(source: Any | None) -> bool:
+    if source is None:
         return False
-    return bool(message.photo or _is_image_document(message) or message.video or message.animation)
+    return bool(
+        getattr(source, "photo", None)
+        or _is_image_document(source)
+        or getattr(source, "video", None)
+        or getattr(source, "animation", None)
+    )
 
 
-def _target(message: Message) -> Message | None:
+def _target(message: Message) -> Any | None:
+    """Prefer media on this message, then reply_to_message, then external_reply."""
     if _has_visual(message):
         return message
     if _has_visual(message.reply_to_message):
         return message.reply_to_message
+    external = getattr(message, "external_reply", None)
+    if _has_visual(external):
+        return external
     return None
 
 
@@ -50,26 +63,28 @@ async def prepare_media(bot: FileDownloader, message: Message) -> PreparedMedia:
     if target is None:
         return PreparedMedia()
     try:
-        if target.photo:
-            photo = target.photo[-1]
-            if not within_image_limits(getattr(photo, "file_size", None)):
+        photo = getattr(target, "photo", None)
+        if photo:
+            largest = photo[-1]
+            if not within_image_limits(getattr(largest, "file_size", None)):
                 return PreparedMedia(kind="photo")
-            data = await download_telegram_file(bot, photo.file_id)
+            data = await download_telegram_file(bot, largest.file_id)
             if not data:
                 return PreparedMedia(kind="photo")
             return PreparedMedia(kind="photo", mime="image/jpeg", data=data, frames=(data,))
-        if _is_image_document(target) and target.document is not None:
-            if not within_image_limits(target.document.file_size):
+        if _is_image_document(target) and getattr(target, "document", None) is not None:
+            document = target.document
+            if not within_image_limits(document.file_size):
                 return PreparedMedia(kind="photo")
-            data = await download_telegram_file(bot, target.document.file_id)
+            data = await download_telegram_file(bot, document.file_id)
             if not data:
                 return PreparedMedia(kind="photo")
-            mime = target.document.mime_type or mime_for_name(target.document.file_name)
+            mime = document.mime_type or mime_for_name(document.file_name)
             return PreparedMedia(kind="photo", mime=mime, data=data, frames=(data,))
-        clip = target.video or target.animation
+        clip = getattr(target, "video", None) or getattr(target, "animation", None)
         if clip is None:
             return PreparedMedia()
-        kind = "video" if target.video else "animation"
+        kind = "video" if getattr(target, "video", None) else "animation"
         if not within_video_limits(getattr(clip, "file_size", None), getattr(clip, "duration", None)):
             return PreparedMedia(kind=kind)
         frames = await extract_keyframes(
@@ -83,4 +98,6 @@ async def prepare_media(bot: FileDownloader, message: Message) -> PreparedMedia:
         packed = tuple(frames[:4])
         return PreparedMedia(kind=kind, mime="image/jpeg", data=packed[0], frames=packed)
     except Exception:
-        return PreparedMedia(kind="photo" if target.photo or _is_image_document(target) else "video")
+        return PreparedMedia(
+            kind="photo" if getattr(target, "photo", None) or _is_image_document(target) else "video"
+        )
