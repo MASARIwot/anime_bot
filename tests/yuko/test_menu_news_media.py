@@ -6,12 +6,22 @@ from io import BytesIO
 from pathlib import Path
 
 import pytest
-from aiogram.types import Chat, Message, PhotoSize, User, Video
+from aiogram.types import (
+    Chat,
+    Document,
+    ExternalReplyInfo,
+    Message,
+    MessageEntity,
+    MessageOriginUser,
+    PhotoSize,
+    User,
+    Video,
+)
 
-from tests.yuko.fakes import FakeAnime, FakeReply, FakeTranslator, FakeWeb
+from tests.yuko.fakes import FakeAnime, FakeIntent, FakeReply, FakeTranslator, FakeWeb
 from tests.yuko.helpers import build_turns, turn
 from yuko.agents.translate import PassthroughTranslator
-from yuko.domain.turn import ReplyDraft
+from yuko.domain.turn import Mention, ReplyDraft
 from yuko.integrations import media as media_module
 from yuko.integrations.media import (
     MAX_VIDEO_DURATION_SECONDS,
@@ -21,6 +31,7 @@ from yuko.integrations.media import (
     keyframe_timestamps,
     within_video_limits,
 )
+from yuko.services.turn import wants_media_analysis
 from yuko.repositories.menu import PostgresMenuRepository
 from yuko.repositories.messages import PostgresMessageRepository
 from yuko.repositories.moderation import PostgresModerationRepository
@@ -410,6 +421,111 @@ async def test_prepare_media_reads_a_replied_photo() -> None:
     )
     prepared = await prepare_media(bot, message)
     assert prepared.frames == (b"replied",)
+
+
+@pytest.mark.asyncio
+async def test_prepare_media_reads_replied_image_document() -> None:
+    bot = FakeDownloadBot(b"doc-img")
+    replied = Message(
+        message_id=3,
+        date=datetime(2026, 12, 11, 12, 0, 0),
+        chat=Chat(id=-100, type="supergroup", title="Кафе"),
+        from_user=User(id=8, is_bot=False, first_name="Пост"),
+        document=Document(
+            file_id="doc-png",
+            file_unique_id="doc-png",
+            file_name="shot.png",
+            mime_type="image/png",
+            file_size=12,
+        ),
+    )
+    message = Message(
+        message_id=12,
+        date=datetime(2026, 12, 11, 12, 0, 0),
+        chat=Chat(id=-100, type="supergroup", title="Кафе"),
+        from_user=User(id=7, is_bot=False, first_name="Оля"),
+        text="@yuko_bot глянь",
+        entities=[MessageEntity(type="mention", offset=0, length=9)],
+        reply_to_message=replied,
+    )
+    prepared = await prepare_media(bot, message)
+    assert prepared.kind == "photo"
+    assert prepared.mime == "image/png"
+    assert prepared.frames == (b"doc-img",)
+    assert bot.calls == ["doc-png"]
+
+
+@pytest.mark.asyncio
+async def test_prepare_media_reads_external_reply_photo() -> None:
+    bot = FakeDownloadBot(b"external")
+    origin_user = User(id=8, is_bot=False, first_name="Пост")
+    message = Message(
+        message_id=12,
+        date=datetime(2026, 12, 11, 12, 0, 0),
+        chat=Chat(id=-100, type="supergroup", title="Кафе"),
+        from_user=User(id=7, is_bot=False, first_name="Оля"),
+        text="@yuko_bot що це?",
+        entities=[MessageEntity(type="mention", offset=0, length=9)],
+        external_reply=ExternalReplyInfo(
+            origin=MessageOriginUser(type="user", date=datetime(2026, 12, 11, 11, 0, 0), sender_user=origin_user),
+            photo=[
+                PhotoSize(file_id="ext-small", file_unique_id="es", width=10, height=10, file_size=4),
+                PhotoSize(file_id="ext-large", file_unique_id="el", width=80, height=80, file_size=12),
+            ],
+        ),
+    )
+    prepared = await prepare_media(bot, message)
+    assert prepared.frames == (b"external",)
+    assert bot.calls == ["ext-large"]
+
+
+@pytest.mark.asyncio
+async def test_reply_to_photo_with_mention_reaches_vision(sessions) -> None:
+    """Live bug: tag Yuko on a post that already has a picture → model must get bytes."""
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Олександр")
+    bot = FakeDownloadBot(b"post-photo")
+    replied = _photo_message(message_id=3, caption="скрін з аніме")
+    message = Message(
+        message_id=42,
+        date=datetime(2026, 12, 16, 22, 0, 0),
+        chat=Chat(id=-100, type="supergroup", title="Кафе"),
+        from_user=User(id=7, is_bot=False, first_name="Олександр", language_code="uk"),
+        text="@yuko_bot глянь будь ласка",
+        entities=[MessageEntity(type="mention", offset=0, length=9)],
+        reply_to_message=replied,
+    )
+    prepared = await prepare_media(bot, message)
+    request = apply_prepared_media(
+        turn_request_from_message(message, bot=BotIdentity(id=99, username="yuko_bot")),
+        prepared,
+    )
+    assert request.media_kind == "photo"
+    assert request.media_bytes == b"post-photo"
+    assert request.media_bytes_list == (b"post-photo",)
+    assert request.media_marker == "[photo]"
+    assert request.mentions == (Mention(username="yuko_bot"),)
+    assert request.reply_text.startswith("[photo]")
+
+    # No exact VISION_HINTS phrase — bytes alone must still force vision.
+    assert wants_media_analysis(request.text, request.media_kind, has_bytes=True)
+
+    reply = FakeReply(ReplyDraft(text="На скріні персонаж з аніме.", language="uk"))
+    turns, reply, intent, _vibe = await build_turns(
+        sessions,
+        reply=reply,
+        intent=FakeIntent(intent="none"),
+    )
+    result = await turns.handle(request)
+    assert result.kind == "reply"
+    assert intent.calls == 0
+    assert reply.last_images == (b"post-photo",)
+    assert "Analyze the image" in reply.last_user_text
+
+
+def test_wants_media_analysis_with_bytes_even_without_hint() -> None:
+    assert wants_media_analysis("@yuko_bot глянь", "photo", has_bytes=True)
+    assert not wants_media_analysis("@yuko_bot глянь", "photo", has_bytes=False)
 
 
 @pytest.mark.asyncio

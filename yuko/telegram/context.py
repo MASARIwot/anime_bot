@@ -18,25 +18,30 @@ class BotIdentity:
     username: str
 
 
-def _media_marker(message: Message) -> tuple[str, str | None]:
-    if message.photo:
+def _media_marker_from_source(source: object) -> tuple[str, str | None]:
+    if getattr(source, "photo", None):
         return "[photo]", "photo"
-    if message.video:
+    if getattr(source, "video", None):
         return "[video]", "video"
-    if message.animation:
+    if getattr(source, "animation", None):
         return "[animation]", "animation"
-    if message.document:
-        mime = message.document.mime_type or ""
-        if mime.startswith("image/"):
+    document = getattr(source, "document", None)
+    if document is not None:
+        mime = getattr(document, "mime_type", None) or ""
+        if str(mime).startswith("image/"):
             return "[photo]", "photo"
         return "[document]", "document"
-    if message.audio:
+    if getattr(source, "audio", None):
         return "[audio]", "audio"
-    if message.voice:
+    if getattr(source, "voice", None):
         return "[voice message]", "voice"
-    if message.sticker:
+    if getattr(source, "sticker", None):
         return "[sticker]", "sticker"
     return "", None
+
+
+def _media_marker(message: Message) -> tuple[str, str | None]:
+    return _media_marker_from_source(message)
 
 
 def _forward_label(message: Message) -> str:
@@ -81,6 +86,23 @@ def message_text(message: Message) -> str:
     return (message.text or message.caption or "").strip()
 
 
+def _reply_excerpt(message: Message) -> str:
+    """Caption/text of the replied-to message, with a media marker when present."""
+    reply = message.reply_to_message
+    if reply is None:
+        external = getattr(message, "external_reply", None)
+        if external is None:
+            return ""
+        # External replies carry media but not caption text; marker is still useful.
+        marker, _kind = _media_marker_from_source(external)
+        return marker
+    text = (reply.text or reply.caption or "").strip()
+    marker, _kind = _media_marker(reply)
+    if marker and text:
+        return f"{marker} {text}"
+    return marker or text
+
+
 def turn_request_from_message(
     message: Message,
     *,
@@ -91,9 +113,7 @@ def turn_request_from_message(
     marker, kind = _media_marker(message)
     user = message.from_user
     reply = message.reply_to_message
-    reply_text = ""
-    if reply is not None:
-        reply_text = (reply.text or reply.caption or "").strip()
+    reply_text = _reply_excerpt(message)
     return TurnRequest(
         chat_id=message.chat.id,
         user_id=user.id if user else 0,
