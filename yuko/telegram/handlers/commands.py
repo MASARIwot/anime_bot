@@ -7,6 +7,7 @@ from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
 from yuko.domain.view import Screen
+from yuko.i18n import catalog
 from yuko.services.commands import CommandService
 from yuko.services.reports import ReportService
 from yuko.services.memory import MemoryService
@@ -15,6 +16,7 @@ from yuko.services.picker import AnimePickerService
 from yuko.services.privacy import PrivacyService
 from yuko.services.stickers import StickerCatalog
 from yuko.telegram.context import BotIdentity, command_target, thread_id_of
+from yuko.telegram.handlers.staff import post_staff_case
 from yuko.telegram.presenters.send import send_screen, try_ephemeral
 from yuko.telegram.presenters.keyboards import markup_for
 from yuko.telegram.presenters.escaping import prepared_text
@@ -556,3 +558,53 @@ async def cmd_report(
                 )
         except Exception:
             pass
+
+
+@router.message(Command("moderate"))
+async def cmd_moderate(
+    message: Message,
+    command: CommandObject,
+    commands: CommandService,
+    bot_identity: BotIdentity,
+    bot: Bot,
+    reports: ReportService,
+) -> None:
+    """Reply /moderate → same Support Block/No (+ delete) path as tag-to-moderate (#31)."""
+    if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
+        return
+    language = await _language(commands, message)
+    strings = catalog(language)
+    replied = message.reply_to_message
+    # Same policy as tag-to-moderate: need a reply to a member (not the bot).
+    if (
+        replied is None
+        or replied.from_user is None
+        or (bot_identity.id and replied.from_user.id == bot_identity.id)
+    ):
+        await message.reply(strings.MODERATE_NEED_REPLY)
+        return
+    await _refresh_delete_rights(bot, message, reports, bot_identity)
+    case = await reports.open_mention_review_case(
+        chat_id=message.chat.id,
+        thread_id=thread_id_of(message),
+        reporter_id=message.from_user.id,
+        reporter_name=message.from_user.first_name or "",
+        reported_user_id=replied.from_user.id,
+        reported_name=replied.from_user.first_name or "",
+        reported_message_id=replied.message_id,
+        excerpt=replied.text or replied.caption or "",
+        reason=(command.args or "").strip(),
+        language=language,
+        message_date=replied.date,
+        reported_username=replied.from_user.username,
+        chat_type=str(message.chat.type),
+    )
+    if case.ack:
+        await message.reply(case.ack)
+    await post_staff_case(
+        bot=bot,
+        reports=reports,
+        case=case,
+        source=message,
+        bot_identity=bot_identity,
+    )
