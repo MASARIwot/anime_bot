@@ -181,11 +181,11 @@ async def send_confirmations(
                 chat_id=message.chat.id,
                 user_id=result.user_id,
                 text=prepared_text(screen.text, already_html=True),
-            markup=markup,
-            thread_id=thread_id,
-            document=screen.rich,
-        )
-        if sent is None:
+                markup=markup,
+                thread_id=thread_id,
+                document=screen.rich,
+            )
+            if sent is None:
                 notice = memory.group_confirmation_notice(prompt.language or result.language)
                 sent = await send_screen(message, notice, bot_username=bot_username)
         else:
