@@ -85,6 +85,7 @@ async def _open_memory(
     bot_identity: BotIdentity,
     *,
     include_pending: bool = False,
+    grouped: bool = False,
 ) -> None:
     if message.from_user is None:
         return
@@ -127,10 +128,12 @@ async def _open_memory(
                 user_id=message.from_user.id,
                 kind="confirmation",
             )
+    # Deep link from a group uses grouped=True so café facts are not "missing" in the DM.
     screen = await memory.memory_screen(
         user_id=message.from_user.id,
         chat_id=message.chat.id,
         language=language,
+        grouped=grouped,
     )
     await _send_personal(
         message, bot, screen, bot_identity=bot_identity, privacy=privacy, user_id=message.from_user.id, kind="memory"
@@ -196,7 +199,14 @@ async def cmd_start(
         return
     if str(message.chat.type) == "private" and payload == "memory":
         await _open_memory(
-            message, bot, memory, privacy, commands, bot_identity, include_pending=True
+            message,
+            bot,
+            memory,
+            privacy,
+            commands,
+            bot_identity,
+            include_pending=True,
+            grouped=True,
         )
         return
     if str(message.chat.type) == "private" and watch is not None and payload == "tasks":

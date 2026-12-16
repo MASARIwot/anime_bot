@@ -76,6 +76,10 @@ WATCH_LATER = "I am not setting up scheduled watches from this message yet. You 
 PENDING_WAIT = "Please finish the earlier question first."
 MEMORY_TITLE = "Memory in this chat"
 MEMORY_EMPTY = "No remembered facts here."
+MEMORY_EMPTY_OTHER_CHATS = (
+    "No remembered facts in this chat.\n"
+    "You have facts in other chats — open /settings to review them by chat."
+)
 MEMORY_CONFIRM = "Save this?\n{key}: {value}"
 MEMORY_SAVE = "Save"
 MEMORY_SKIP = "Don't save"

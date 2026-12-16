@@ -240,6 +240,43 @@ async def test_expired_confirmation_does_not_save(sessions) -> None:
 
 
 @pytest.mark.asyncio
+async def test_empty_memory_hints_when_facts_live_in_other_chats(sessions) -> None:
+    """DM /memory looked empty after teaching in a café — surface the chat-scope footgun."""
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    facts = PostgresFactRepository(sessions)
+    await facts.upsert(
+        user_id=7,
+        origin_chat_id=-5530821534,
+        key="usual_drink",
+        value="ходжіча лате",
+        sensitivity="ordinary",
+        confirmed=True,
+    )
+    memory = _memory(sessions)
+    empty_dm = await memory.memory_screen(user_id=7, chat_id=7, language="uk")
+    assert "ходжіча" not in empty_dm.text
+    assert "інших чатах" in empty_dm.text
+    assert "/settings" in empty_dm.text
+
+    empty_other = await memory.memory_screen(user_id=7, chat_id=-999, language="en")
+    # Same café fact exists for this user, so EN empty-in-this-chat still hints.
+    assert "other chats" in empty_other.text
+    assert "/settings" in empty_other.text
+
+    no_facts_user = await memory.memory_screen(user_id=99, chat_id=99, language="en")
+    assert "No remembered facts here." in no_facts_user.text
+    assert "other chats" not in no_facts_user.text
+
+    cafe = await memory.memory_screen(user_id=7, chat_id=-5530821534, language="uk")
+    assert "ходжіча лате" in cafe.text
+    assert "інших чатах" not in cafe.text
+
+    grouped = await memory.memory_screen(user_id=7, chat_id=7, language="uk", grouped=True)
+    assert "ходжіча лате" in grouped.text
+
+
+@pytest.mark.asyncio
 async def test_memory_lists_current_chat_with_pagination_and_delete(sessions) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")
