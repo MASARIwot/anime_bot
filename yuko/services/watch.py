@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from yuko.agents.deps import AgentDeps
 from yuko.agents.research import ResearchReport, ResearchReporter
 from yuko.domain.turn import TurnRequest, TurnResult
-from yuko.domain.view import Button, CallbackOutcome, Screen
+from yuko.domain.view import Button, CallbackOutcome, Screen, TelegramCopy
 from yuko.domain.watch import WatchPrompt, WatchTask
 from yuko.i18n import catalog
 from yuko.integrations.anime import AnimeLookup
@@ -440,9 +440,15 @@ class WatchService:
             return self._callback_prompt(prompt, edit=Screen(text=strings.WATCH_TYPE_NAME))
         if kind == "watch_schedule" and verb in {"week", "month"}:
             cadence = "weekly" if verb == "week" else "monthly"
+            stale = await self.stale_force_reply_copies(
+                user_id=actor_id, chat_id=chat_id, task_id=task.id
+            )
             updated = await self._store_cadence(task, cadence)
             prompt = await self._confirm_prompt(updated, language, chat_id, thread_id)
-            return self._callback_prompt(prompt)
+            outcome = self._callback_prompt(prompt)
+            if stale:
+                return replace(outcome, copies_to_delete=stale)
+            return outcome
         if kind == "watch_confirm" and verb == "yes":
             saved = await self._activate(task)
             note = strings.WATCH_SAVED.format(
@@ -487,8 +493,10 @@ class WatchService:
         for index, task in enumerate(tasks, start=1):
             subject = escape(task.subject or task.query or task.raw_request)
             status = self._status_label(task.status, language)
-            cadence = self._cadence_label(task.cadence, language) if task.cadence else "—"
-            lines.append(f"{index}. {subject} — {escape(status)} — {escape(cadence)}")
+            bits = [f"{index}. {subject}", escape(status)]
+            if task.cadence:
+                bits.append(escape(self._cadence_label(task.cadence, language)))
+            lines.append(" · ".join(bits))
             if task.last_error:
                 lines.append(strings.TASKS_LAST_ERROR.format(error=escape(task.last_error)))
             buttons: list[Button] = []
@@ -496,20 +504,67 @@ class WatchService:
                 action = await self._task_button(
                     "task_pause", user_id, chat_id, thread_id, task.id, language, "pause"
                 )
-                buttons.append(Button(strings.TASKS_PAUSE, callback_data(action, "pause")))
+                buttons.append(
+                    Button(strings.TASKS_PAUSE_N.format(n=index), callback_data(action, "pause"))
+                )
             if task.status in {"paused", "failed"}:
                 action = await self._task_button(
                     "task_resume", user_id, chat_id, thread_id, task.id, language, "resume"
                 )
-                buttons.append(Button(strings.TASKS_RESUME, callback_data(action, "resume")))
-            if task.status in {"active", "paused", "failed", "awaiting_clarification", "awaiting_schedule", "awaiting_confirm", "draft"}:
+                buttons.append(
+                    Button(strings.TASKS_RESUME_N.format(n=index), callback_data(action, "resume"))
+                )
+            if task.status in {
+                "active",
+                "paused",
+                "failed",
+                "awaiting_clarification",
+                "awaiting_schedule",
+                "awaiting_confirm",
+                "draft",
+            }:
                 action = await self._task_button(
                     "task_cancel", user_id, chat_id, thread_id, task.id, language, "ask"
                 )
-                buttons.append(Button(strings.TASKS_CANCEL, callback_data(action, "ask"), style="danger"))
+                buttons.append(
+                    Button(
+                        strings.TASKS_CANCEL_N.format(n=index),
+                        callback_data(action, "ask"),
+                        style="danger",
+                    )
+                )
             if buttons:
                 rows.append(tuple(buttons))
         return Screen(text="\n".join(lines), rows=tuple(rows))
+
+    async def stale_force_reply_copies(
+        self,
+        *,
+        user_id: int,
+        chat_id: int,
+        task_id: int | None = None,
+    ) -> tuple[TelegramCopy, ...]:
+        """Force-reply setup prompts left after a button tap or when opening /tasks."""
+        found: list[TelegramCopy] = []
+        seen: set[tuple[int, int]] = set()
+        for action in await self._pending.list_open_for_owner(user_id):
+            if action.kind not in {"watch_schedule", "watch_candidate"}:
+                continue
+            if not action.payload.get("reply"):
+                continue
+            if action.chat_id != chat_id:
+                continue
+            if task_id is not None and int(action.payload.get("task_id") or 0) != task_id:
+                continue
+            message_id = action.prompt_message_id
+            if message_id is None:
+                continue
+            key = (action.chat_id, int(message_id))
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(TelegramCopy(chat_id=action.chat_id, message_id=int(message_id)))
+        return tuple(found)
 
     def group_tasks_notice(self, language: str) -> Screen:
         strings = catalog(language)

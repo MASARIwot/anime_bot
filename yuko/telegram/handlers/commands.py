@@ -253,6 +253,13 @@ async def _open_tasks(
     if message.from_user is None:
         return
     language = await _language(commands, message)
+    for copy in await watch.stale_force_reply_copies(
+        user_id=message.from_user.id, chat_id=message.chat.id
+    ):
+        try:
+            await bot.delete_message(copy.chat_id, copy.message_id)
+        except Exception:
+            pass
     screen = await watch.tasks_screen(
         user_id=message.from_user.id,
         chat_id=message.chat.id,
