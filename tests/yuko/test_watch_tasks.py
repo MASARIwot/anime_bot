@@ -443,6 +443,111 @@ async def test_unchanged_report_sends_nothing(sessions) -> None:
 
 
 @pytest.mark.asyncio
+async def test_tasks_keyboard_one_labeled_row_per_task(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    service, watches, _research, _sender = _service(sessions)
+    await watches.create(
+        owner_user_id=7,
+        chat_id=7,
+        origin_chat_id=7,
+        origin="private",
+        visibility="private",
+        raw_request="watch Totoro news",
+        status="awaiting_schedule",
+        subject="Totoro news",
+        subject_kind="anime",
+        query="Totoro news",
+    )
+    await watches.create(
+        owner_user_id=7,
+        chat_id=7,
+        origin_chat_id=7,
+        origin="private",
+        visibility="private",
+        raw_request="watch Mushishi news",
+        status="awaiting_schedule",
+        subject="new Mushishi news",
+        subject_kind="anime",
+        query="Mushishi",
+    )
+    await watches.create(
+        owner_user_id=7,
+        chat_id=7,
+        origin_chat_id=7,
+        origin="private",
+        visibility="private",
+        raw_request="watch Mushishi",
+        status="active",
+        cadence="weekly",
+        subject="news about Mushishi",
+        subject_kind="anime",
+        query="Mushishi",
+        next_run_at=datetime.now(timezone.utc) + timedelta(days=1),
+    )
+    # UA-first: live traffic is mostly Ukrainian; EN catalog must still render.
+    screen = await service.tasks_screen(user_id=7, chat_id=7, thread_id=0, language="uk")
+    assert " — " not in screen.text
+    assert "· —" not in screen.text
+    assert "1. news about Mushishi · активне · Щотижня" in screen.text
+    assert "2. new Mushishi news · очікує розклад" in screen.text
+    assert "3. Totoro news · очікує розклад" in screen.text
+    assert len(screen.rows) == 3
+    labels = [[button.text for button in row] for row in screen.rows]
+    assert labels[0] == ["Пауза · 1", "Скасувати · 1"]
+    assert labels[1] == ["Скасувати · 2"]
+    assert labels[2] == ["Скасувати · 3"]
+    assert all(button.style == "danger" for row in screen.rows for button in row if "Скасувати" in button.text)
+    assert screen.rows[0][0].style is None
+    en = await service.tasks_screen(user_id=7, chat_id=7, thread_id=0, language="en")
+    assert ["Pause · 1", "Cancel · 1"] == [button.text for button in en.rows[0]]
+    assert "1. news about Mushishi · active · Weekly" in en.text
+
+
+@pytest.mark.asyncio
+async def test_stale_force_reply_copies_for_schedule_prompt(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    service, watches, _research, _sender = _service(sessions)
+    pending = PostgresPendingActionRepository(sessions)
+    task = await watches.create(
+        owner_user_id=7,
+        chat_id=7,
+        origin_chat_id=7,
+        origin="private",
+        visibility="private",
+        raw_request="watch Totoro",
+        status="awaiting_schedule",
+        subject="Totoro",
+        subject_kind="anime",
+        query="Totoro",
+    )
+    reply = await pending.add(
+        kind="watch_schedule",
+        chat_id=7,
+        owner_user_id=7,
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        payload={"task_id": task.id, "language": "en", "reply": True},
+        prompt_message_id=4242,
+    )
+    await pending.add(
+        kind="watch_schedule",
+        chat_id=7,
+        owner_user_id=7,
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        payload={"task_id": task.id, "language": "en"},
+        prompt_message_id=1001,
+    )
+    copies = await service.stale_force_reply_copies(user_id=7, chat_id=7)
+    assert len(copies) == 1
+    assert copies[0].message_id == 4242
+    assert copies[0].chat_id == 7
+    scoped = await service.stale_force_reply_copies(user_id=7, chat_id=7, task_id=task.id)
+    assert scoped == copies
+    assert reply.prompt_message_id == 4242
+
+
+@pytest.mark.asyncio
 async def test_tasks_pause_resume_and_cancel_confirmation(sessions) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")

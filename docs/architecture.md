@@ -75,6 +75,18 @@ Required env: `BOT_TOKEN`, `OPENAI_API_KEY`, `DATABASE_URL` (Compose-provided), 
 - CI: `.github/workflows/ci.yml` (Python 3.13 + Postgres 16 + `requirements.txt`).
 - Local/VPS stack: `docker-compose.yml` (service `yuko` + `postgres`).
 
+## Live UX / ops debt (pointer)
+
+Project store checklist (not in git): `docs/yuko-live-ux-debt.md` under the MVS-BOT-20 Project store. Keep it current when live TEST finds UX or egress debt.
+
+Known themes agents should not re-discover blindly:
+
+- **`/tasks` keyboard** — one labeled row per task (**UA-first**, e.g. `Пауза · n` / `Скасувати · n`; EN i18n keys stay); tidy status lines (no cluttered `— —`); clear stale force-reply placeholders when listing or advancing setup.
+- **Jikan** — often unreachable from Mac Compose; fail-fast + honest empty paths.
+- **Posters** — success often depends on **AniList** when Jikan is down (verified Totoro/Mushishi).
+- **Genshin catalog** — landed in #16; `genshin.dev` / `genshin.jmp.blue` may 502/521 from Mac (honest-fail).
+- **Language** — ~99% real traffic is Ukrainian; prefer UA for user-facing `/tasks` and similar UX examples; keep EN catalogs working.
+
 ## Out of scope for drive-by changes
 
 - Do not port legacy LangGraph nodes into `yuko/` one-for-one; reimplement behind services.
