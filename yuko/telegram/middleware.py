@@ -41,11 +41,19 @@ class IdentityMiddleware(BaseMiddleware):
             if message.migrate_to_chat_id:
                 await self._chats.rewrite_chat_id(message.chat.id, int(message.migrate_to_chat_id))
             known = await self._chats.get(message.chat.id)
-            if known is None and self._ops is not None:
+            # Unknown chats are bootstrapped below. Only page ops when a chat we
+            # marked left/kicked starts receiving messages again without a join event.
+            if (
+                known is not None
+                and known.status in {"left", "kicked"}
+                and self._ops is not None
+            ):
                 notice = await self._ops.detected(
                     chat_id=message.chat.id,
                     title=message.chat.title,
                     chat_type=str(message.chat.type),
+                    message_id=message.message_id,
+                    prior_status=known.status,
                 )
                 bot = data.get("bot")
                 if bot is not None:

@@ -40,13 +40,13 @@ _GONE = (
 )
 
 _ALARM_LABELS = {
-    "added": "бота додано до чату",
-    "left": "бот вийшов або його прибрали з чату",
-    "kicked": "бота вигнали з чату",
-    "promoted": "бота підвищено до адміністратора",
-    "demoted": "бота понижено з адміністратора",
-    "lost_delete_rights": "бот втратив право видаляти повідомлення",
-    "detected": "бота виявлено в чаті без запису про вступ",
+    "added": "Yuko додано до чату",
+    "left": "Yuko вийшла або її прибрали з чату",
+    "kicked": "Yuko вигнали з чату",
+    "promoted": "Yuko підвищено до адміністратора",
+    "demoted": "Yuko понижено з адміністратора",
+    "lost_delete_rights": "Yuko втратила право видаляти повідомлення",
+    "detected": "повідомлення з чату, позначеного як покинутий, без події про вступ",
     "gone": "чат позначено як покинутий після помилки надсилання",
 }
 
@@ -83,6 +83,43 @@ def safe_error_detail(error: BaseException | str, *, error_class: str | None = N
 def looks_like_departure(error_text: str) -> bool:
     lowered = (error_text or "").lower()
     return any(marker in lowered for marker in _GONE)
+
+
+def telegram_deep_link(chat_id: int, message_id: int | None = None) -> str:
+    """Build a Telegram deep link to a chat or a specific message.
+
+    Private supergroups/channels use ``t.me/c/<id>/…`` (strip the ``-100`` prefix).
+    Basic groups fall back to ``tg://openmessage`` with chat_id + message_id.
+    """
+    raw = str(int(chat_id))
+    if raw.startswith("-100"):
+        internal = raw[4:]
+        if message_id is not None:
+            return f"https://t.me/c/{internal}/{int(message_id)}"
+        return f"https://t.me/c/{internal}"
+    if message_id is not None:
+        return f"tg://openmessage?chat_id={int(chat_id)}&message_id={int(message_id)}"
+    return f"tg://openmessage?chat_id={int(chat_id)}"
+
+
+def alarm_location_html(
+    *,
+    chat_id: int,
+    title: str | None,
+    chat_type: str,
+    message_id: int | None = None,
+) -> str:
+    """HTML body lines naming the chat and linking to chat / message."""
+    link = telegram_deep_link(chat_id, message_id)
+    lines = [
+        f"Чат: <code>{int(chat_id)}</code>",
+        f"Назва: {escape(title or '—')}",
+        f"Тип: {escape(chat_type or '—')}",
+        f'Посилання: <a href="{escape(link)}">{escape(link)}</a>',
+    ]
+    if message_id is not None:
+        lines.insert(3, f"Повідомлення: <code>{int(message_id)}</code>")
+    return "\n".join(lines)
 
 
 def membership_events(
@@ -152,6 +189,14 @@ class OpsService:
 
     async def _claim(self, kind: str, chat_id: int | None, detail: str) -> bool:
         try:
+            claim = getattr(self._ops, "claim_event", None)
+            if claim is not None:
+                return await claim(
+                    kind=kind,
+                    chat_id=chat_id,
+                    detail=detail[:240],
+                    within=DEDUP_WINDOW,
+                )
             if await self._ops.has_recent_event(kind, chat_id, within=DEDUP_WINDOW):
                 return False
             await self._ops.add_event(kind=kind, chat_id=chat_id, detail=detail[:240])
@@ -249,19 +294,20 @@ class OpsService:
         chat_id: int,
         title: str | None,
         chat_type: str,
+        message_id: int | None = None,
     ) -> OpsNotice | None:
         if kind not in _ALARM_LABELS:
             return None
         if not await self._claim(f"alarm:{kind}", chat_id, kind):
             return None
         label = _ALARM_LABELS[kind]
-        text = (
-            "<b>Подія в чаті</b>\n"
-            f"Чат: <code>{int(chat_id)}</code>\n"
-            f"Назва: {escape(title or '—')}\n"
-            f"Тип: {escape(chat_type or '—')}\n"
-            f"Подія: {escape(label)}"
+        location = alarm_location_html(
+            chat_id=chat_id,
+            title=title,
+            chat_type=chat_type,
+            message_id=message_id,
         )
+        text = f"<b>Подія в чаті</b>\n{location}\nПодія: {escape(label)}"
         logger.info("Alarm %s for chat %s", kind, chat_id)
         return OpsNotice(chat_id=self._config.alarm_chat_id, text=text)
 
@@ -271,12 +317,27 @@ class OpsService:
         chat_id: int,
         title: str | None,
         chat_type: str,
+        message_id: int | None = None,
+        prior_status: str | None = None,
     ) -> OpsNotice | None:
+        """Alarm only when a left/kicked chat is active again without a join event.
+
+        A missing chats row (cold DB / first sight) is bootstrapped silently — that is
+        not evidence that a human poster is a bot, and must not page ops.
+        """
         if chat_type not in {"group", "supergroup"}:
             return None
         if chat_id in self._operational_ids():
             return None
-        return await self.alarm("detected", chat_id=chat_id, title=title, chat_type=chat_type)
+        if prior_status not in {"left", "kicked"}:
+            return None
+        return await self.alarm(
+            "detected",
+            chat_id=chat_id,
+            title=title,
+            chat_type=chat_type,
+            message_id=message_id,
+        )
 
     async def note_send_failure(self, chat_id: int, error_text: str) -> OpsNotice | None:
         if not looks_like_departure(error_text):

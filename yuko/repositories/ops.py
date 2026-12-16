@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import zlib
 from datetime import timedelta
 from typing import Protocol
 
@@ -10,6 +11,12 @@ from yuko.domain.ops import Feedback, MediaFile, OpsEvent
 from yuko.repositories._session import SessionOwner
 
 
+def _advisory_lock_key(kind: str, chat_id: int | None) -> int:
+    """Stable positive int32 key for pg_advisory_xact_lock (not Python's salted hash)."""
+    raw = f"{kind}:{'' if chat_id is None else chat_id}".encode()
+    return zlib.crc32(raw) & 0x7FFFFFFF
+
+
 class OpsRepository(Protocol):
     async def add_feedback(self, *, user_id: int, chat_id: int, body: str) -> Feedback: ...
 
@@ -17,6 +24,15 @@ class OpsRepository(Protocol):
 
     async def has_recent_event(
         self, kind: str, chat_id: int | None, *, within: timedelta = timedelta(minutes=10)
+    ) -> bool: ...
+
+    async def claim_event(
+        self,
+        *,
+        kind: str,
+        chat_id: int | None,
+        detail: str | None,
+        within: timedelta = timedelta(minutes=10),
     ) -> bool: ...
 
     async def get_media(self, content_key: str) -> MediaFile | None: ...
@@ -120,6 +136,49 @@ class PostgresOpsRepository(SessionOwner):
                 )
             ).first()
             return row is not None
+
+    async def claim_event(
+        self,
+        *,
+        kind: str,
+        chat_id: int | None,
+        detail: str | None,
+        within: timedelta = timedelta(minutes=10),
+    ) -> bool:
+        """Insert an ops event unless the same kind+chat was recorded inside ``within``.
+
+        Uses a transaction-scoped advisory lock so concurrent handlers cannot
+        double-claim the same alarm/maintenance notice.
+        """
+        lock_key = _advisory_lock_key(kind, chat_id)
+        async with self.session_scope() as session:
+            await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
+            recent = (
+                await session.execute(
+                    text(
+                        """
+                        SELECT 1 FROM ops_events
+                        WHERE kind = :kind
+                          AND chat_id IS NOT DISTINCT FROM :chat_id
+                          AND created_at >= now() - CAST(:seconds AS integer) * interval '1 second'
+                        LIMIT 1
+                        """
+                    ),
+                    {"kind": kind, "chat_id": chat_id, "seconds": int(within.total_seconds())},
+                )
+            ).first()
+            if recent is not None:
+                return False
+            await session.execute(
+                text(
+                    """
+                    INSERT INTO ops_events (kind, chat_id, detail, created_at)
+                    VALUES (:kind, :chat_id, :detail, now())
+                    """
+                ),
+                {"kind": kind, "chat_id": chat_id, "detail": detail},
+            )
+            return True
 
     async def get_media(self, content_key: str) -> MediaFile | None:
         async with self.session_scope() as session:
