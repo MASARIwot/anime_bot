@@ -171,6 +171,8 @@ async def test_news_picker_snapshot_survives_a_new_service(sessions, settings) -
     translator = FakeTranslator()
     screen = await _picker(sessions, translator).news_screen("uk", -100)
     assert screen.rows
+    assert "Аніме цього сезону" in screen.text
+    assert "Обери, що тебе цікавить" in screen.text
     token_data = screen.rows[0][0].callback_data
     assert token_data is not None
     stored = await PostgresPendingActionRepository(sessions).get(token_data.split(":")[1])
@@ -180,19 +182,51 @@ async def test_news_picker_snapshot_survives_a_new_service(sessions, settings) -
     assert stored.payload["show"]["image_url"]
 
     restarted = _callbacks(sessions, settings, picker=_picker(sessions, translator))
+    # Café-style: board language from payload wins (like /menu), edit in place — no new posts.
     outcome = await restarted.handle(token_data, 8, chat_id=-100, language_code="en")
-    assert outcome.photo_url == "https://example.test/frieren.jpg"
-    assert outcome.photo_caption is not None
-    assert "Frieren" in outcome.photo_caption
-    assert "переклад:" not in outcome.photo_caption
-    assert translator.calls == 0
+    assert outcome.edit is not None
+    assert outcome.photo_url is None
+    assert outcome.post is None
+    assert outcome.follow_up is None
+    assert "Frieren" in outcome.edit.text
+    assert "переклад:" in outcome.edit.text
+    assert "Постер:" in outcome.edit.text
+    assert outcome.edit.rows and outcome.edit.rows[0][0].text == "Усі новини"
+    assert translator.calls == 1
     lines = await PostgresMessageRepository(sessions).recent_in_thread(-100, 0)
     assert any("Frieren" in row.content for row in lines)
 
     again = await restarted.handle(token_data, 7, chat_id=-100, language_code="uk")
-    assert again.photo_caption is not None
-    assert "переклад:" in again.photo_caption
-    assert translator.calls == 1
+    assert again.edit is not None
+    assert again.photo_url is None
+    assert again.post is None
+    assert "переклад:" in again.edit.text
+    assert translator.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_news_pick_edits_same_message_and_back_returns_board(sessions, settings) -> None:
+    translator = FakeTranslator()
+    picker = _picker(sessions, translator)
+    screen = await picker.news_screen("uk", -100)
+    pick = screen.rows[0][0].callback_data
+    callbacks = _callbacks(sessions, settings, picker=picker)
+
+    detail = await callbacks.handle(pick, 7, chat_id=-100, language_code="en")
+    assert detail.edit is not None
+    assert detail.photo_url is None
+    assert detail.post is None
+    assert detail.follow_up is None
+    back = detail.edit.rows[0][0].callback_data
+    assert back is not None
+
+    home = await callbacks.handle(back, 7, chat_id=-100, language_code="en")
+    assert home.edit is not None
+    assert home.photo_url is None
+    assert home.post is None
+    assert "Аніме цього сезону" in home.edit.text
+    assert "Обери, що тебе цікавить" in home.edit.text
+    assert home.edit.rows
 
 
 @pytest.mark.asyncio
@@ -208,6 +242,7 @@ async def test_expired_anime_pick_is_rejected(sessions, settings) -> None:
     outcome = await _callbacks(sessions, settings).handle(f"cb:{action.id}:pick", 7, chat_id=-100)
     assert outcome.alert is True
     assert outcome.photo_url is None
+    assert outcome.edit is None
 
 
 @pytest.mark.asyncio

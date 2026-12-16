@@ -16,7 +16,6 @@ from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.services.memory import callback_data
 
 PICK_TTL = timedelta(days=7)
-CAPTION_LIMIT = 1024
 LONG_SYNOPSIS = 180
 
 
@@ -37,7 +36,8 @@ def snapshot_show(show: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def split_caption(caption: str, limit: int = CAPTION_LIMIT) -> tuple[str, str | None]:
+def split_caption(caption: str, limit: int = 1024) -> tuple[str, str | None]:
+    """Split a long caption for Telegram photo limits (kept for callers/tests)."""
     if len(caption) <= limit:
         return caption, None
     cut = caption.rfind("\n", 0, limit)
@@ -58,6 +58,25 @@ class AnimePickerService:
         self._anime = anime
         self._translator = translator
         self._messages = messages
+
+    async def _nav_button(
+        self,
+        *,
+        text: str,
+        chat_id: int,
+        thread_id: int,
+        language: str,
+        action: str,
+    ) -> Button:
+        stored = await self._pending.add(
+            kind="news_action",
+            chat_id=chat_id,
+            thread_id=thread_id,
+            owner_user_id=None,
+            expires_at=datetime.now(timezone.utc) + PICK_TTL,
+            payload={"action": action, "language": language},
+        )
+        return Button(text=text[:40], callback_data=callback_data(stored.id, "open"))
 
     async def buttons_for(
         self,
@@ -120,6 +139,18 @@ class AnimePickerService:
             return None
         return Screen(text="", rows=rows, html=True)
 
+    async def open(self, payload: dict[str, Any], chat_id: int, thread_id: int = 0) -> CallbackOutcome:
+        language = str(payload.get("language") or "uk")
+        if language not in {"uk", "en"}:
+            language = "uk"
+        action = str(payload.get("action") or "")
+        if action == "home":
+            return CallbackOutcome(
+                edit=await self.news_screen(language, chat_id, thread_id),
+                changed=True,
+            )
+        return CallbackOutcome(toast=catalog(language).CALLBACK_EXPIRED, alert=True)
+
     async def choose(
         self,
         payload: dict[str, Any],
@@ -132,6 +163,7 @@ class AnimePickerService:
         show = payload.get("show")
         if not isinstance(show, dict) or not show.get("title"):
             return CallbackOutcome(toast=catalog(language).CALLBACK_EXPIRED, alert=True)
+        strings = catalog(language)
         synopsis = str(show.get("synopsis") or "")
         if language == "uk" and synopsis:
             synopsis = await self._translator.translate(synopsis, language)
@@ -141,47 +173,40 @@ class AnimePickerService:
         if len(synopsis) >= LONG_SYNOPSIS:
             body = f"<blockquote expandable>{body}</blockquote>"
         lines = [f"<b>{title}</b> — {score}", body]
+        image = show.get("image_url")
+        if image:
+            lines.append(strings.NEWS_POSTER.format(url=escape(image)))
         if show.get("trailer_url"):
-            lines.append(catalog(language).NEWS_TRAILER.format(url=escape(show.get("trailer_url"))))
+            lines.append(strings.NEWS_TRAILER.format(url=escape(show.get("trailer_url"))))
         caption = "\n".join(line for line in lines if line)
-        head, rest = split_caption(caption)
         if self._messages is not None:
             await self._messages.add(
                 chat_id=chat_id,
                 thread_id=thread_id,
                 user_id=user_id,
                 role="user",
-                content=catalog(language).NEWS_CHOSEN.format(title=str(show.get("title") or "")),
+                content=strings.NEWS_CHOSEN.format(title=str(show.get("title") or "")),
             )
-        image = show.get("image_url")
-        cache_key = None
-        if show.get("mal_id") is not None:
-            cache_key = f"poster:{show.get('mal_id')}"
         trailer = ""
         if show.get("trailer_url"):
-            trailer = catalog(language).NEWS_TRAILER.format(url=str(show.get("trailer_url")))
+            trailer = strings.NEWS_TRAILER.format(url=str(show.get("trailer_url")))
+        back = await self._nav_button(
+            text=strings.NEWS_BACK,
+            chat_id=chat_id,
+            thread_id=thread_id,
+            language=language,
+            action="home",
+        )
         detail = Screen(
             text=caption,
+            rows=((back,),),
             html=True,
             rich=anime_document(
                 str(show.get("title") or ""),
                 str(show.get("score") if show.get("score") is not None else ""),
                 synopsis,
-                catalog(language).NEWS_TITLE,
+                strings.NEWS_TITLE,
                 trailer,
             ),
         )
-        if image:
-            return CallbackOutcome(
-                photo_url=str(image),
-                photo_caption=head,
-                follow_up=rest,
-                cache_key=cache_key,
-                changed=True,
-                post=detail,
-            )
-        return CallbackOutcome(
-            post=detail,
-            follow_up=None,
-            changed=True,
-        )
+        return CallbackOutcome(edit=detail, changed=True)

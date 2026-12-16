@@ -27,6 +27,8 @@ def test_slash_commands_use_preferred_not_latin_detect() -> None:
     assert choose_language("/tasks", preferred="uk") == "uk"
     assert choose_language("/tasks", preferred="en") == "en"
     assert choose_language("/tasks@yuko_bot", preferred="uk") == "uk"
+    assert choose_language("/news@melvoice_bot", preferred="uk", language_code="en") == "uk"
+    assert choose_language("/news@melvoice_bot", preferred=None, language_code=None) == "uk"
     assert choose_language("/language uk", preferred="uk") == "uk"
     assert choose_language("/help", preferred=None, language_code=None) == "uk"
     assert choose_language("/help", preferred=None, language_code="en") == "en"
@@ -63,5 +65,8 @@ async def test_command_language_for_respects_preferred_on_slash(sessions) -> Non
     )
     assert await commands.language_for(7, "/tasks", "en") == "uk"
     assert await commands.language_for(7, "/tasks@yuko_bot", "en") == "uk"
+    assert await commands.language_for(7, "/news@melvoice_bot", "en") == "uk"
+    assert choose_language("/news@melvoice_bot", preferred="uk", language_code="en") == "uk"
     await users.set_preferred_language(7, "en")
     assert await commands.language_for(7, "/tasks", "uk") == "en"
+    assert await commands.language_for(7, "/news@melvoice_bot", "uk") == "en"
