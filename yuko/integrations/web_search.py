@@ -136,16 +136,25 @@ class DuckDuckGoSearch:
         return results
 
     async def results(self, query: str, limit: int = 5) -> list[dict[str, str]]:
+        # Instant Answer often 403s from datacenter/Mac egress; keep HTML as a
+        # real fallback instead of aborting the whole search on that error.
+        found: list[dict[str, str]] = []
+        normalized = normalize_query(query)
         try:
             found = await self._instant(query, limit)
-            normalized = normalize_query(query)
             if not found and normalized and normalized != query.strip().lower():
                 found = await self._instant(normalized, limit)
-            if not found:
-                found = await self._html(normalized or query, limit)
-            return found
         except Exception as exc:
-            logger.warning("Web search failed: %s", type(exc).__name__)
+            detail = str(exc).strip() or type(exc).__name__
+            logger.warning("Web search instant failed: %s", detail)
+            found = []
+        if found:
+            return found
+        try:
+            return await self._html(normalized or query, limit)
+        except Exception as exc:
+            detail = str(exc).strip() or type(exc).__name__
+            logger.warning("Web search failed: %s", detail)
             return []
 
     async def context(self, query: str, limit: int = 4) -> str:
