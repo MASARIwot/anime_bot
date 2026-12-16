@@ -7,7 +7,7 @@ import logging
 import re
 
 from aiogram import Bot
-from aiogram.enums import ChatAction
+from aiogram.enums import ChatAction, ParseMode
 from aiogram.methods import SendMessage
 from aiogram.types import EphemeralMessageParameters, Message
 
@@ -144,7 +144,7 @@ async def send_screen(
                 logger.warning("Screen edit failed for chat %s", message.chat.id)
 
     async def fallback() -> Message:
-        return await message.answer(body, **kwargs)
+        return await message.answer(body, parse_mode=ParseMode.HTML, **kwargs)
 
     bot = getattr(message, "bot", None)
     sent = await _send_rich_or_html(
@@ -369,7 +369,12 @@ async def _send_poster(
     caption = caption[:1024]
     try:
         await bot.send_chat_action(message.chat.id, ChatAction.UPLOAD_PHOTO)
-        await message.answer_photo(image_url, caption=caption, **send_kwargs)
+        await message.answer_photo(
+            image_url,
+            caption=caption,
+            parse_mode=ParseMode.HTML,
+            **send_kwargs,
+        )
         return True
     except Exception:
         logger.warning("Poster send failed for chat %s", message.chat.id)
@@ -466,6 +471,7 @@ async def send_turn_result(
                 else:
                     sent = await message.reply(
                         body,
+                        parse_mode=ParseMode.HTML,
                         disable_web_page_preview=outgoing.disable_preview,
                         **reply_kwargs,
                     )

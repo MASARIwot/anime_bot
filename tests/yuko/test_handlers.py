@@ -138,8 +138,9 @@ async def test_handler_escapes_model_text(sessions) -> None:
         StickerCooldown(),
         FakeAnime(),
     )
+    # Telegram-safe tags from the model are kept (not double-escaped to literals).
     assert sink.replies == [prepared_text("<b>не html</b>", already_html=False)]
-    assert "<b>" not in sink.replies[0]
+    assert sink.replies[0] == "<b>не html</b>"
 
 
 @pytest.mark.asyncio
