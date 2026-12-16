@@ -69,7 +69,7 @@ REPORT_STAFF = (
     "<b>Reason:</b> {reason}\n\n"
     "<b>Message:</b>\n{excerpt}"
 )
-NUDGE = "hey {name}, let's skip that, okay?"
+NUDGE = "easy, {name} — we brew lattes here, not venom ☕"
 FALLBACK = "Give me a second, my thoughts wandered. Say that again?"
 POSTER_UNAVAILABLE = "I couldn't fetch the poster image right now."
 WATCH_LATER = "I am not setting up scheduled watches from this message yet. You can just ask."

@@ -11,9 +11,13 @@ from yuko.agents.outputs import TriageOutput
 from yuko.integrations.models import ModelClient, ModelRole
 
 _PROMPT = """\
-You review one reported Telegram message from a Ukrainian or English café chat.
+You review one reported Telegram message from a Ukrainian or English adult anime café.
+Tone of the room is light and funny; mild teasing, swearing-as-filler, and flirty
+PG-13 banter are normal — do not treat them as high severity.
+Hard line for real spam, abuse, harassment, threats, and bot-like flooding.
 Return a verdict, severity, a short summary, a suggested staff action, and a
 blocklist keyword only when a specific word or short phrase should be blocked.
+Prefer dismiss for café ribbing; warn / blocklist only when harm is clear.
 Do not repeat surrounding conversation. The summary stays short.
 """
 

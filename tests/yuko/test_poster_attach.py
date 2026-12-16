@@ -123,6 +123,9 @@ async def test_persona_allows_mild_fanservice_and_poster_attach(sessions) -> Non
     assert "PG-13" in group
     assert "fanservice" in group.lower() or "Fanservice" in group
     assert "porn" in group.lower()
+    assert "light and funny" in group.lower()
+    assert "flirty" in group.lower()
+    assert "spam" in group.lower() and "abuse" in group.lower()
     assert "anime_image" in group
     assert "Pinterest" in group or "Etsy" in group
     dm = await builder.build(
@@ -132,3 +135,4 @@ async def test_persona_allows_mild_fanservice_and_poster_attach(sessions) -> Non
         context="(none)",
     )
     assert "official promo art" in dm.lower() or "promo art" in dm.lower()
+    assert "flirty" in dm.lower() or "funny" in dm.lower()

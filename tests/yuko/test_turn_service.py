@@ -35,14 +35,17 @@ async def test_moderation_exit_nudges_and_skips_the_model(sessions) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")
     turns, reply, _intent, vibe = await build_turns(sessions)
-    result = await turns.handle(turn(text="ти тупий"))
+    # Hard abuse still auto-nudges; mild "тупий" alone must not (see café moderation tests).
+    result = await turns.handle(turn(text="ти мудак"))
     assert result.kind == "nudge"
     assert result.messages
     assert "Оля" in result.messages[0].text
+    assert result.sticker_mood == "shy"
+    assert result.messages[0].sticker_file_id
     assert reply.calls == 0
     assert vibe.calls == 0
     assert "log_chat" not in result.steps
-    second = await turns.handle(turn(text="ти тупий", telegram_message_id=11))
+    second = await turns.handle(turn(text="ти мудак", telegram_message_id=11))
     assert second.kind != "nudge"
 
 
