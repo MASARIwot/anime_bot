@@ -21,6 +21,7 @@ _QUERY_NOISE = re.compile(
     r"yuko|юко|yoko|youko|"
     r"what(?:'s| is| are)?|who(?:'s| is)?|tell me about|look up|search|"
     r"опиши|що|хто|розкажи|пошукай|знайди|"
+    r"такий|така|такі|таке|мені|про|"
     r"this|that|the|a|an|about|on|in|photo|image|picture|screenshot|"
     r"фото|фотці|картинці|скрін|скриншот"
     r")\b",
