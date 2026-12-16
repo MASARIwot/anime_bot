@@ -63,8 +63,9 @@ class Settings(BaseSettings):
     alarm_chat_id: int = Field(alias="ALARM_CHAT_ID")
     feedback_chat_id: int | None = Field(default=None, alias="FEEDBACK_CHAT_ID")
 
-    chat_model: str = Field(default="gpt-4o-mini", alias="CHAT_MODEL")
-    classify_model: str | None = Field(default=None, alias="CLASSIFY_MODEL")
+    # Luna is cheaper/newer than mini for chat; classify stays on mini for cheap intent/vibe.
+    chat_model: str = Field(default="gpt-6-luna", alias="CHAT_MODEL")
+    classify_model: str | None = Field(default="gpt-4o-mini", alias="CLASSIFY_MODEL")
     translate_model: str | None = Field(default=None, alias="TRANSLATE_MODEL")
     embedding_model: str = Field(default="text-embedding-3-small", alias="EMBEDDING_MODEL")
 

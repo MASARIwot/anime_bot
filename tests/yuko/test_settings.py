@@ -28,7 +28,7 @@ def test_settings_load_required_values(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.maintenance_chat_id == -2
     assert settings.alarm_chat_id == -3
     assert settings.feedback_chat_id == -2
-    assert settings.chat_model == "gpt-4o-mini"
+    assert settings.chat_model == "gpt-6-luna"
     assert settings.classify_model == "gpt-4o-mini"
     assert settings.translate_model == "gpt-4o-mini"
     assert settings.embedding_model == "text-embedding-3-small"
@@ -80,6 +80,7 @@ def test_config_loader_keeps_validated_settings(monkeypatch: pytest.MonkeyPatch)
     assert config.bot_token == "token"
     assert config.admin_ids == [11, 22]
     assert config.feedback_chat_id == -2
+    assert config.chat_model == "gpt-6-luna"
     assert config.classify_model == "gpt-4o-mini"
     assert config.database_url.startswith("postgresql+asyncpg://")
     assert config.sqlalchemy_url == config.database_url

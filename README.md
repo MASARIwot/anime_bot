@@ -65,7 +65,7 @@ Copy `.env.example` → `.env`. **Chat titles/names are free-form and ignored fo
 | Variable | Purpose |
 |---|---|
 | `FEEDBACK_CHAT_ID` | `/idea` destination; defaults to `MAINTENANCE_CHAT_ID` |
-| `CHAT_MODEL` / `CLASSIFY_MODEL` / `TRANSLATE_MODEL` / `EMBEDDING_MODEL` | Model overrides (defaults: `gpt-4o-mini`, `text-embedding-3-small`) |
+| `CHAT_MODEL` / `CLASSIFY_MODEL` / `TRANSLATE_MODEL` / `EMBEDDING_MODEL` | Model overrides (defaults: `gpt-6-luna` chat, `gpt-4o-mini` classify/translate, `text-embedding-3-small` embeddings) |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | Compose Postgres credentials (default `yuko`); keep in sync if changed |
 | `STICKER_CATALOG_OVERRIDE` | Optional path to a sticker catalog JSON |
 | `IMPORT_ORIGIN_CHAT_ID` / `IMPORT_SOURCE_PATH` | One-shot SQLite→Postgres importer |
