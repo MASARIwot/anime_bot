@@ -11,17 +11,20 @@ from aiogram.enums import ChatAction
 from aiogram.types import Message
 
 from yuko.integrations.anime import AnimeLookup
+from yuko.services.cafe_quiet import classify_quiet_reaction, is_cafe_group, is_staff_chat
 from yuko.services.memory import MemoryService
 from yuko.services.ops import OpsService
 from yuko.services.privacy import PrivacyService
 from yuko.services.reports import ReportService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
 from yuko.services.turn import TurnService, wants_nearby_media
+from yuko.settings import ConfigLoader
 from yuko.telegram.context import BotIdentity, apply_prepared_media, command_target, turn_request_from_message
 from yuko.telegram.handlers.commands import _refresh_delete_rights
 from yuko.telegram.handlers.staff import post_staff_case
 from yuko.telegram.media import prepare_media, recent_media_cache
 from yuko.telegram.notices import send_notice
+from yuko.telegram.presenters.reaction import set_quiet_reaction
 from yuko.telegram.presenters.send import send_turn_result
 
 logger = logging.getLogger(__name__)
@@ -73,6 +76,7 @@ async def handle_message(
     watch=None,
     polls=None,
     ops_service: OpsService | None = None,
+    config: ConfigLoader | None = None,
 ) -> None:
     if message.from_user is None:
         return
@@ -101,6 +105,8 @@ async def handle_message(
         _name, target = command_target(text)
         _ = target
         return
+
+    await _maybe_quiet_reaction(message, bot, privacy=privacy, config=config)
 
     # Show typing/draft before media download + tools so the chat is not dead during waits.
     private = str(message.chat.type) == "private"
@@ -154,4 +160,34 @@ async def handle_message(
         bot_username=bot_identity.username,
         watch=watch,
         polls=polls,
+    )
+
+
+async def _maybe_quiet_reaction(
+    message: Message,
+    bot: Bot,
+    *,
+    privacy: PrivacyService | None,
+    config: ConfigLoader | None,
+) -> None:
+    """One free reaction for a hello or a thanks. Other lines stay unmarked."""
+    if message.from_user is None or message.message_id is None:
+        return
+    if message.new_chat_members:
+        return
+    chat_type = str(message.chat.type)
+    if chat_type != "private" and not is_cafe_group(chat_type):
+        return
+    if is_staff_chat(config, message.chat.id):
+        return
+    if privacy is not None and await privacy.is_opted_out(message.from_user.id):
+        return
+    reaction = classify_quiet_reaction(message.text or message.caption or "")
+    if reaction is None:
+        return
+    await set_quiet_reaction(
+        bot,
+        chat_id=message.chat.id,
+        message_id=int(message.message_id),
+        emoji=reaction.emoji,
     )

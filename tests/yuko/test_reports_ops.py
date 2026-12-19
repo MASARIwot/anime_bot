@@ -27,6 +27,7 @@ from yuko.telegram.handlers.membership import (
     on_chat_member,
     on_my_chat_member,
     on_new_chat_members,
+    reset_join_watch,
 )
 from yuko.telegram.middleware import IdentityMiddleware
 
@@ -655,6 +656,7 @@ def test_join_burst_alerts_once_and_dedupes_same_user() -> None:
 async def test_foreign_bot_join_alarms_and_human_join_stays_quiet(sessions, settings) -> None:
     from aiogram.types import Chat, Message, User
 
+    reset_join_watch()
     chats = PostgresChatRepository(sessions)
     ops = OpsService(PostgresOpsRepository(sessions), settings, chats)
     sent: list[tuple[int, str]] = []
@@ -678,7 +680,11 @@ async def test_foreign_bot_join_alarms_and_human_join_stays_quiet(sessions, sett
         new_chat_members=[User(id=7, is_bot=False, first_name="Оля")],
     )
     await on_new_chat_members(human, RecordingBot(), ops, identity)  # type: ignore[arg-type]
-    assert sent == []
+    cafe = [item for item in sent if item[0] == -5530821534]
+    alarm = [item for item in sent if item[0] == settings.alarm_chat_id]
+    assert cafe and "Ласкаво просимо" in cafe[0][1]
+    assert alarm == []
+    sent.clear()
 
     bot_join = Message(
         message_id=12,

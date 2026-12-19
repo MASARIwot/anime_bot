@@ -59,6 +59,9 @@ class FakeBot:
     async def send_sticker(self, chat_id, file_id, **kwargs) -> None:
         self.sent.append(("sticker", chat_id, file_id))
 
+    async def set_message_reaction(self, chat_id, message_id, reaction=None, **kwargs) -> None:
+        self.sent.append(("reaction", chat_id, message_id, reaction, kwargs))
+
 
 class RecordingMessage(Message):
     pass

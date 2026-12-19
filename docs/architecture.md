@@ -85,9 +85,15 @@ Alarm chat (`ALARM_CHAT_ID`) gets membership events (added/left/kicked/rights) a
 Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`, admin `chat_member`, `chat_join_request`):
 - Another bot joining (`new_chat_members` or `chat_member`) → alarm. Yuko herself is skipped.
 - A bot `chat_join_request` → alarm, and decline when the bot has invite rights.
-- A burst of human joins (8 in 60s) → alarm. Ordinary one-off joins stay quiet.
+- A burst of human joins (8 in 60s) → alarm. A join burst is not greeted.
+- An ordinary single human join gets a short Ukrainian café hello. Bot joins, Yuko’s own join, and staff chats stay without that greeting. A join never opens a Support case.
 - A delivered message from another bot → ignored, alarm. Yuko does not chat with other bots.
-- `chat_member` needs the bot to be a group admin; service-message joins still cover the default case.
+- `chat_member` needs the bot to be a group admin; service-message joins still cover the default case. The same person is greeted once if both updates arrive.
+
+## Quiet café gestures (rewrite)
+
+- A hello or a thanks gets one free `setMessageReaction` (🤗 / 🙏). Those are allowed `ReactionTypeEmoji` values.
+- Other messages stay without a reaction. Commands, bot messages, opted-out users, and staff chats are skipped.
 
 ## Moderation → Support (`MODERATION_CHAT_ID`)
 
