@@ -426,9 +426,18 @@ class FakePollDrafter:
             parsed = normalize_draft(current.question, current.options, language=language)
             return parsed
         question = "Що дивимось сьогодні?" if language != "en" else "What are we watching today?"
-        if "кав" in (context + ask).casefold() or "лат" in (context + ask).casefold():
+        if correction:
+            first_line = next((line.strip() for line in correction.splitlines() if line.strip()), "")
+            if first_line:
+                question = first_line
+        elif "кав" in (context + ask).casefold() or "лат" in (context + ask).casefold():
             question = "Що беремо?" if language != "en" else "What should we get?"
-        return normalize_draft(question, options or ["Так", "Ні"], language=language)
+        # Leave labels such as «Питання:» on the question so PollService.normalize_draft can strip them.
+        return PollDraft(
+            question=question,
+            options=tuple(options or ["Так", "Ні"]),
+            language=language if language in {"uk", "en"} else "uk",
+        )
 
 
 class FakePollClient:

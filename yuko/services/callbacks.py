@@ -90,7 +90,16 @@ class CallbackService:
                 str(action.payload.get("language") or "") or None,
                 language_code,
                 prefer_payload=action.kind
-                in {"menu_action", "pick", "news_action", "steam_pick", "steam_news_action"},
+                in {
+                    "menu_action",
+                    "pick",
+                    "news_action",
+                    "steam_pick",
+                    "steam_news_action",
+                    "poll_send",
+                    "poll_fix",
+                    "poll_cancel",
+                },
             )
         strings = catalog(language)
         if action is None:

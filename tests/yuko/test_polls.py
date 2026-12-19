@@ -36,6 +36,8 @@ def test_looks_like_poll_ask_and_exact_parse() -> None:
     assert parse_exact_poll("Юко, зроби опитування") is None
     corrected = parse_exact_poll("Питання: Що беремо?\n1. лате\n2. какао")
     assert corrected is not None
+    assert corrected.question == "Що беремо?"
+    assert "Питання:" not in corrected.question
     assert corrected.options == ("лате", "какао")
 
 
@@ -71,10 +73,22 @@ def _tokens(screen) -> list[tuple[str, str]]:
     return found
 
 
-async def _tap(callbacks: CallbackService, screen, verb: str, actor: int = 7, chat_id: int = -100):
+async def _tap(
+    callbacks: CallbackService,
+    screen,
+    verb: str,
+    actor: int = 7,
+    chat_id: int = -100,
+    language_code: str | None = None,
+):
     for token, found_verb in _tokens(screen):
         if found_verb == verb:
-            return await callbacks.handle(f"cb:{token}:{verb}", actor, chat_id=chat_id)
+            return await callbacks.handle(
+                f"cb:{token}:{verb}",
+                actor,
+                chat_id=chat_id,
+                language_code=language_code,
+            )
     raise AssertionError(f"no button for {verb}")
 
 
@@ -118,6 +132,7 @@ async def test_correction_updates_the_draft(sessions) -> None:
     assert corrected.kind == "poll"
     assert corrected.poll_prompt is not None
     assert "Що беремо?" in corrected.poll_prompt.screen.text
+    assert "Питання:" not in corrected.poll_prompt.screen.text
     assert "лате" in corrected.poll_prompt.screen.text
     assert "какао" in corrected.poll_prompt.screen.text
     assert client.sent == []
@@ -203,3 +218,121 @@ async def test_second_poll_ask_while_draft_open_does_not_send(sessions) -> None:
     assert second.poll_prompt is not None
     assert client.sent == []
     assert drafter.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_poll_callbacks_stay_ukrainian_when_telegram_language_is_en(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="en")
+    pending = PostgresPendingActionRepository(sessions)
+    messages = PostgresMessageRepository(sessions)
+    moderation = PostgresModerationRepository(sessions)
+    await moderation.seed_defaults_if_empty()
+    polls = PollService(pending, messages, FakePollDrafter(), client=FakePollClient())
+    turns, _reply, _intent, _vibe = await build_turns(sessions)
+    turns._polls = polls
+    callbacks = CallbackService(
+        pending,
+        MemoryService(PostgresFactRepository(sessions), pending),
+        PrivacyService(users),
+        users,
+        polls=polls,
+    )
+
+    async def draft():
+        result = await turns.handle(
+            turn(text="Юко, зроби опитування", language_code="en", telegram_message_id=20)
+        )
+        assert result.kind == "poll"
+        assert result.poll_prompt is not None
+        assert "Чернетка опитування" in result.poll_prompt.screen.text
+        return result.poll_prompt.screen
+
+    fix = await _tap(callbacks, await draft(), "fix", language_code="en")
+    assert fix.edit is not None
+    assert fix.edit.text == "Напиши виправлення у відповіді."
+    assert "Reply with the correction." not in fix.edit.text
+
+    cancelled = await _tap(callbacks, await draft(), "no", language_code="en")
+    assert cancelled.edit is not None
+    assert cancelled.edit.text == "Опитування скасовано."
+    assert "The poll was cancelled." not in cancelled.edit.text
+
+    sent = await _tap(callbacks, await draft(), "yes", language_code="en")
+    assert sent.edit is not None
+    assert sent.edit.text == "Надіслала опитування."
+    assert "Poll sent." not in sent.edit.text
+
+
+@pytest.mark.asyncio
+async def test_poll_callbacks_use_saved_english(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="en")
+    await users.set_preferred_language(7, "en")
+    pending = PostgresPendingActionRepository(sessions)
+    messages = PostgresMessageRepository(sessions)
+    moderation = PostgresModerationRepository(sessions)
+    await moderation.seed_defaults_if_empty()
+    client = FakePollClient()
+    polls = PollService(
+        pending,
+        messages,
+        FakePollDrafter(
+            PollDraft(
+                question="What are we watching today?",
+                options=("Frieren", "Apothecary"),
+                language="en",
+            )
+        ),
+        client=client,
+    )
+    turns, _reply, _intent, _vibe = await build_turns(sessions)
+    turns._polls = polls
+    callbacks = CallbackService(
+        pending,
+        MemoryService(PostgresFactRepository(sessions), pending),
+        PrivacyService(users),
+        users,
+        polls=polls,
+    )
+    drafted = await turns.handle(
+        turn(text="Yuko, make a poll", language_code="uk", telegram_message_id=21)
+    )
+    assert drafted.poll_prompt is not None
+    assert "Poll draft." in drafted.poll_prompt.screen.text
+    outcome = await _tap(callbacks, drafted.poll_prompt.screen, "yes", language_code="uk")
+    assert outcome.edit is not None
+    assert outcome.edit.text == "Poll sent."
+    assert client.sent
+
+
+@pytest.mark.asyncio
+async def test_correction_from_model_strips_pytannia_prefix(sessions) -> None:
+    turns, polls, _callbacks, drafter, client, _reply, _intent, _pending = await _wired(
+        sessions,
+        drafter=FakePollDrafter(
+            PollDraft(
+                question="Питання: Що дивимось сьогодні?",
+                options=("Frieren", "Аптекарка"),
+                language="uk",
+            )
+        ),
+    )
+    drafted = await turns.handle(turn(text="Юко, зроби опитування"))
+    assert drafted.poll_prompt is not None
+    await polls.bind_prompts(drafted.poll_prompt.prompt_ids, 50, drafted.poll_prompt.reply_id, 50)
+    # Live café correction: unlabeled options so parse_exact_poll falls through to the drafter.
+    corrected = await turns.handle(
+        turn(
+            text="Питання: Що дивимось сьогодні?\nFrieren\nАптекарка",
+            telegram_message_id=11,
+            reply_to_message_id=50,
+            reply_to_user_id=99,
+        )
+    )
+    assert corrected.kind == "poll"
+    assert corrected.poll_prompt is not None
+    assert "Що дивимось сьогодні?" in corrected.poll_prompt.screen.text
+    assert "Питання:" not in corrected.poll_prompt.screen.text
+    assert client.sent == []
+    assert drafter.last_correction is not None
