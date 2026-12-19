@@ -55,7 +55,7 @@ Startup (`yuko/main.py`): load `ConfigLoader` → open engine/pool → run Alemb
 | `settings.py` | Env validation; single `ConfigLoader` |
 | `domain/` | Plain dataclasses/enums; no I/O |
 | `repositories/` | SQLAlchemy sessions; SQL stays here |
-| `services/` | Turn pipeline, gate, memory, menu, reports, watch, polls, scheduler, entity lookup chain, … |
+| `services/` | Turn pipeline, gate, memory, menu, reports, watch, polls, gap notes, scheduler, entity lookup chain, … |
 | `agents/` | PydanticAI agents (reply, vibe, intent, triage, …) |
 | `telegram/` | Handlers, middleware, presenters, delivery |
 | `integrations/` | External HTTP / media / OpenAI client wrapper; `anime.py` + `anilist.py` fallback chain; `franchise.py` registry + `genshin.py` Project Amber catalog + `warhammer40k.py` Wahapedia 11e CSV catalog + `starrail.py` Project Yatta catalog; `steam.py` public Steam store game lookup; `steam_news.py` official per-app Steam store RSS; `catalog_names.py` UA Cyrillic→Latin name resolver |
@@ -68,7 +68,7 @@ Startup (`yuko/main.py`): load `ConfigLoader` → open engine/pool → run Alemb
 ## Config surface (rewrite)
 
 Required env: `BOT_TOKEN`, `OPENAI_API_KEY`, `DATABASE_URL` (Compose-provided), `ADMIN_IDS`, `MODERATION_CHAT_ID`, `MAINTENANCE_CHAT_ID`, `ALARM_CHAT_ID`.  
-`FEEDBACK_CHAT_ID` defaults to `MAINTENANCE_CHAT_ID`.  
+`FEEDBACK_CHAT_ID` defaults to `MAINTENANCE_CHAT_ID`. Repeated honest gaps (catalog/Steam miss, English-only news asked in Ukrainian, repeated asks to add a capability) post a few short Ukrainian lines with a count and gap type to `FEEDBACK_CHAT_ID`. That is not moderation Support. The job does not change code, prompt rules, or deploy.  
 **Only numeric Telegram IDs matter**; chat display names are irrelevant to config.
 
 ## Tests and ops

@@ -33,6 +33,7 @@ from yuko.repositories.chats import PostgresChatRepository
 from yuko.repositories.deletable import PostgresDeletableMessageRepository
 from yuko.repositories.watch_tasks import PostgresWatchTaskRepository
 from yuko.repositories.facts import PostgresFactRepository
+from yuko.repositories.gaps import PostgresGapRepository
 from yuko.repositories.menu import PostgresMenuRepository
 from yuko.repositories.messages import PostgresMessageRepository
 from yuko.repositories.moderation import PostgresModerationRepository
@@ -44,6 +45,7 @@ from yuko.repositories.summaries import PostgresSummaryRepository
 from yuko.repositories.users import PostgresUserRepository
 from yuko.services.callbacks import CallbackService
 from yuko.services.commands import CommandService
+from yuko.services.gap_notes import GapNoteService
 from yuko.services.memory import MemoryService
 from yuko.services.menu import MenuService
 from yuko.services.menu_seed import seed_menu_if_empty
@@ -95,6 +97,7 @@ class RewriteRuntime:
     reports: ReportService
     watches: WatchService
     polls: PollService
+    gaps: GapNoteService
     scheduler: Scheduler
     summaries: SummaryService
     retention: RetentionService
@@ -125,6 +128,7 @@ async def build_runtime(
     moderation = PostgresModerationRepository(sessions)
     menu = PostgresMenuRepository(sessions)
     ops = PostgresOpsRepository(sessions)
+    gap_rows = PostgresGapRepository(sessions)
     rules = PostgresPromptRuleRepository(sessions)
     await seed_menu_if_empty(menu)
 
@@ -164,11 +168,15 @@ async def build_runtime(
         moderation=moderation,
         chats=chats,
         deletable=deletable,
+        gaps=gap_rows,
     )
+    gap_notes = GapNoteService(gap_rows, users, config)
     recall = RecallService(messages_repo, facts, summaries, users)
     memory = MemoryService(facts, pending, PydanticSensitivityAgent(models), chats)
     persona = PersonaBuilder(rules, menu, stickers)
-    steam_news_board = SteamNewsPickerService(pending, steam_news_tool, messages_repo)
+    steam_news_board = SteamNewsPickerService(
+        pending, steam_news_tool, messages_repo, gaps=gap_notes
+    )
     picker = AnimePickerService(
         pending,
         anime,
@@ -226,6 +234,7 @@ async def build_runtime(
         watch=watch_service,
         reports=reports,
         polls=poll_service,
+        gaps=gap_notes,
     )
     commands_service = CommandService(
         users=users,
@@ -237,6 +246,7 @@ async def build_runtime(
         web=web,
         config=config,
         privacy_service=privacy,
+        gaps=gap_notes,
     )
     callback_service = CallbackService(
         pending,
@@ -256,12 +266,14 @@ async def build_runtime(
         pending,
         PostgresRetentionRepository(sessions),
         summary_service,
+        gaps=gap_rows,
     )
     scheduler = Scheduler(
         watch_service,
         ops=ops_service,
         summaries=summary_service,
         retention=retention_service,
+        gaps=gap_notes,
     )
     return RewriteRuntime(
         config=config,
@@ -290,6 +302,7 @@ async def build_runtime(
         reports=reports,
         watches=watch_service,
         polls=poll_service,
+        gaps=gap_notes,
         scheduler=scheduler,
         summaries=summary_service,
         retention=retention_service,

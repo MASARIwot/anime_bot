@@ -59,7 +59,7 @@ async def sessions(engine: AsyncEngine):
             text(
                 """
                 TRUNCATE TABLE
-                    media_files, prompt_rules, ops_events, feedback, menu_items,
+                    gap_signals, media_files, prompt_rules, ops_events, feedback, menu_items,
                     moderation_actions, warns, reports, blocklist_keywords,
                     watch_runs, watch_tasks, pending_actions, summaries, facts,
                     bot_messages, messages, chat_members, users, chats,

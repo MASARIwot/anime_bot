@@ -367,6 +367,7 @@ async def _rewrite_chat_id(session: AsyncSession, old_id: int, new_id: int) -> N
         "UPDATE warns SET chat_id = :new_id WHERE chat_id = :old_id",
         "UPDATE feedback SET chat_id = :new_id WHERE chat_id = :old_id",
         "UPDATE ops_events SET chat_id = :new_id WHERE chat_id = :old_id",
+        "UPDATE gap_signals SET chat_id = :new_id WHERE chat_id = :old_id",
     ):
         await session.execute(text(statement), {"old_id": old_id, "new_id": new_id})
 
