@@ -71,6 +71,7 @@ Copy `.env.example` → `.env`. **Chat titles/names are free-form and ignored fo
 | `IMPORT_ORIGIN_CHAT_ID` / `IMPORT_SOURCE_PATH` | One-shot SQLite→Postgres importer |
 | `GENSHIN_API_BASE` | Genshin catalog host (default `https://gi.yatta.moe/api/v2/en`; no auth) |
 | `GENSHIN_ASSET_BASE` | Genshin character/weapon image CDN (default `https://gi.yatta.moe/assets/UI`) |
+| `WARHAMMER40K_API_BASE` | Warhammer 40k catalog host (default `https://wahapedia.ru/wh40k11ed`; Wahapedia CSV export, no auth) |
 | `ANILIST_API_URL` | AniList GraphQL endpoint used as Jikan fallback (default `https://graphql.anilist.co`) |
 
 `DATABASE_URL` is set by Compose to the in-stack Postgres. Set it yourself only for host-side rewrite runs, pytest, or the importer (example in `.env.example`).

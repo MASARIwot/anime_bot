@@ -1,10 +1,11 @@
 """Resolve user franchise queries into Latin forms catalog APIs accept.
 
-The live Genshin catalog (Project Amber) is Latin-only. UA traffic often uses Cyrillic
-spellings (Альбедо, Ху Тао). Alias map covers common mismatches; transliteration
-covers phonetic UA/RU spellings that already match English names. Café asks also
-inflect names (фото Фуріни, про Фуріну); nominative guesses map those cases back
-onto the same alias / transliteration path.
+Live franchise catalogs (Genshin / Project Amber, Warhammer 40k / Wahapedia) are
+Latin-only. UA traffic often uses Cyrillic spellings (Альбедо, Ху Тао, Гілліман).
+Alias map covers common mismatches; transliteration covers phonetic UA/RU
+spellings that already match English names. Café asks also inflect names
+(фото Фуріни, Гіллімана); nominative guesses map those cases back onto the same
+alias / transliteration path.
 """
 
 from __future__ import annotations
@@ -384,3 +385,69 @@ GENSHIN_NAME_ALIASES: Final[dict[str, str]] = {
 
 def default_genshin_name_resolver() -> CatalogNameResolver:
     return CatalogNameResolver(GENSHIN_NAME_ALIASES)
+
+
+# Common UA (and mixed RU) café spellings → Wahapedia English datasheet names.
+WARHAMMER40K_NAME_ALIASES: Final[dict[str, str]] = {
+    "гілліман": "Guilliman",
+    "ґілліман": "Guilliman",
+    "гиллиман": "Guilliman",
+    "робаут": "Guilliman",
+    "робут": "Guilliman",
+    "робуте": "Guilliman",
+    "робаут гілліман": "Guilliman",
+    "робут ґілліман": "Guilliman",
+    "абаддон": "Abaddon",
+    "абаддон розпусник": "Abaddon",
+    "тітус": "Titus",
+    "титус": "Titus",
+    "капітан тітус": "Titus",
+    "деметріан тітус": "Titus",
+    "каїн": "Cain",
+    "каин": "Cain",
+    "кайфас каїн": "Cain",
+    "кайафас каин": "Cain",
+    "ціфас каїн": "Cain",
+    "ейзенгорн": "Eisenhorn",
+    "айзенгорн": "Eisenhorn",
+    "ґазґкулл": "Ghazghkull",
+    "газгкулл": "Ghazghkull",
+    "газкул": "Ghazghkull",
+    "газгкулл трак": "Ghazghkull",
+    "кхарн": "Kharn",
+    "карн": "Kharn",
+    "харн": "Kharn",
+    "магнус": "Magnus",
+    "ангрон": "Angron",
+    "анґрон": "Angron",
+    "мортаріон": "Mortarion",
+    "мортиріон": "Mortarion",
+    "фульгрим": "Fulgrim",
+    "фулгрим": "Fulgrim",
+    "кальгар": "Calgar",
+    "марней калгар": "Calgar",
+    "сікарій": "Sicarius",
+    "сикарий": "Sicarius",
+    "като сікарій": "Sicarius",
+    "командор данте": "Dante",
+    "мефістон": "Mephiston",
+    "мефистон": "Mephiston",
+    "азраель": "Azrael",
+    "азраил": "Azrael",
+    "траян": "Valoris",
+    "траян валоріс": "Valoris",
+    "целестина": "Celestine",
+    "свята целестина": "Celestine",
+    "тразин": "Trazyn",
+    "іммотек": "Imotekh",
+    "иммотех": "Imotekh",
+    "ельдрад": "Eldrad",
+    "інтерцесор": "Intercessor Squad",
+    "интерцессор": "Intercessor Squad",
+    "інтерцесори": "Intercessor Squad",
+    "тактична дружина": "Intercessor Squad",
+}
+
+
+def default_warhammer40k_name_resolver() -> CatalogNameResolver:
+    return CatalogNameResolver(WARHAMMER40K_NAME_ALIASES)

@@ -79,6 +79,10 @@ class Settings(BaseSettings):
         default="https://gi.yatta.moe/assets/UI",
         alias="GENSHIN_ASSET_BASE",
     )
+    warhammer40k_api_base: str = Field(
+        default="https://wahapedia.ru/wh40k11ed",
+        alias="WARHAMMER40K_API_BASE",
+    )
     anilist_api_url: str = Field(default="https://graphql.anilist.co", alias="ANILIST_API_URL")
 
     @field_validator("bot_token", "openai_api_key", mode="before")
@@ -133,6 +137,13 @@ class Settings(BaseSettings):
     def _genshin_assets(cls, value: Any) -> str:
         if value is None or (isinstance(value, str) and not value.strip()):
             return "https://gi.yatta.moe/assets/UI"
+        return str(value).strip().rstrip("/")
+
+    @field_validator("warhammer40k_api_base", mode="before")
+    @classmethod
+    def _warhammer40k_base(cls, value: Any) -> str:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "https://wahapedia.ru/wh40k11ed"
         return str(value).strip().rstrip("/")
 
     @field_validator("anilist_api_url", mode="before")
@@ -267,6 +278,10 @@ class ConfigLoader:
     @property
     def genshin_asset_base(self) -> str:
         return self._settings.genshin_asset_base
+
+    @property
+    def warhammer40k_api_base(self) -> str:
+        return self._settings.warhammer40k_api_base
 
     @property
     def anilist_api_url(self) -> str:
