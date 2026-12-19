@@ -86,7 +86,8 @@ Alarm chat (`ALARM_CHAT_ID`) gets membership events (added/left/kicked/rights) a
 - `/report` (reply) → triage + staff keyboard (dismiss / warn / keyword / delete).
 - `/moderate` (reply, and `/moderate@bot`) → same Support **Block / No** (+ **Delete**) path as flood/tag review after triage; anyone who can post may use it (same as tag-to-moderate). Needs a reply to a member's message, not the bot.
 - **Flood** (many messages in a short window, groups) → Support alert with deep link + quote, inline **Block / No** (+ **Delete** when rights allow). Block tries `banChatMember` and records a warn.
-- **Reply/tag Юко** on someone else's message → same Support Block/No (+ delete) path after triage; short ack in-chat. Replies to the bot stay ordinary conversation.
+- **Reply/tag Юко** on someone else's **text** → same Support Block/No (+ delete) path after triage; short ack in-chat. Replies to the bot stay ordinary conversation.
+- **Reply/tag on photo/video** (reply_to or nearby media) → ordinary **vision** path (`це ти` / `на фото ти` / `глянь`), not Support — unless `/moderate` or a clear report (spam / ban / скарг…). Explicit `/moderate` and `/report` still open Support.
 
 ## Live UX / ops debt (pointer)
 

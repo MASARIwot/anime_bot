@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from yuko.domain.turn import TurnRequest
+
 
 NAME_TRIGGER_KEYWORDS = (
     "yuko",
@@ -35,8 +37,46 @@ DIRECTED_ASK_KEYWORDS = (
 # Kept for tests / callers that still import the old name.
 TRIGGER_KEYWORDS = DIRECTED_ASK_KEYWORDS
 
+# Tag-to-Support only when the reporter is clearly filing a report — not when they
+# ask about a photo ("це ти", "глянь") on reply_to / nearby media.
+CLEAR_REPORT_HINTS = (
+    "спам",
+    "spam",
+    "скарж",
+    "поскарж",
+    "report",
+    "/report",
+    "модерац",
+    "moderate",
+    "/moderate",
+    "заблокуй",
+    "забань",
+    "забанити",
+    "бан ",
+    " ban",
+    "kick",
+    "кік",
+    "флуд",
+    "flood",
+    "образ",
+    "abuse",
+    "погроз",
+    "threat",
+    "реклама",
+    "advert",
+    "harass",
+    "травля",
+)
+
+_BOT_NAME_NOISE = re.compile(
+    r"@?\b(?:yuko|юко|yoko|youko|юка|йоко)(?:_bot)?\b",
+    re.IGNORECASE,
+)
+
 KEYWORD_COOLDOWN = timedelta(seconds=45)
 GROUP_TYPES = {"group", "supergroup"}
+_VISUAL_KINDS = frozenset({"photo", "video", "animation"})
+_VISUAL_MARKERS = ("[photo]", "[video]", "[animation]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,10 +124,35 @@ def addresses_bot(request: TurnRequest) -> bool:
     return any(name in lower for name in NAME_TRIGGER_KEYWORDS)
 
 
+def _clean_tag_reason(text: str) -> str:
+    cleaned = _BOT_NAME_NOISE.sub(" ", text or "")
+    return " ".join(cleaned.lower().split())
+
+
+def looks_like_clear_report(text: str) -> bool:
+    """True when the user is clearly filing a Support report (not a photo ask)."""
+    cleaned = _clean_tag_reason(text)
+    if not cleaned:
+        return False
+    return any(hint in cleaned for hint in CLEAR_REPORT_HINTS)
+
+
+def reply_has_visual_media(request: TurnRequest) -> bool:
+    """True when this turn already has (or replies to) photo/video media."""
+    if request.media_kind in _VISUAL_KINDS:
+        return True
+    if request.media_bytes or request.media_bytes_list:
+        return True
+    reply = (request.reply_text or "").lower()
+    return any(marker in reply for marker in _VISUAL_MARKERS)
+
+
 def is_moderation_tag_request(request: TurnRequest) -> bool:
     """Reply to another person's message while tagging Yuko → Support review.
 
     Replies to the bot itself stay ordinary conversation.
+    Photo/video asks (reply_to / prepared media) stay on the vision path unless
+    the user clearly reports (/moderate, spam, ban, …).
     """
     if request.chat_type not in GROUP_TYPES:
         return False
@@ -95,7 +160,11 @@ def is_moderation_tag_request(request: TurnRequest) -> bool:
         return False
     if request.bot_id and request.reply_to_user_id == request.bot_id:
         return False
-    return addresses_bot(request)
+    if not addresses_bot(request):
+        return False
+    if reply_has_visual_media(request) and not looks_like_clear_report(request.text):
+        return False
+    return True
 
 
 def decide(

@@ -64,7 +64,35 @@ VISION_HINTS = (
     "що це",
     "what is this",
     "what do you see",
+    # Identity / "is this you" asks on a photo (UA-first live traffic).
+    "це ти",
+    "ти це",
+    "на фото ти",
+    "ти на фото",
+    "ти на фоті",
+    "ти на фотці",
+    "це ти на",
+    "is this you",
+    "is that you",
+    "you in the photo",
+    "you on the photo",
+    "you in this photo",
 )
+
+# Short nudges after a memory answer ("так подивися") must not resend the same text.
+_REPEAT_NUDGE_RE = re.compile(
+    r"(?i)^(?:"
+    r"так\s*подивис\w*|подивис\w*|глянь(?:\s+будь\s*ласка)?|"
+    r"так\s*глянь|ну\s*подивис\w*|ну\s*глянь|"
+    r"look(?:\s+again)?|so\s+look|yes\s*look|check(?:\s+again)?|"
+    r"так\.?|yes\.?|ok\.?"
+    r")[\s.!?]*$"
+)
+
+_ALREADY_SAID = {
+    "uk": "Так, як уже казала щойно.",
+    "en": "Same as I just said.",
+}
 
 ANIME_IMAGE_KEYWORDS = (
     "аніме",
@@ -234,6 +262,41 @@ def wants_media_analysis(
         return True
     lower = " ".join((text or "").lower().split())
     return any(hint in lower for hint in VISION_HINTS) or "?" in lower
+
+
+def wants_nearby_media(text: str) -> bool:
+    """True when the user is asking about a photo that may not be on reply_to."""
+    lower = " ".join((text or "").lower().split())
+    if not lower:
+        return False
+    return any(hint in lower for hint in VISION_HINTS)
+
+
+def looks_like_repeat_nudge(text: str) -> bool:
+    """Short 'look again / так подивися' follow-ups after an answer."""
+    cleaned = re.sub(
+        r"@?\b(?:yuko|юко|yoko|youko|юка|йоко)(?:_bot)?\b",
+        " ",
+        text or "",
+        flags=re.IGNORECASE,
+    )
+    cleaned = " ".join(cleaned.split())
+    if not cleaned:
+        return False
+    return _REPEAT_NUDGE_RE.match(cleaned) is not None
+
+
+def replies_are_near_duplicates(left: str, right: str, *, threshold: float = 0.82) -> bool:
+    """True when two assistant replies are the same answer with minor fluff."""
+    from difflib import SequenceMatcher
+
+    a = " ".join((left or "").lower().split())
+    b = " ".join((right or "").lower().split())
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    return SequenceMatcher(None, a, b).ratio() >= threshold
 
 
 def wants_poster_ask(text: str) -> bool:
@@ -433,6 +496,7 @@ class TurnService:
             return early
         await self.run_tools(state)
         await self.respond(state)
+        await self._collapse_duplicate_reply(state)
         await self.persist(state)
         return self.present(state)
 
@@ -825,6 +889,32 @@ class TurnService:
             state.draft = ReplyDraft(text=catalog(state.language).FALLBACK, language=state.language)
             if self._ops is not None:
                 await self._ops.publish(await self._ops.note_openai_error(exc))
+
+    async def _collapse_duplicate_reply(self, state: _TurnState) -> None:
+        """Avoid re-sending the same memory answer on 'так подивися' follow-ups."""
+        draft = state.draft
+        if draft is None or not (draft.text or "").strip():
+            return
+        recent = await self._messages.recent_in_thread(
+            state.request.chat_id, state.request.thread_id, limit=12
+        )
+        last_assistant = next((row for row in recent if row.role == "assistant"), None)
+        if last_assistant is None or not (last_assistant.content or "").strip():
+            return
+        if not replies_are_near_duplicates(draft.text, last_assistant.content):
+            return
+        # Always collapse near-duplicates; short nudges are the live TEST case.
+        if looks_like_repeat_nudge(state.text) or replies_are_near_duplicates(
+            draft.text, last_assistant.content, threshold=0.9
+        ):
+            state.steps.append("dedupe_reply")
+            state.draft = ReplyDraft(
+                text=_ALREADY_SAID.get(state.language, _ALREADY_SAID["uk"]),
+                sticker=draft.sticker,
+                remember=(),
+                anime_image=None,
+                language=state.language,
+            )
 
     async def persist(self, state: _TurnState) -> None:
         state.steps.append("persist")

@@ -561,6 +561,19 @@ async def test_reply_to_photo_with_mention_reaches_vision(sessions) -> None:
 def test_wants_media_analysis_with_bytes_even_without_hint() -> None:
     assert wants_media_analysis("@yuko_bot глянь", "photo", has_bytes=True)
     assert not wants_media_analysis("@yuko_bot глянь", "photo", has_bytes=False)
+    assert wants_media_analysis("Юко це ти", "photo", has_bytes=False)
+    assert wants_media_analysis("на фото ти", "photo", has_bytes=False)
+
+
+def test_recent_media_cache_stores_nearby_photo() -> None:
+    from yuko.telegram.media import PreparedMedia, recent_media_cache
+
+    cache = recent_media_cache()
+    cache.clear()
+    prepared = PreparedMedia(kind="photo", mime="image/jpeg", data=b"near", frames=(b"near",))
+    cache.remember(-5530821534, prepared)
+    assert cache.get(-5530821534) == prepared
+    assert cache.get(-1) is None
 
 
 @pytest.mark.asyncio
