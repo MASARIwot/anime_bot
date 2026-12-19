@@ -35,6 +35,9 @@ DIRECTED_ASK_KEYWORDS = (
     "що нового",
     "what's new",
     "whats new",
+    "опитування",
+    "голосування",
+    "poll",
 )
 
 # Kept for tests / callers that still import the old name.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from yuko.agents.deps import AgentDeps
 from yuko.agents.intent import IntentResult
+from yuko.domain.poll import PollDraft, normalize_draft
 from yuko.domain.turn import RememberCandidate, ReplyDraft
 
 
@@ -391,6 +392,70 @@ class FakeWeb:
         if self.miss:
             return "[Web search found no clear results]"
         return f"[Live web results for: {query}]\n1. Result\n{query}\nSource: https://example.test"
+
+
+class FakePollDrafter:
+    def __init__(self, draft: PollDraft | None = None) -> None:
+        self.draft_value = draft
+        self.calls = 0
+        self.last_context = ""
+        self.last_ask = ""
+        self.last_correction: str | None = None
+
+    async def draft(
+        self,
+        *,
+        ask: str,
+        context: str,
+        language: str,
+        deps: AgentDeps,
+        correction: str | None = None,
+        current: PollDraft | None = None,
+    ) -> PollDraft | None:
+        self.calls += 1
+        self.last_context = context
+        self.last_ask = ask
+        self.last_correction = correction
+        if self.draft_value is not None and not correction:
+            return self.draft_value
+        options: list[str] = []
+        for title in ("Frieren", "Аптекарка", "Dungeon Meshi", "лате", "какао"):
+            if title.casefold() in (context + " " + (correction or "")).casefold():
+                options.append(title)
+        if correction and current is not None and not options:
+            parsed = normalize_draft(current.question, current.options, language=language)
+            return parsed
+        question = "Що дивимось сьогодні?" if language != "en" else "What are we watching today?"
+        if "кав" in (context + ask).casefold() or "лат" in (context + ask).casefold():
+            question = "Що беремо?" if language != "en" else "What should we get?"
+        return normalize_draft(question, options or ["Так", "Ні"], language=language)
+
+
+class FakePollClient:
+    def __init__(self) -> None:
+        self.sent: list[dict] = []
+
+    async def send_poll(
+        self,
+        *,
+        chat_id: int,
+        question: str,
+        options: tuple[str, ...],
+        thread_id: int = 0,
+        is_anonymous: bool = False,
+        reply_to_message_id: int | None = None,
+    ) -> int:
+        self.sent.append(
+            {
+                "chat_id": chat_id,
+                "question": question,
+                "options": options,
+                "thread_id": thread_id,
+                "is_anonymous": is_anonymous,
+                "reply_to_message_id": reply_to_message_id,
+            }
+        )
+        return 900 + len(self.sent)
 
 
 def ordinary_fact(key: str = "usual_drink", value: str = "матча") -> RememberCandidate:

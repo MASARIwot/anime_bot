@@ -56,6 +56,7 @@ from yuko.services.moderation import (
 from yuko.services.persona import PersonaBuilder
 from yuko.services.privacy import PrivacyService
 from yuko.services.recall import RecallService
+from yuko.services.polls import PollService, looks_like_poll_ask
 from yuko.services.steam_news import SteamNewsCaller, SteamNewsPickerService, steam_news_ask_from_text
 from yuko.services.stickers import StickerCatalog
 
@@ -463,6 +464,7 @@ class TurnService:
         ops: object | None = None,
         watch: object | None = None,
         reports: object | None = None,
+        polls: PollService | None = None,
     ) -> None:
         self._messages = messages
         self._users = users
@@ -497,6 +499,7 @@ class TurnService:
         self._ops = ops
         self._watch = watch
         self._reports = reports
+        self._polls = polls
         self._intent_ambiguous = False
 
     async def handle(self, request: TurnRequest) -> TurnResult:
@@ -757,8 +760,13 @@ class TurnService:
             "task_pause",
             "task_resume",
             "task_cancel",
+            "poll_send",
+            "poll_fix",
+            "poll_cancel",
         }:
             return None
+        if found.kind in {"poll_draft", "poll_fix_reply"} and self._polls is not None:
+            return await self._polls.handle_reply(request, found, state.language)
         if found.kind in {"watch_candidate", "watch_schedule"} and self._watch is not None:
             return await self._watch.handle_reply(request, found, state.language)
         if found.kind in {"watch_candidate", "watch_schedule"}:
@@ -848,6 +856,9 @@ class TurnService:
         steam_news = await self._maybe_steam_news_menu(state)
         if steam_news is not None:
             return steam_news
+        poll = await self._maybe_poll(state)
+        if poll is not None:
+            return poll
         if state.intent == "none" and any(word in state.text.lower() for word in WEB_FALLBACK):
             state.intent = "web_search"
             state.query = normalize_query(state.text) or state.text
@@ -1305,6 +1316,21 @@ class TurnService:
                 )
         state.tool_context = "\n\n".join(blocks)
         state.franchise_context = state.tool_context
+
+    async def _maybe_poll(self, state: _TurnState) -> TurnResult | None:
+        """Draft or send a poll. Missing asks fall through to ordinary chat."""
+        if self._polls is None:
+            return None
+        if not looks_like_poll_ask(state.text):
+            return None
+        self._clock.mark(state.request.chat_id)
+        context = await self._polls.recent_context(state.request.chat_id, state.request.thread_id)
+        return await self._polls.start(
+            state.request,
+            language=state.language,
+            context=context,
+            deps=self._deps(state),
+        )
 
     async def _maybe_steam_news_menu(self, state: _TurnState) -> TurnResult | None:
         """Show the Steam news board. Do not fall through to DuckDuckGo."""

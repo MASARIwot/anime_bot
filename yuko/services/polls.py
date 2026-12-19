@@ -1,0 +1,589 @@
+"""Context polls: draft, correct, confirm, then send a native Telegram poll."""
+
+from __future__ import annotations
+
+import html
+import logging
+import re
+from datetime import datetime, timedelta, timezone
+from typing import Any, Protocol
+
+from yuko.agents.deps import AgentDeps
+from yuko.agents.poll import PollDrafter
+from yuko.domain.poll import PollDraft, PollPrompt, normalize_draft
+from yuko.domain.turn import OutgoingMessage, TurnRequest, TurnResult
+from yuko.domain.view import Button, CallbackOutcome, Screen
+from yuko.i18n import catalog
+from yuko.repositories.messages import MessageRepository
+from yuko.repositories.pending_actions import PendingActionRepository
+from yuko.services.memory import callback_data
+
+logger = logging.getLogger(__name__)
+
+ACTION_TTL = timedelta(hours=6)
+SEND_COOLDOWN = timedelta(seconds=90)
+CONTEXT_LIMIT = 16
+
+_BOT_NOISE = re.compile(
+    r"@?\b(?:yuko|юко|yoko|youko|юка|йоко)(?:_bot)?\b",
+    re.IGNORECASE,
+)
+_POLL_NOUN = re.compile(
+    r"\b(?:опитування|голосування|polls?)\b",
+    re.IGNORECASE,
+)
+_ASK_VERB = re.compile(
+    r"\b(?:зроби|зробимо|створи|запусти|кинь|давай|проведи|можеш|"
+    r"make|create|start|run|draft)\b",
+    re.IGNORECASE,
+)
+_VOTE_ASK = re.compile(
+    r"\b(?:проголосуймо|проголосуємо|голосуємо|let'?s vote|vote on)\b",
+    re.IGNORECASE,
+)
+_EXACT_PREFIX = re.compile(
+    r"^(?:зроби(?:мо)?|створи|запусти|кинь|давай|проведи|make|create|start|run)?\s*"
+    r"(?:опитування|голосування|poll)\s*[:\-–]\s*",
+    re.IGNORECASE,
+)
+_OPTIONS_LABEL = re.compile(
+    r"(?:варіанти|варианты|options)\s*[:\-–]\s*(.+)$",
+    re.IGNORECASE | re.DOTALL,
+)
+_NUMBERED = re.compile(r"^\s*(?:\d+[\).\:]|[-*•]|[a-dA-D][\).\:])\s+(.+)$")
+_DISCUSS = re.compile(
+    r"\b(?:було|була|були|цікав|результат|підсумок|was|were|result)\b",
+    re.IGNORECASE,
+)
+_CONFIRM_WORDS = frozenset(
+    {"так", "надсилай", "надсилаймо", "шли", "ок", "окей", "yes", "send", "ok", "okay", "confirm"}
+)
+_CANCEL_WORDS = frozenset(
+    {"ні", "не треба", "скасуй", "скасувати", "cancel", "no", "stop", "reject"}
+)
+
+POLL_KINDS = frozenset({"poll_draft", "poll_send", "poll_fix", "poll_cancel", "poll_fix_reply"})
+
+
+class PollClient(Protocol):
+    async def send_poll(
+        self,
+        *,
+        chat_id: int,
+        question: str,
+        options: tuple[str, ...],
+        thread_id: int = 0,
+        is_anonymous: bool = False,
+        reply_to_message_id: int | None = None,
+    ) -> int: ...
+
+
+def escape(value: str) -> str:
+    return html.escape(value or "", quote=False)
+
+
+def _clean_ask(text: str, *, keep_lines: bool = False) -> str:
+    cleaned = _BOT_NOISE.sub(" ", text or "")
+    cleaned = cleaned.lstrip(" ,.:;!—-")
+    if keep_lines:
+        lines = [" ".join(line.split()) for line in cleaned.splitlines()]
+        return "\n".join(line for line in lines if line).strip()
+    return " ".join(cleaned.split()).strip()
+
+
+def looks_like_poll_ask(text: str) -> bool:
+    """True when the user is asking Yuko to make a poll, not merely mentioning one."""
+    cleaned = _clean_ask(text)
+    if not cleaned:
+        return False
+    lower = cleaned.casefold()
+    if _DISCUSS.search(cleaned) and not _ASK_VERB.search(cleaned) and ":" not in cleaned:
+        return False
+    if _EXACT_PREFIX.search(cleaned) or lower.startswith(("опитування:", "голосування:", "poll:")):
+        return True
+    if _VOTE_ASK.search(cleaned):
+        return True
+    if not _POLL_NOUN.search(cleaned):
+        return False
+    if _ASK_VERB.search(cleaned):
+        return True
+    if "будь ласка" in lower or "please" in lower:
+        return True
+    return cleaned.endswith("?") and len(cleaned) <= 80
+
+
+def parse_exact_poll(text: str, *, language: str = "uk") -> PollDraft | None:
+    """Return a draft only when the ask already gives a question and 2–6 options."""
+    cleaned = _clean_ask(text, keep_lines=True)
+    if not cleaned:
+        return None
+    flat = " ".join(cleaned.split())
+    body = _EXACT_PREFIX.sub("", cleaned, count=1).strip() or cleaned
+    if body == cleaned:
+        stripped = _EXACT_PREFIX.sub("", flat, count=1).strip()
+        if stripped and stripped != flat:
+            body = stripped
+    lines = [line.strip() for line in body.splitlines() if line.strip()]
+    options: list[str] = []
+    question_lines: list[str] = []
+    labeled = _OPTIONS_LABEL.search(body)
+    if labeled:
+        question_part = body[: labeled.start()].strip(" :-\n")
+        question_part = _EXACT_PREFIX.sub("", question_part, count=1).strip()
+        raw_options = labeled.group(1)
+        split = re.split(r"[,;/|]| та | and ", raw_options)
+        options = [item.strip(" .") for item in split if item.strip(" .")]
+        question_lines = [question_part] if question_part else []
+    elif len(lines) >= 3:
+        for line in lines:
+            numbered = _NUMBERED.match(line)
+            if numbered:
+                options.append(numbered.group(1).strip())
+            elif not options:
+                question_lines.append(line)
+        if len(options) < 2:
+            return None
+    else:
+        slash = re.split(r"\s+/\s+", body)
+        if len(slash) >= 3 and "?" in slash[0]:
+            question_lines = [slash[0].strip()]
+            options = [item.strip(" .") for item in slash[1:] if item.strip(" .")]
+        else:
+            return None
+    question = " ".join(question_lines).strip(" :")
+    question = _EXACT_PREFIX.sub("", question, count=1).strip()
+    if question.casefold() in {"опитування", "голосування", "poll"}:
+        return None
+    return normalize_draft(question, options, language=language)
+
+
+def is_confirm_text(text: str) -> bool:
+    return _clean_ask(text).casefold() in _CONFIRM_WORDS
+
+
+def is_cancel_text(text: str) -> bool:
+    return _clean_ask(text).casefold() in _CANCEL_WORDS
+
+
+class PollSpamGuard:
+    """One send per chat inside the cooldown, plus one open draft per user."""
+
+    def __init__(self) -> None:
+        self._last_send: dict[int, datetime] = {}
+
+    def cooling(self, chat_id: int, *, now: datetime | None = None) -> bool:
+        last = self._last_send.get(chat_id)
+        if last is None:
+            return False
+        current = now or datetime.now(timezone.utc)
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        return current - last < SEND_COOLDOWN
+
+    def mark(self, chat_id: int, *, now: datetime | None = None) -> None:
+        self._last_send[chat_id] = now or datetime.now(timezone.utc)
+
+
+class PollService:
+    def __init__(
+        self,
+        pending: PendingActionRepository,
+        messages: MessageRepository,
+        drafter: PollDrafter,
+        client: PollClient | None = None,
+        spam: PollSpamGuard | None = None,
+    ) -> None:
+        self._pending = pending
+        self._messages = messages
+        self._drafter = drafter
+        self._client = client
+        self._spam = spam or PollSpamGuard()
+
+    def set_client(self, client: PollClient) -> None:
+        self._client = client
+
+    async def start(
+        self,
+        request: TurnRequest,
+        *,
+        language: str,
+        context: str = "",
+        deps: AgentDeps | None = None,
+    ) -> TurnResult:
+        strings = catalog(language)
+        if self._spam.cooling(request.chat_id):
+            return self._text_result(request, language, strings.POLL_WAIT, kind="poll")
+        open_draft = await self._open_draft(request.chat_id, request.user_id, request.thread_id)
+        if open_draft is not None:
+            prompt = await self._draft_prompt(request, open_draft, language)
+            return self._prompt_result(request, language, prompt)
+        exact = parse_exact_poll(request.text, language=language)
+        if exact is not None:
+            return await self._send_now(request, exact, language)
+        recent = context or await self.recent_context(request.chat_id, request.thread_id)
+        draft = await self._make_draft(
+            ask=request.text,
+            context=recent,
+            language=language,
+            deps=deps or self._deps(request, language, recent),
+        )
+        if draft is None:
+            return self._text_result(request, language, strings.POLL_NEED_OPTIONS, kind="poll")
+        prompt = await self._draft_prompt(request, draft, language)
+        return self._prompt_result(request, language, prompt)
+
+    async def recent_context(self, chat_id: int, thread_id: int) -> str:
+        try:
+            rows = await self._messages.recent_in_thread(chat_id, thread_id or 0, limit=CONTEXT_LIMIT)
+        except Exception:
+            logger.exception("Failed loading recent context for a poll")
+            return ""
+        lines: list[str] = []
+        for row in reversed(rows):
+            content = (row.content or "").strip()
+            if content:
+                lines.append(content)
+        return "\n".join(lines)
+
+    async def bind_prompts(
+        self,
+        prompt_ids: tuple[str, ...],
+        message_id: int,
+        reply_id: str | None = None,
+        reply_message_id: int | None = None,
+    ) -> None:
+        for action_id in prompt_ids:
+            await self._pending.set_prompt_message_id(action_id, message_id)
+        if reply_id and reply_message_id is not None:
+            await self._pending.set_prompt_message_id(reply_id, reply_message_id)
+        elif reply_id:
+            await self._pending.set_prompt_message_id(reply_id, message_id)
+
+    async def handle_reply(self, request: TurnRequest, action, language: str) -> TurnResult:
+        if action.owner_user_id not in {None, request.user_id}:
+            return self._text_result(request, language, catalog(language).CALLBACK_NOT_YOURS, kind="poll")
+        draft = PollDraft.from_payload(action.payload)
+        text = (request.text or "").strip()
+        if is_cancel_text(text):
+            await self._close_open(request.chat_id, request.user_id, request.thread_id)
+            return self._text_result(request, language, catalog(language).POLL_CANCELLED, kind="poll")
+        if is_confirm_text(text) and draft is not None:
+            await self._close_open(request.chat_id, request.user_id, request.thread_id)
+            return await self._send_now(request, draft, language)
+        await self._close_open(request.chat_id, request.user_id, request.thread_id)
+        exact = parse_exact_poll(text, language=language)
+        if exact is None and draft is not None:
+            option_only = _option_correction(text, language=language)
+            if option_only is not None:
+                exact = normalize_draft(draft.question, option_only, language=language)
+        if exact is None:
+            recent = await self.recent_context(request.chat_id, request.thread_id)
+            exact = await self._make_draft(
+                ask=request.text,
+                context=recent,
+                language=language,
+                deps=self._deps(request, language, recent),
+                correction=text,
+                current=draft,
+            )
+        if exact is None:
+            prompt_draft = draft or PollDraft(question="", options=(), language=language)
+            if draft is None:
+                return self._text_result(request, language, catalog(language).POLL_NEED_OPTIONS, kind="poll")
+            prompt = await self._draft_prompt(request, prompt_draft, language, retry=True)
+            return self._prompt_result(request, language, prompt)
+        prompt = await self._draft_prompt(request, exact, language)
+        return self._prompt_result(request, language, prompt)
+
+    async def handle_callback(
+        self,
+        *,
+        kind: str,
+        verb: str,
+        payload: dict[str, Any],
+        actor_id: int,
+        language: str,
+        chat_id: int,
+        thread_id: int,
+    ) -> CallbackOutcome:
+        strings = catalog(language)
+        draft = PollDraft.from_payload(payload)
+        if draft is None:
+            return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
+        if kind == "poll_cancel" or verb in {"no", "cancel"}:
+            await self._close_open(chat_id, actor_id, thread_id)
+            return CallbackOutcome(edit=Screen(text=strings.POLL_CANCELLED), changed=True)
+        if kind == "poll_fix" or verb == "fix":
+            await self._close_open(chat_id, actor_id, thread_id)
+            prompt = await self._draft_prompt_ids(
+                chat_id=chat_id,
+                user_id=actor_id,
+                thread_id=thread_id,
+                draft=draft,
+                language=language,
+                ask_fix=True,
+            )
+            return CallbackOutcome(
+                edit=Screen(text=strings.POLL_FIX_WAIT),
+                prompt=prompt.force_reply,
+                prompt_ids=prompt.prompt_ids,
+                reply_prompt_id=prompt.reply_id,
+                changed=True,
+            )
+        if kind == "poll_send" or verb in {"yes", "send"}:
+            request = TurnRequest(
+                chat_id=chat_id,
+                user_id=actor_id,
+                chat_type="group",
+                thread_id=thread_id,
+                text="",
+            )
+            await self._close_open(chat_id, actor_id, thread_id)
+            sent = await self._send_now(request, draft, language)
+            if sent.kind == "poll_sent":
+                return CallbackOutcome(
+                    edit=Screen(text=strings.POLL_SENT),
+                    changed=True,
+                    toast=strings.POLL_SENT_TOAST,
+                )
+            text = sent.messages[0].text if sent.messages else strings.POLL_SEND_FAILED
+            return CallbackOutcome(edit=Screen(text=text), changed=True, toast=text, alert=True)
+        return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
+
+    async def _make_draft(
+        self,
+        *,
+        ask: str,
+        context: str,
+        language: str,
+        deps: AgentDeps,
+        correction: str | None = None,
+        current: PollDraft | None = None,
+    ) -> PollDraft | None:
+        try:
+            drafted = await self._drafter.draft(
+                ask=ask,
+                context=context,
+                language=language,
+                deps=deps,
+                correction=correction,
+                current=current,
+            )
+        except Exception:
+            logger.warning("Poll draft model failed")
+            drafted = None
+        if drafted is not None:
+            return normalize_draft(drafted.question, drafted.options, language=language)
+        return _fallback_draft(context, language=language, current=current, correction=correction)
+
+    async def _send_now(self, request: TurnRequest, draft: PollDraft, language: str) -> TurnResult:
+        strings = catalog(language)
+        if self._client is None:
+            return self._text_result(request, language, strings.POLL_SEND_FAILED, kind="poll")
+        if self._spam.cooling(request.chat_id):
+            return self._text_result(request, language, strings.POLL_WAIT, kind="poll")
+        try:
+            await self._client.send_poll(
+                chat_id=request.chat_id,
+                question=draft.question,
+                options=draft.options,
+                thread_id=request.thread_id,
+                is_anonymous=False,
+                reply_to_message_id=request.telegram_message_id,
+            )
+        except Exception:
+            logger.warning("Poll send failed for chat %s", request.chat_id)
+            return self._text_result(request, language, strings.POLL_SEND_FAILED, kind="poll")
+        self._spam.mark(request.chat_id)
+        return self._text_result(request, language, strings.POLL_SENT, kind="poll_sent")
+
+    async def _draft_prompt(
+        self,
+        request: TurnRequest,
+        draft: PollDraft,
+        language: str,
+        *,
+        retry: bool = False,
+    ) -> PollPrompt:
+        return await self._draft_prompt_ids(
+            chat_id=request.chat_id,
+            user_id=request.user_id,
+            thread_id=request.thread_id,
+            draft=draft,
+            language=language,
+            retry=retry,
+        )
+
+    async def _draft_prompt_ids(
+        self,
+        *,
+        chat_id: int,
+        user_id: int,
+        thread_id: int,
+        draft: PollDraft,
+        language: str,
+        retry: bool = False,
+        ask_fix: bool = False,
+    ) -> PollPrompt:
+        strings = catalog(language)
+        expires = datetime.now(timezone.utc) + ACTION_TTL
+        payload = draft.as_payload()
+        send = await self._pending.add(
+            kind="poll_send",
+            chat_id=chat_id,
+            owner_user_id=user_id,
+            thread_id=thread_id,
+            expires_at=expires,
+            payload=payload,
+        )
+        fix = await self._pending.add(
+            kind="poll_fix",
+            chat_id=chat_id,
+            owner_user_id=user_id,
+            thread_id=thread_id,
+            expires_at=expires,
+            payload=payload,
+        )
+        cancel = await self._pending.add(
+            kind="poll_cancel",
+            chat_id=chat_id,
+            owner_user_id=user_id,
+            thread_id=thread_id,
+            expires_at=expires,
+            payload=payload,
+        )
+        reply = await self._pending.add(
+            kind="poll_fix_reply" if ask_fix else "poll_draft",
+            chat_id=chat_id,
+            owner_user_id=user_id,
+            thread_id=thread_id,
+            expires_at=expires,
+            payload=payload,
+        )
+        lines = [
+            strings.POLL_RETRY if retry else strings.POLL_DRAFT,
+            f"<b>{escape(draft.question)}</b>",
+        ]
+        for index, option in enumerate(draft.options, start=1):
+            lines.append(f"{index}. {escape(option)}")
+        lines.append(strings.POLL_DRAFT_HINT)
+        screen = Screen(
+            text="\n".join(lines),
+            rows=(
+                (
+                    Button(strings.POLL_SEND, callback_data(send.id, "yes"), style="success"),
+                    Button(strings.POLL_FIX, callback_data(fix.id, "fix")),
+                    Button(strings.POLL_CANCEL, callback_data(cancel.id, "no"), style="danger"),
+                ),
+            ),
+        )
+        force = None
+        reply_id = reply.id
+        prompt_ids = (send.id, fix.id, cancel.id, reply.id)
+        if ask_fix:
+            force = Screen(
+                text=strings.POLL_FIX_PROMPT,
+                force_reply=True,
+                force_reply_placeholder=strings.POLL_FIX_PLACEHOLDER,
+            )
+            screen = Screen(text=strings.POLL_FIX_WAIT)
+        return PollPrompt(
+            screen=screen,
+            prompt_ids=prompt_ids,
+            reply_id=reply_id,
+            force_reply=force,
+        )
+
+    async def _open_draft(self, chat_id: int, user_id: int, thread_id: int) -> PollDraft | None:
+        for action in await self._pending.list_open_for_owner(user_id, kind="poll_draft"):
+            if action.chat_id == chat_id and action.thread_id == thread_id:
+                return PollDraft.from_payload(action.payload)
+        return None
+
+    async def _close_open(self, chat_id: int, user_id: int, thread_id: int) -> None:
+        for kind in POLL_KINDS:
+            for action in await self._pending.list_open_for_owner(user_id, kind=kind):
+                if action.chat_id == chat_id and action.thread_id == thread_id:
+                    await self._pending.consume_if_owner(action.id, user_id)
+
+    def _deps(self, request: TurnRequest, language: str, context: str) -> AgentDeps:
+        return AgentDeps(
+            chat_id=request.chat_id,
+            user_id=request.user_id,
+            chat_type=request.chat_type,
+            language=language,
+            recalled_context=context,
+        )
+
+    def _text_result(self, request: TurnRequest, language: str, text: str, *, kind: str) -> TurnResult:
+        return TurnResult(
+            kind=kind,
+            messages=(OutgoingMessage(text=text),),
+            chat_id=request.chat_id,
+            thread_id=request.thread_id,
+            user_id=request.user_id,
+            language=language,
+            steps=("poll",),
+            chat_type=request.chat_type,
+        )
+
+    def _prompt_result(self, request: TurnRequest, language: str, prompt: PollPrompt) -> TurnResult:
+        return TurnResult(
+            kind="poll",
+            messages=(OutgoingMessage(text=prompt.screen.text, html=prompt.screen.html),),
+            chat_id=request.chat_id,
+            thread_id=request.thread_id,
+            user_id=request.user_id,
+            language=language,
+            steps=("poll",),
+            chat_type=request.chat_type,
+            screen=prompt.screen,
+            poll_prompt=prompt,
+        )
+
+
+def _option_correction(text: str, *, language: str) -> tuple[str, ...] | None:
+    cleaned = _clean_ask(text)
+    if not cleaned:
+        return None
+    labeled = _OPTIONS_LABEL.search(cleaned)
+    raw = labeled.group(1) if labeled else cleaned
+    if "\n" in raw:
+        options = []
+        for line in raw.splitlines():
+            numbered = _NUMBERED.match(line.strip())
+            options.append((numbered.group(1) if numbered else line).strip())
+        options = [item for item in options if item]
+    else:
+        options = [item.strip(" .") for item in re.split(r"[,;/|]", raw) if item.strip(" .")]
+    draft = normalize_draft("tmp", options, language=language)
+    if draft is None:
+        return None
+    return draft.options
+
+
+def _fallback_draft(
+    context: str,
+    *,
+    language: str,
+    current: PollDraft | None,
+    correction: str | None,
+) -> PollDraft | None:
+    if correction:
+        parsed = parse_exact_poll(correction, language=language)
+        if parsed is not None:
+            return parsed
+        options = _option_correction(correction, language=language)
+        if options and current is not None:
+            return normalize_draft(current.question, options, language=language)
+    snippets: list[str] = []
+    for line in (context or "").splitlines():
+        item = line.strip()
+        if not item or looks_like_poll_ask(item):
+            continue
+        if 2 <= len(item) <= OPTION_MAX:
+            snippets.append(item)
+    question = current.question if current is not None else (
+        "Що обираємо?" if language != "en" else "What should we pick?"
+    )
+    return normalize_draft(question, snippets[-6:], language=language)

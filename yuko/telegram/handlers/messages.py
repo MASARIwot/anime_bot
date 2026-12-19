@@ -69,6 +69,7 @@ async def handle_message(
     privacy: PrivacyService | None = None,
     reports: ReportService | None = None,
     watch=None,
+    polls=None,
 ) -> None:
     if message.from_user is None:
         return
@@ -132,4 +133,5 @@ async def handle_message(
         privacy=privacy,
         bot_username=bot_identity.username,
         watch=watch,
+        polls=polls,
     )
