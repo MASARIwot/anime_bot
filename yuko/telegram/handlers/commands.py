@@ -59,6 +59,7 @@ async def _language(commands: CommandService, message: Message) -> str:
         user.id if user else 0,
         message.text or "",
         user.language_code if user else None,
+        chat_type=str(message.chat.type),
     )
 
 

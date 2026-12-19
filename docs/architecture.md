@@ -102,7 +102,7 @@ Known themes agents should not re-discover blindly:
 - **Posters** — success often depends on **AniList** when Jikan is down (verified Totoro/Mushishi).
 - **Genshin catalog** — #16 landed genshin.dev client; live path prefers **gsi.fly.dev** with fail-fast genshin.dev secondary (`genshin.dev` / `genshin.jmp.blue` may 502/521 from Mac). UA Cyrillic names (Альбедо, Ху Тао) resolve via `CatalogNameResolver` alias + transliteration before API search. Character photo asks attach gsi media (direct image URL or YouTube thumb) via the same Telegram `send_photo` path as anime posters.
 - **Ambiguous names** — `entity_lookup` chains franchise → anime → web; do not build a catalog embedding index for this.
-- **Language** — ~99% real traffic is Ukrainian; prefer UA for user-facing `/tasks` and similar UX examples; keep EN catalogs working.
+- **Language** — ~99% real traffic is Ukrainian; prefer UA for user-facing `/tasks` and similar UX examples; keep EN catalogs working. Slash commands in groups use saved `preferred_language`, else UA even when Telegram `language_code=en`. Explicit `/language en` still wins.
 
 ## Out of scope for drive-by changes
 
