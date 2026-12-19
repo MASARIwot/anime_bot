@@ -29,7 +29,7 @@ Do not delete `main.py`, `agent/`, `handlers/`, `services/`, `config.py`, or `pe
 - **SQLAlchemy 2 async + asyncpg + Alembic** — repositories in `yuko/repositories/`; migrations in `yuko/db/migrations/`.
 - **One injected config** — `yuko.settings.ConfigLoader` (built once at startup from env). No hardcoded admin/chat IDs in the rewrite.
 - **OpenAI** — default chat model `gpt-6-luna` (reasoning effort `none` for Telegram latency); classify/translate default `gpt-4o-mini`; embeddings `text-embedding-3-small`. Model names are settings.
-- **Integrations** — Anime lookup (Jikan primary + AniList GraphQL fallback), franchise catalogs (Genshin via Project Amber `gi.yatta.moe`; Warhammer 40k via Wahapedia 11th-edition CSV), DuckDuckGo (search), ffmpeg keyframes (video) under `yuko/integrations/`.
+- **Integrations** — Anime lookup (Jikan primary + AniList GraphQL fallback), franchise catalogs (Genshin via Project Amber `gi.yatta.moe`; Warhammer 40k via Wahapedia 11th-edition CSV; Honkai: Star Rail via Project Yatta `sr.yatta.moe`), DuckDuckGo (search), ffmpeg keyframes (video) under `yuko/integrations/`.
 - **Ambiguous-name tools** — for “tell me about X” / unclear entity (`entity_lookup`), `EntityLookupChain` tries franchise catalog → anime → web and stops on the first solid hit. Memory embeddings stay for user prefs/facts only (no catalog vector DB).
 
 Dependency ranges live in **`pyproject.toml`**. Docker/CI install the pinned **`requirements.txt`** (`pip-compile` output). There is no `project.toml`.
@@ -58,7 +58,7 @@ Startup (`yuko/main.py`): load `ConfigLoader` → open engine/pool → run Alemb
 | `services/` | Turn pipeline, gate, memory, menu, reports, watch, scheduler, entity lookup chain, … |
 | `agents/` | PydanticAI agents (reply, vibe, intent, triage, …) |
 | `telegram/` | Handlers, middleware, presenters, delivery |
-| `integrations/` | External HTTP / media / OpenAI client wrapper; `anime.py` + `anilist.py` fallback chain; `franchise.py` registry + `genshin.py` Project Amber catalog + `warhammer40k.py` Wahapedia 11e CSV catalog; `catalog_names.py` UA Cyrillic→Latin name resolver |
+| `integrations/` | External HTTP / media / OpenAI client wrapper; `anime.py` + `anilist.py` fallback chain; `franchise.py` registry + `genshin.py` Project Amber catalog + `warhammer40k.py` Wahapedia 11e CSV catalog + `starrail.py` Project Yatta catalog; `catalog_names.py` UA Cyrillic→Latin name resolver |
 | `db/` | Engine/pool, Alembic env, blocklist seed |
 | `importer/` | One-shot SQLite → Postgres cutover helper |
 | `i18n/` / `data/` | Strings and static menu/sticker data |
@@ -102,6 +102,7 @@ Known themes agents should not re-discover blindly:
 - **Posters** — success often depends on **AniList** when Jikan is down (verified Totoro/Mushishi).
 - **Genshin catalog** — live path is **Project Amber** (`gi.yatta.moe`) only: current roster (Raiden, Furina, …) and character splash/icon PNGs. A catalog miss stays an honest miss — no genshin.dev / gsi.fly.dev chain, and an LLM-only answer is not a catalog hit. UA Cyrillic names (Альбедо, Ху Тао, Фуріна, Райден) and common case forms (фото Фуріни) resolve via `CatalogNameResolver` alias + nominative guesses + transliteration before index match. Character photo asks attach catalog media via the same Telegram `send_photo` path as anime posters.
 - **Warhammer 40k catalog** — live path is **Wahapedia 11th-edition CSV** (`wahapedia.ru/wh40k11ed`) only: current datasheets (Guilliman, Captain Titus, Intercessor Squad, …). Wahapedia has no query API, so the client parses the public export. OpenHammer is a thinner Railway wrapper without art; Lexicanum’s API returned 403; Fandom is a lore wiki rather than the current unit roster. Datasheet pages have no unit portraits, so photo asks stay honest. UA names (Гілліман, Гіллімана, Абаддон) resolve via `CatalogNameResolver` before index match.
+- **Honkai: Star Rail catalog** — live path is **Project Yatta** (`sr.yatta.moe`) only: current playable roster (Kafka, Firefly, Castorice, Cyrene, …) and character splash/icon PNGs on the same host. A catalog miss stays an honest miss — no StarRailRes / Hakush / Fandom chain. StarRailRes is a GitHub JSON dump without a query API; Hakush.in did not resolve here; Honey Hunter is Cloudflare-walled; Fandom is a lore wiki; Enka is a player showcase. UA Cyrillic names (Кафка, Світлячок, Ахерон) and common case forms (фото Кафки) resolve via `CatalogNameResolver` before index match. Character photo asks attach catalog media via the same Telegram `send_photo` path as anime posters. Splash PNGs over Telegram’s 5 MB URL cap fall back to the medium icon.
 - **Ambiguous names** — `entity_lookup` chains franchise → anime → web; do not build a catalog embedding index for this.
 - **Language** — ~99% real traffic is Ukrainian; prefer UA for user-facing `/tasks` and similar UX examples; keep EN catalogs working. Slash commands in groups use saved `preferred_language`, else UA even when Telegram `language_code=en`. Explicit `/language en` still wins.
 
