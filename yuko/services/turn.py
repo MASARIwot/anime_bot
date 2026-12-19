@@ -79,7 +79,15 @@ VISION_HINTS = (
     "you in this photo",
 )
 
-# Short nudges after a memory answer ("так подивися") must not resend the same text.
+# Short look-again follow-ups after an answer ("так подивися") must not resend
+# the same memory text — even when the model paraphrases the previous reply.
+_LOOK_AGAIN_RE = re.compile(
+    r"(?i)^(?:"
+    r"так\s*подивис\w*|подивис\w*|глянь(?:\s+будь\s*ласка)?|"
+    r"так\s*глянь|ну\s*подивис\w*|ну\s*глянь|"
+    r"look(?:\s+again)?|so\s+look|yes\s*look|check(?:\s+again)?"
+    r")[\s.!?]*$"
+)
 _REPEAT_NUDGE_RE = re.compile(
     r"(?i)^(?:"
     r"так\s*подивис\w*|подивис\w*|глянь(?:\s+будь\s*ласка)?|"
@@ -272,15 +280,27 @@ def wants_nearby_media(text: str) -> bool:
     return any(hint in lower for hint in VISION_HINTS)
 
 
-def looks_like_repeat_nudge(text: str) -> bool:
-    """Short 'look again / так подивися' follow-ups after an answer."""
+def _cleaned_nudge_text(text: str) -> str:
     cleaned = re.sub(
         r"@?\b(?:yuko|юко|yoko|youko|юка|йоко)(?:_bot)?\b",
         " ",
         text or "",
         flags=re.IGNORECASE,
     )
-    cleaned = " ".join(cleaned.split())
+    return " ".join(cleaned.split())
+
+
+def looks_like_look_again(text: str) -> bool:
+    """True for bare 'так подивися' / 'look again' follow-ups."""
+    cleaned = _cleaned_nudge_text(text)
+    if not cleaned:
+        return False
+    return _LOOK_AGAIN_RE.match(cleaned) is not None
+
+
+def looks_like_repeat_nudge(text: str) -> bool:
+    """Short 'look again / так подивися' follow-ups after an answer."""
+    cleaned = _cleaned_nudge_text(text)
     if not cleaned:
         return False
     return _REPEAT_NUDGE_RE.match(cleaned) is not None
@@ -320,6 +340,9 @@ def extract_poster_query(text: str) -> str | None:
 
 def should_send_poster(text: str, anime_context: str | None, title: str | None) -> bool:
     if not title:
+        return False
+    # "так подивися" contains "дивит" but is a look-again nudge, not a poster ask.
+    if looks_like_look_again(text):
         return False
     lower = " ".join((text or "").lower().split())
     if lower in NAME_ONLY:
@@ -923,6 +946,15 @@ class TurnService:
             if self._ops is not None:
                 await self._ops.publish(await self._ops.note_openai_error(exc))
 
+    def _already_said_draft(self, state: _TurnState, draft: ReplyDraft) -> ReplyDraft:
+        return ReplyDraft(
+            text=_ALREADY_SAID.get(state.language, _ALREADY_SAID["uk"]),
+            sticker=draft.sticker,
+            remember=(),
+            anime_image=None,
+            language=state.language,
+        )
+
     async def _collapse_duplicate_reply(self, state: _TurnState) -> None:
         """Avoid re-sending the same memory answer on 'так подивися' follow-ups."""
         draft = state.draft
@@ -932,22 +964,25 @@ class TurnService:
             state.request.chat_id, state.request.thread_id, limit=12
         )
         last_assistant = next((row for row in recent if row.role == "assistant"), None)
-        if last_assistant is None or not (last_assistant.content or "").strip():
+        last_text = (last_assistant.content or "").strip() if last_assistant else ""
+        if not last_text:
+            last_text = (state.bot_snippet or "").strip()
+        if not last_text:
             return
-        if not replies_are_near_duplicates(draft.text, last_assistant.content):
+        # Live TEST: the model paraphrases ARIA on «так подивися», so a 0.82
+        # near-duplicate check misses. A look-again after a prior answer is enough.
+        if looks_like_look_again(state.text):
+            state.steps.append("dedupe_reply")
+            state.draft = self._already_said_draft(state, draft)
+            return
+        if not replies_are_near_duplicates(draft.text, last_text):
             return
         # Always collapse near-duplicates; short nudges are the live TEST case.
         if looks_like_repeat_nudge(state.text) or replies_are_near_duplicates(
-            draft.text, last_assistant.content, threshold=0.9
+            draft.text, last_text, threshold=0.9
         ):
             state.steps.append("dedupe_reply")
-            state.draft = ReplyDraft(
-                text=_ALREADY_SAID.get(state.language, _ALREADY_SAID["uk"]),
-                sticker=draft.sticker,
-                remember=(),
-                anime_image=None,
-                language=state.language,
-            )
+            state.draft = self._already_said_draft(state, draft)
 
     async def persist(self, state: _TurnState) -> None:
         state.steps.append("persist")
@@ -1003,6 +1038,9 @@ class TurnService:
             if franchise_url:
                 poster_title = franchise_title
                 poster_url = franchise_url
+        if looks_like_look_again(state.text) or draft.text in _ALREADY_SAID.values():
+            poster_title = None
+            poster_url = None
         kind = "fallback" if draft.text == catalog(state.language).FALLBACK else "reply"
         return self._result(
             state,
