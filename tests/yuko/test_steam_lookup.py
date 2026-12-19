@@ -10,6 +10,7 @@ import pytest
 
 from tests.yuko.fakes import FakeAnime, FakeGenshinCatalog, FakeIntent, FakeReply, FakeSteam, FakeWeb
 from tests.yuko.helpers import build_turns, turn
+from yuko.domain.franchise import CatalogEntry
 from yuko.domain.steam import SteamGame
 from yuko.domain.turn import ReplyDraft
 from yuko.integrations.catalog_names import default_steam_name_resolver
@@ -416,6 +417,45 @@ async def test_turn_ua_steam_search_injects_store_facts_and_header(sessions) -> 
 
 
 @pytest.mark.asyncio
+async def test_turn_ua_hades_tell_me_about_keeps_steam_price(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    catalog = FakeGenshinCatalog(
+        CatalogEntry(
+            franchise_id="warhammer40k",
+            kind="unit",
+            entity_id="hades-drill",
+            name="Hades Breaching Drill",
+            summary="Astra Militarum siege drill.",
+        )
+    )
+    steam = FakeSteam()
+    anime = FakeAnime()
+    web = FakeWeb()
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="entity_lookup", query="Hades"),
+        reply=FakeReply(ReplyDraft(text="Hades — роглайк про втечу з Аїду.", language="uk")),
+        catalogs=CatalogRegistry((catalog,)),
+        steam=steam,
+        anime=anime,
+        web=web,
+    )
+    result = await turns.handle(
+        turn(chat_type="group", chat_id=-5530821534, text="Юко, Розкажи про Hades")
+    )
+    assert result.kind == "reply"
+    assert steam.calls == ["Hades"]
+    assert "Живі дані Steam" in reply.last_user_text
+    assert "128₴" in reply.last_user_text
+    assert "Hades Breaching Drill" not in reply.last_user_text
+    assert result.poster_url == steam.game.image_url
+    assert result.poster_title == "Hades"
+    assert anime.search_calls == []
+    assert web.context_calls == []
+
+
+@pytest.mark.asyncio
 async def test_turn_ua_steam_honest_miss(sessions) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")
@@ -492,6 +532,65 @@ async def test_entity_chain_keeps_franchise_ahead_of_steam() -> None:
     assert hit is not None
     assert hit.source == "franchise"
     assert steam.calls == []
+
+
+@pytest.mark.asyncio
+async def test_entity_chain_prefers_exact_steam_over_partial_franchise() -> None:
+    catalog = FakeGenshinCatalog(
+        CatalogEntry(
+            franchise_id="warhammer40k",
+            kind="unit",
+            entity_id="hades-drill",
+            name="Hades Breaching Drill",
+            summary="Astra Militarum siege drill.",
+        )
+    )
+    steam = FakeSteam()
+    anime = FakeAnime()
+    web = FakeWeb()
+    chain = EntityLookupChain(
+        catalogs=CatalogRegistry((catalog,)),
+        steam=steam,
+        anime=anime,
+        web=web,
+    )
+    hit = await chain.resolve("Hades", text_hint="Юко, Розкажи про Hades", today="December 2026")
+    assert hit is not None
+    assert hit.source == "steam"
+    assert hit.steam_game is not None
+    assert hit.steam_game.name == "Hades"
+    assert "128₴" in hit.context
+    assert steam.calls == ["Hades"]
+    assert anime.search_calls == []
+    assert web.context_calls == []
+
+
+@pytest.mark.asyncio
+async def test_entity_chain_keeps_partial_franchise_when_steam_misses() -> None:
+    catalog = FakeGenshinCatalog(
+        CatalogEntry(
+            franchise_id="warhammer40k",
+            kind="unit",
+            entity_id="guilliman",
+            name="Roboute Guilliman",
+            summary="Primarch of the Ultramarines.",
+        )
+    )
+    steam = FakeSteam(miss=True)
+    anime = FakeAnime()
+    chain = EntityLookupChain(
+        catalogs=CatalogRegistry((catalog,)),
+        steam=steam,
+        anime=anime,
+        web=FakeWeb(),
+    )
+    hit = await chain.resolve("Guilliman", text_hint="Юко, хто такий Guilliman?")
+    assert hit is not None
+    assert hit.source == "franchise"
+    assert hit.franchise_entry is not None
+    assert hit.franchise_entry.name == "Roboute Guilliman"
+    assert steam.calls == ["Guilliman"]
+    assert anime.search_calls == []
 
 
 @pytest.mark.asyncio
