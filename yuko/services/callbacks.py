@@ -13,6 +13,7 @@ from yuko.services.memory import MemoryService
 from yuko.services.menu import MenuService
 from yuko.services.picker import AnimePickerService
 from yuko.services.privacy import PrivacyService
+from yuko.services.steam_news import SteamNewsPickerService
 
 
 def parse_callback(data: str | None) -> tuple[str, str] | None:
@@ -36,6 +37,7 @@ class CallbackService:
         users: UserRepository,
         menu: MenuService | None = None,
         picker: AnimePickerService | None = None,
+        steam_news: SteamNewsPickerService | None = None,
         watch: object | None = None,
     ) -> None:
         self._pending = pending
@@ -44,6 +46,7 @@ class CallbackService:
         self._users = users
         self._menu = menu
         self._picker = picker
+        self._steam_news = steam_news
         self._watch = watch
 
     async def _language(
@@ -84,7 +87,8 @@ class CallbackService:
                 actor_id,
                 str(action.payload.get("language") or "") or None,
                 language_code,
-                prefer_payload=action.kind in {"menu_action", "pick", "news_action"},
+                prefer_payload=action.kind
+                in {"menu_action", "pick", "news_action", "steam_pick", "steam_news_action"},
             )
         strings = catalog(language)
         if action is None:
@@ -174,6 +178,22 @@ class CallbackService:
             return await self._picker.open(
                 action.payload | {"language": news_language}, where_chat, where_thread
             )
+        if action.kind == "steam_pick" and verb == "pick" and self._steam_news is not None:
+            pick_language = str(action.payload.get("language") or language)
+            if pick_language not in {"uk", "en"}:
+                pick_language = language
+            return await self._steam_news.choose(
+                action.payload,
+                language=pick_language,
+                user_id=actor_id,
+                chat_id=where_chat,
+                thread_id=where_thread,
+            )
+        if action.kind == "steam_news_action" and verb == "open" and self._steam_news is not None:
+            news_language = str(action.payload.get("language") or language)
+            payload = dict(action.payload)
+            payload["language"] = news_language
+            return await self._steam_news.open(payload, where_chat, where_thread)
         if action.kind == "menu_action" and verb == "open" and self._menu is not None:
             menu_language = str(action.payload.get("language") or language)
             return await self._menu.open(action.payload | {"language": menu_language}, where_chat, where_thread)

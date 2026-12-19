@@ -38,6 +38,8 @@ async def build_turns(
     anime: FakeAnime | None = None,
     web: FakeWeb | None = None,
     steam: FakeSteam | None = None,
+    steam_news=None,
+    steam_news_tool=None,
 ) -> tuple[TurnService, FakeReply, FakeIntent, FakeVibe]:
     users = PostgresUserRepository(sessions)
     messages = PostgresMessageRepository(sessions)
@@ -65,6 +67,8 @@ async def build_turns(
         anime=anime if anime is not None else FakeAnime(),
         catalogs=catalogs if catalogs is not None else CatalogRegistry((FakeGenshinCatalog(),)),
         steam=steam,
+        steam_news=steam_news,
+        steam_news_tool=steam_news_tool,
         web=web if web is not None else FakeWeb(),
         embedder=FakeEmbedder(),
     )

@@ -1,0 +1,457 @@
+"""Official Steam store news via per-app RSS. No API key.
+
+Live source (official posts only):
+``GET /feeds/news/app/{appid}/?l=ukrainian&cc=UA`` for Ukrainian chats,
+``l=english`` otherwise.
+
+Do not use unfiltered ``ISteamNews/GetNewsForApp`` or the global ``/feeds/news/``
+board: those mix third-party press and English-only titles.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+import re
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from typing import Protocol
+from urllib.parse import urlencode
+from xml.etree import ElementTree
+
+import aiohttp
+
+from yuko.domain.steam import (
+    STEAM_NEWS_SEEDS,
+    SteamNewsAsk,
+    SteamNewsFeed,
+    SteamNewsItem,
+    SteamNewsSeed,
+)
+from yuko.integrations.catalog_names import has_cyrillic
+from yuko.integrations.steam import (
+    DEFAULT_STEAM_STORE_BASE,
+    store_locale,
+)
+
+logger = logging.getLogger(__name__)
+
+_MAX_ATTEMPTS = 2
+_RETRY_DELAY_SECONDS = 0.35
+_REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=6, connect=2.5, sock_read=4)
+_NEWS_CACHE_TTL_SECONDS = 180
+_USER_AGENT = "YukoCafeBot/1.0 (Steam store news)"
+_PER_APP_FETCH = 5
+_SEED_PER_APP = 3
+_BLURB_LIMIT = 280
+_TAG_RE = re.compile(r"<[^>]+>")
+_UK_MONTHS = (
+    "січня",
+    "лютого",
+    "березня",
+    "квітня",
+    "травня",
+    "червня",
+    "липня",
+    "серпня",
+    "вересня",
+    "жовтня",
+    "листопада",
+    "грудня",
+)
+_EN_MONTHS = (
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+)
+
+_NEWS_MARKERS = (
+    "новин",
+    "news",
+    "що нового",
+    "what's new",
+    "whats new",
+    "what is new",
+)
+_UNNAMED_MARKERS = (
+    "новини steam",
+    "новини стім",
+    "новини стим",
+    "steam news",
+    "steam новини",
+    "що нового в іграх",
+    "що нового у іграх",
+    "що нового в steam",
+    "що нового в стім",
+    "що нового у steam",
+    "what's new in games",
+    "whats new in games",
+    "what is new in games",
+    "what's new on steam",
+    "game news",
+    "новини ігор",
+    "новини в іграх",
+    "новини у іграх",
+)
+_ANIME_MARKERS = ("аніме", "anime", "манга", "manga")
+_STEAM_MARKERS = ("steam", "стім", "стим")
+_BOT_NOISE = re.compile(r"\b(yuko|юко|yoko|youko|юка|йоко)\b", re.IGNORECASE)
+_ASK_NOISE = re.compile(
+    r"\b("
+    r"yuko|юко|yoko|youko|"
+    r"steam|стім|стим|стімі|стиме|стіму|"
+    r"news|новини|новина|новинах|"
+    r"what(?:'s| is| are)?|whats|new|latest|"
+    r"що|нового|нове|які|яка|"
+    r"покажи|скинь|розкажи|please|будь\s*ласка|"
+    r"у|в|на|про|для|the|a|an|of|for|in|on|about|"
+    r"іграх|ігри|ігор|games|game|гра|гру"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+class SteamNewsSource(Protocol):
+    """Official per-app Steam news. Misses and empty feeds stay honest."""
+
+    async def news_for_app(
+        self,
+        app_id: int,
+        *,
+        language: str = "uk",
+        game_name: str = "",
+        limit: int = 5,
+    ) -> SteamNewsFeed: ...
+
+    async def seed_board(
+        self,
+        *,
+        language: str = "uk",
+        limit: int = 5,
+        seeds: tuple[SteamNewsSeed, ...] = STEAM_NEWS_SEEDS,
+    ) -> SteamNewsFeed: ...
+
+
+def news_feed_url(base_url: str, app_id: int, *, language: str) -> str:
+    """Official store RSS URL for one app. ``cc`` is upper-case to match the store."""
+    lang, cc = store_locale(language)
+    params = urlencode({"l": lang, "cc": cc.upper()})
+    root = (base_url or DEFAULT_STEAM_STORE_BASE).rstrip("/")
+    return f"{root}/feeds/news/app/{int(app_id)}/?{params}"
+
+
+def format_news_date(published_at: datetime | None, *, language: str) -> str:
+    if published_at is None:
+        return ""
+    stamp = published_at
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    stamp = stamp.astimezone(timezone.utc)
+    if (language or "").strip().lower() == "en":
+        return f"{stamp.day} {_EN_MONTHS[stamp.month - 1]} {stamp.year}"
+    return f"{stamp.day} {_UK_MONTHS[stamp.month - 1]} {stamp.year}"
+
+
+def plain_news_text(value: str, *, limit: int = _BLURB_LIMIT) -> str:
+    text = html.unescape(value or "")
+    text = _TAG_RE.sub(" ", text)
+    text = " ".join(text.split()).strip()
+    if len(text) <= limit:
+        return text
+    return text[: limit - 3].rstrip() + "..."
+
+
+def _parse_pub_date(value: str) -> datetime | None:
+    raw = (value or "").strip()
+    if not raw:
+        return None
+    try:
+        parsed = parsedate_to_datetime(raw)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _child_text(node: ElementTree.Element, tag: str) -> str:
+    child = node.find(tag)
+    if child is None or child.text is None:
+        return ""
+    return str(child.text).strip()
+
+
+def parse_news_rss(
+    xml_text: str,
+    *,
+    app_id: int,
+    game_name: str = "",
+    language: str = "uk",
+    limit: int = 5,
+) -> tuple[SteamNewsItem, ...]:
+    """Parse official store RSS into typed headlines. Malformed XML yields ()."""
+    raw = (xml_text or "").strip()
+    if not raw:
+        return ()
+    try:
+        root = ElementTree.fromstring(raw)
+    except ElementTree.ParseError:
+        return ()
+    items: list[SteamNewsItem] = []
+    for node in root.findall("./channel/item"):
+        title = plain_news_text(_child_text(node, "title"), limit=180)
+        link = _child_text(node, "link") or _child_text(node, "guid")
+        if not title or not link.startswith("http"):
+            continue
+        published_at = _parse_pub_date(_child_text(node, "pubDate"))
+        items.append(
+            SteamNewsItem(
+                app_id=app_id,
+                game_name=game_name,
+                title=title,
+                published_at=published_at,
+                date_label=format_news_date(published_at, language=language),
+                blurb=plain_news_text(_child_text(node, "description")),
+                url=link,
+            )
+        )
+    items.sort(key=_item_sort_key, reverse=True)
+    cap = max(1, limit)
+    return tuple(items[:cap])
+
+
+def feed_is_english_only(items: tuple[SteamNewsItem, ...], *, language: str) -> bool:
+    """True when a Ukrainian chat received only English official headlines."""
+    if (language or "").strip().lower() == "en" or not items:
+        return False
+    return not any(has_cyrillic(item.title) or has_cyrillic(item.blurb) for item in items)
+
+
+def _item_sort_key(item: SteamNewsItem) -> datetime:
+    if item.published_at is None:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    stamp = item.published_at
+    if stamp.tzinfo is None:
+        return stamp.replace(tzinfo=timezone.utc)
+    return stamp
+
+
+def merge_news_items(
+    groups: tuple[tuple[SteamNewsItem, ...], ...],
+    *,
+    limit: int = 5,
+) -> tuple[SteamNewsItem, ...]:
+    merged: list[SteamNewsItem] = []
+    seen: set[str] = set()
+    for group in groups:
+        for item in group:
+            key = item.url or f"{item.app_id}:{item.title}"
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(item)
+    merged.sort(key=_item_sort_key, reverse=True)
+    return tuple(merged[: max(1, limit)])
+
+
+def _normalized_ask(text: str) -> str:
+    return " ".join((text or "").lower().split())
+
+
+def looks_like_steam_news(text: str) -> bool:
+    """True for Steam / game news asks, not anime ``/news`` or bare «новини»."""
+    lower = _normalized_ask(text)
+    if not lower:
+        return False
+    if any(marker in lower for marker in _ANIME_MARKERS) and not any(
+        marker in lower for marker in _STEAM_MARKERS
+    ):
+        return False
+    if any(marker in lower for marker in _UNNAMED_MARKERS):
+        return True
+    has_news = any(marker in lower for marker in _NEWS_MARKERS)
+    if not has_news:
+        return False
+    if any(marker in lower for marker in _STEAM_MARKERS):
+        return True
+    leftover = extract_steam_news_query(text)
+    return leftover is not None
+
+
+def extract_steam_news_query(text: str) -> str | None:
+    """Game name left after stripping news / Steam phrasing. None = unnamed board."""
+    cleaned = _BOT_NOISE.sub(" ", text or "")
+    cleaned = _ASK_NOISE.sub(" ", cleaned)
+    cleaned = re.sub(r"[?!.,:;\"'`]+", " ", cleaned)
+    cleaned = " ".join(cleaned.split()).strip()
+    if len(cleaned) < 2:
+        return None
+    leftover = cleaned.lower()
+    if leftover in {"steam", "стім", "стим", "ігри", "games", "гра"}:
+        return None
+    return cleaned
+
+
+def parse_steam_news_ask(text: str) -> SteamNewsAsk | None:
+    if not looks_like_steam_news(text):
+        return None
+    query = extract_steam_news_query(text)
+    lower = _normalized_ask(text)
+    steam_cued = any(marker in lower for marker in _STEAM_MARKERS) or any(
+        marker in lower for marker in _UNNAMED_MARKERS
+    )
+    if query is None:
+        return SteamNewsAsk(named=False, query=None, steam_cued=True)
+    return SteamNewsAsk(named=True, query=query, steam_cued=steam_cued)
+
+
+class SteamNewsClient:
+    """Public Steam store RSS client. Cache, small count, fail-fast."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str = DEFAULT_STEAM_STORE_BASE,
+        timeout: aiohttp.ClientTimeout | None = None,
+        max_attempts: int = _MAX_ATTEMPTS,
+        retry_delay: float = _RETRY_DELAY_SECONDS,
+    ) -> None:
+        self._base = (base_url or DEFAULT_STEAM_STORE_BASE).rstrip("/")
+        self._timeout = timeout or _REQUEST_TIMEOUT
+        self._max_attempts = max(1, max_attempts)
+        self._retry_delay = max(0.0, retry_delay)
+        self._cache: dict[str, tuple[datetime, tuple[SteamNewsItem, ...]]] = {}
+
+    async def news_for_app(
+        self,
+        app_id: int,
+        *,
+        language: str = "uk",
+        game_name: str = "",
+        limit: int = 5,
+    ) -> SteamNewsFeed:
+        items = await self._items_for_app(
+            app_id, language=language, game_name=game_name, limit=max(limit, _PER_APP_FETCH)
+        )
+        sliced = items[: max(1, limit)]
+        return SteamNewsFeed(
+            items=sliced,
+            language=language,
+            app_id=app_id,
+            game_name=game_name,
+            english_only=feed_is_english_only(sliced, language=language),
+        )
+
+    async def seed_board(
+        self,
+        *,
+        language: str = "uk",
+        limit: int = 5,
+        seeds: tuple[SteamNewsSeed, ...] = STEAM_NEWS_SEEDS,
+    ) -> SteamNewsFeed:
+        async def _one(seed: SteamNewsSeed) -> tuple[SteamNewsItem, ...]:
+            feed = await self.news_for_app(
+                seed.app_id,
+                language=language,
+                game_name=seed.name_for(language),
+                limit=_SEED_PER_APP,
+            )
+            return feed.items
+
+        groups = await asyncio.gather(*(_one(seed) for seed in seeds), return_exceptions=True)
+        collected: list[tuple[SteamNewsItem, ...]] = []
+        for group in groups:
+            if isinstance(group, BaseException):
+                logger.warning("Steam news seed fetch failed: %s", type(group).__name__)
+                continue
+            collected.append(group)
+        merged = merge_news_items(tuple(collected), limit=limit)
+        return SteamNewsFeed(
+            items=merged,
+            language=language,
+            english_only=feed_is_english_only(merged, language=language),
+        )
+
+    async def _items_for_app(
+        self,
+        app_id: int,
+        *,
+        language: str,
+        game_name: str,
+        limit: int,
+    ) -> tuple[SteamNewsItem, ...]:
+        cache_key = f"{language}:{app_id}:{game_name}"
+        cached = self._cached(cache_key)
+        if cached is not None:
+            return cached[: max(1, limit)]
+        url = news_feed_url(self._base, app_id, language=language)
+        xml_text = await self._get_text(url, f"news:{app_id}")
+        items = parse_news_rss(
+            xml_text or "",
+            app_id=app_id,
+            game_name=game_name,
+            language=language,
+            limit=max(limit, _PER_APP_FETCH),
+        )
+        self._cache[cache_key] = (datetime.now(), items)
+        return items[: max(1, limit)]
+
+    def _cached(self, key: str) -> tuple[SteamNewsItem, ...] | None:
+        hit = self._cache.get(key)
+        if hit is None:
+            return None
+        fetched_at, items = hit
+        if datetime.now() - fetched_at > timedelta(seconds=_NEWS_CACHE_TTL_SECONDS):
+            self._cache.pop(key, None)
+            return None
+        return items
+
+    async def _get_text(self, url: str, label: str) -> str | None:
+        headers = {
+            "User-Agent": _USER_AGENT,
+            "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+        }
+        for attempt in range(1, self._max_attempts + 1):
+            try:
+                async with aiohttp.ClientSession(
+                    timeout=self._timeout,
+                    skip_auto_headers=["Accept-Encoding"],
+                    headers=headers,
+                ) as session:
+                    async with session.get(url) as response:
+                        if response.status == 404:
+                            return None
+                        try:
+                            body = await response.text()
+                        except Exception:
+                            body = None
+                        if response.status == 200:
+                            return body
+                        if response.status >= 500 and attempt < self._max_attempts:
+                            await asyncio.sleep(self._retry_delay)
+                            continue
+                        logger.warning("Steam %s returned %s", label, response.status)
+                        return None
+            except Exception as exc:
+                if attempt < self._max_attempts:
+                    logger.info(
+                        "Steam %s error on attempt %s: %s",
+                        label,
+                        attempt,
+                        type(exc).__name__,
+                    )
+                    await asyncio.sleep(self._retry_delay)
+                    continue
+                logger.warning("Steam %s failed: %s", label, type(exc).__name__)
+                return None
+        return None

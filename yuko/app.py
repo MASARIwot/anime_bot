@@ -25,6 +25,7 @@ from yuko.integrations.genshin import GenshinCatalogClient
 from yuko.integrations.models import ModelClient
 from yuko.integrations.starrail import StarRailCatalogClient
 from yuko.integrations.steam import SteamStoreClient
+from yuko.integrations.steam_news import SteamNewsClient
 from yuko.integrations.warhammer40k import Warhammer40kCatalogClient
 from yuko.integrations.web_search import DuckDuckGoSearch
 from yuko.repositories.chats import PostgresChatRepository
@@ -47,6 +48,7 @@ from yuko.services.menu import MenuService
 from yuko.services.menu_seed import seed_menu_if_empty
 from yuko.services.ops import OpsService
 from yuko.services.picker import AnimePickerService
+from yuko.services.steam_news import SteamNewsPickerService, SteamNewsTool
 from yuko.services.reports import ReportService
 from yuko.services.retention import RetentionService
 from yuko.services.summaries import SummaryService
@@ -79,11 +81,13 @@ class RewriteRuntime:
     anime: AnimeLookup
     catalogs: CatalogRegistry
     steam: SteamStoreClient
+    steam_news: SteamNewsClient
     chats: PostgresChatRepository
     users: PostgresUserRepository
     identity: BotIdentity
     menu_board: MenuService
     picker: AnimePickerService
+    steam_news_board: SteamNewsPickerService
     ops: PostgresOpsRepository
     ops_service: OpsService
     reports: ReportService
@@ -141,6 +145,8 @@ async def build_runtime(
     catalogs = CatalogRegistry((genshin, warhammer40k, starrail))
     # One live public Steam host (store.steampowered.com). No API key; misses stay honest.
     steam = SteamStoreClient(base_url=config.steam_store_base)
+    steam_news_client = SteamNewsClient(base_url=config.steam_store_base)
+    steam_news_tool = SteamNewsTool(steam, steam_news_client)
     web = DuckDuckGoSearch()
     watches = PostgresWatchTaskRepository(sessions)
     deletable = PostgresDeletableMessageRepository(sessions)
@@ -159,7 +165,14 @@ async def build_runtime(
     recall = RecallService(messages_repo, facts, summaries, users)
     memory = MemoryService(facts, pending, PydanticSensitivityAgent(models), chats)
     persona = PersonaBuilder(rules, menu, stickers)
-    picker = AnimePickerService(pending, anime, PydanticTranslateAgent(models), messages_repo)
+    steam_news_board = SteamNewsPickerService(pending, steam_news_tool, messages_repo)
+    picker = AnimePickerService(
+        pending,
+        anime,
+        PydanticTranslateAgent(models),
+        messages_repo,
+        steam_news=steam_news_board,
+    )
     menu_board = MenuService(menu, pending, config)
     ops_service = OpsService(ops, config, chats)
     watch_service = WatchService(
@@ -199,6 +212,8 @@ async def build_runtime(
         web=web,
         embedder=_Embedder(models),
         picker=picker,
+        steam_news=steam_news_board,
+        steam_news_tool=steam_news_tool,
         ops=ops_service,
         watch=watch_service,
         reports=reports,
@@ -215,7 +230,14 @@ async def build_runtime(
         privacy_service=privacy,
     )
     callback_service = CallbackService(
-        pending, memory, privacy, users, menu=menu_board, picker=picker, watch=watch_service
+        pending,
+        memory,
+        privacy,
+        users,
+        menu=menu_board,
+        picker=picker,
+        steam_news=steam_news_board,
+        watch=watch_service,
     )
     summary_service = SummaryService(messages_repo, summaries, PydanticSummarizer(models), users)
     retention_service = RetentionService(
@@ -246,11 +268,13 @@ async def build_runtime(
         anime=anime,
         catalogs=catalogs,
         steam=steam,
+        steam_news=steam_news_client,
         chats=chats,
         users=users,
         identity=identity or BotIdentity(id=0, username=""),
         menu_board=menu_board,
         picker=picker,
+        steam_news_board=steam_news_board,
         ops=ops,
         ops_service=ops_service,
         reports=reports,
