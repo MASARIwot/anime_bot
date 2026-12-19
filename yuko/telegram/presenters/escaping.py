@@ -6,8 +6,13 @@ text goes through ``prepared_text(..., already_html=False)``, which:
 
 1. Normalizes entities (``html.unescape``)
 2. Keeps Telegram-safe HTML the model already emitted (``<i>…</i>``, …)
-3. Escapes everything else (``<`` ``>`` ``&``)
-4. Converts common Markdown (``**bold**``, links, …) to Telegram HTML
+3. Turns remaining bare ``http(s)`` URLs into ``<a href>`` anchors
+4. Escapes everything else (``<`` ``>`` ``&``)
+5. Converts common Markdown (``**bold**``, links, …) to Telegram HTML
+
+Telegram HTML parse mode does not autolink bare URLs (unlike plain text
+or rich messages). Anchors keep a long source URL clickable even when the
+client wraps it across lines.
 
 So users never see literal ``**asterisks**`` or literal ``<i>tags</i>``.
 
@@ -33,6 +38,10 @@ _ITALIC = re.compile(
 _STRIKE = re.compile(r"~~(?!\s)(.+?)(?<!\s)~~")
 _BLOCKQUOTE = re.compile(r"(?m)^(>(?: .*)?(?:\n>(?: .*)?)*)$")
 _PLACEHOLDER = re.compile(r"\x00(\d+)\x00")
+# Bare URLs in café replies. Stop at whitespace, quotes, angle brackets, or a stash mark.
+_BARE_URL = re.compile(r"https?://[^\s<>\"'`\x00]+", re.I)
+_URL_TRAIL_PUNCT = ".,;:!?\"'"
+_URL_CLOSE_OPEN = {")": "(", "]": "[", "}": "{", ">": "<"}
 
 # Innermost Telegram-safe paired tags the model may already emit.
 _SAFE_PAIR = re.compile(
@@ -59,13 +68,13 @@ def escape_dynamic(text: str) -> str:
     return escape_html(text)
 
 
-def prepared_text(text: str, *, already_html: bool) -> str:
+def prepared_text(text: str, *, already_html: bool, autolink: bool = True) -> str:
     if already_html:
         return text
-    return markdownish_to_telegram_html(text)
+    return markdownish_to_telegram_html(text, autolink=autolink)
 
 
-def markdownish_to_telegram_html(text: str) -> str:
+def markdownish_to_telegram_html(text: str, *, autolink: bool = True) -> str:
     """Escape plain text and convert common LLM Markdown / safe HTML to Telegram HTML."""
     if not text:
         return ""
@@ -132,6 +141,24 @@ def markdownish_to_telegram_html(text: str) -> str:
             value = _SAFE_PAIR.sub(repl, value)
         return value
 
+    def take_bare_urls(value: str) -> str:
+        """Turn leftover http(s) URLs into Telegram anchors.
+
+        HTML parse mode does not emit ``messageEntityUrl`` for bare text, so a
+        café source list would otherwise stay unclickable. Stashing the anchor
+        also keeps ``_`` inside a URL from being read as Markdown italic.
+        """
+
+        def repl(match: re.Match[str]) -> str:
+            url, trail = _split_url_and_trail(match.group(0))
+            if not _looks_like_http_url(url):
+                return match.group(0)
+            href = html.escape(url, quote=True)
+            label = escape_html(url)
+            return stash(f'<a href="{href}">{label}</a>') + trail
+
+        return _BARE_URL.sub(repl, value)
+
     def strip_quote_prefix(block: str) -> str:
         lines: list[str] = []
         for line in block.splitlines():
@@ -147,6 +174,8 @@ def markdownish_to_telegram_html(text: str) -> str:
     working = take_inline_code(working)
     working = take_links(working)
     working = take_existing_html(working)
+    if autolink:
+        working = take_bare_urls(working)
 
     def take_blockquotes(value: str) -> str:
         def repl(match: re.Match[str]) -> str:
@@ -162,6 +191,30 @@ def markdownish_to_telegram_html(text: str) -> str:
     working = escape_html(working)
     working = _apply_inline_markup(working)
     return _resolve(working, spots)
+
+
+def _looks_like_http_url(url: str) -> bool:
+    lowered = url.lower()
+    return lowered.startswith("https://") or lowered.startswith("http://")
+
+
+def _split_url_and_trail(raw: str) -> tuple[str, str]:
+    """Keep sentence punctuation and unmatched closers out of the href."""
+    url = raw
+    trail: list[str] = []
+    while url:
+        last = url[-1]
+        if last in _URL_TRAIL_PUNCT:
+            trail.append(last)
+            url = url[:-1]
+            continue
+        opener = _URL_CLOSE_OPEN.get(last)
+        if opener is not None and url.count(opener) < url.count(last):
+            trail.append(last)
+            url = url[:-1]
+            continue
+        break
+    return url, "".join(reversed(trail))
 
 
 def _format_label(label: str) -> str:
