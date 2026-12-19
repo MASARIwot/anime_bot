@@ -11,9 +11,15 @@ from typing import Any, Protocol
 
 from yuko.agents.deps import AgentDeps
 from yuko.agents.poll import PollDrafter
-from yuko.domain.poll import PollDraft, PollPrompt, normalize_draft
+from yuko.domain.poll import OPTION_MAX, PollDraft, PollPrompt, normalize_draft
+from yuko.domain.poll_topic import (
+    draft_matches_ask,
+    named_poll_draft,
+    poll_ask_uses_recent_chat,
+)
 from yuko.domain.turn import OutgoingMessage, TurnRequest, TurnResult
 from yuko.domain.view import Button, CallbackOutcome, Screen
+from yuko.domain.watch import PendingAction
 from yuko.i18n import catalog
 from yuko.repositories.messages import MessageRepository
 from yuko.repositories.pending_actions import PendingActionRepository
@@ -269,10 +275,15 @@ class PollService:
         ask_key = poll_ask_key(request.text)
         if self._spam.cooling_ask(request.chat_id, ask_key):
             return self._text_result(request, language, strings.POLL_WAIT, kind="poll")
-        open_draft = await self._open_draft(request.chat_id, request.user_id, request.thread_id)
-        if open_draft is not None:
-            prompt = await self._draft_prompt(request, open_draft, language)
-            return self._prompt_result(request, language, prompt)
+        open_action = await self._open_poll_action(request.chat_id, request.user_id, request.thread_id)
+        if open_action is not None:
+            open_draft = PollDraft.from_payload(open_action.payload)
+            stored_ask = _payload_ask_key(open_action.payload)
+            if open_draft is not None and stored_ask and stored_ask == ask_key:
+                await self._close_open(request.chat_id, request.user_id, request.thread_id)
+                prompt = await self._draft_prompt(request, open_draft, language, ask_key=ask_key)
+                return self._prompt_result(request, language, prompt)
+            await self._close_open(request.chat_id, request.user_id, request.thread_id)
         self._spam.note_ask(request.chat_id, ask_key)
         exact = parse_exact_poll(request.text, language=language)
         if exact is not None:
@@ -286,7 +297,7 @@ class PollService:
         )
         if draft is None:
             return self._text_result(request, language, strings.POLL_NEED_OPTIONS, kind="poll")
-        prompt = await self._draft_prompt(request, draft, language)
+        prompt = await self._draft_prompt(request, draft, language, ask_key=ask_key)
         return self._prompt_result(request, language, prompt)
 
     async def recent_context(self, chat_id: int, thread_id: int) -> str:
@@ -328,6 +339,9 @@ class PollService:
         if is_confirm_text(text) and draft is not None:
             await self._close_open(request.chat_id, request.user_id, request.thread_id)
             return await self._send_now(request, draft, language)
+        if looks_like_poll_ask(text):
+            await self._close_open(request.chat_id, request.user_id, request.thread_id)
+            return await self.start(request, language=language)
         await self._close_open(request.chat_id, request.user_id, request.thread_id)
         exact = parse_exact_poll(text, language=language)
         if exact is None and draft is not None:
@@ -348,9 +362,20 @@ class PollService:
             prompt_draft = draft or PollDraft(question="", options=(), language=language)
             if draft is None:
                 return self._text_result(request, language, catalog(language).POLL_NEED_OPTIONS, kind="poll")
-            prompt = await self._draft_prompt(request, prompt_draft, language, retry=True)
+            prompt = await self._draft_prompt(
+                request,
+                prompt_draft,
+                language,
+                ask_key=_payload_ask_key(action.payload),
+                retry=True,
+            )
             return self._prompt_result(request, language, prompt)
-        prompt = await self._draft_prompt(request, exact, language)
+        prompt = await self._draft_prompt(
+            request,
+            exact,
+            language,
+            ask_key=_payload_ask_key(action.payload),
+        )
         return self._prompt_result(request, language, prompt)
 
     async def handle_callback(
@@ -379,6 +404,7 @@ class PollService:
                 thread_id=thread_id,
                 draft=draft,
                 language=language,
+                ask_key=_payload_ask_key(payload),
                 ask_fix=True,
             )
             return CallbackOutcome(
@@ -430,9 +456,24 @@ class PollService:
         except Exception:
             logger.warning("Poll draft model failed")
             drafted = None
-        if drafted is not None:
-            return normalize_draft(drafted.question, drafted.options, language=language)
-        return _fallback_draft(context, language=language, current=current, correction=correction)
+        drafted_ok = (
+            normalize_draft(drafted.question, drafted.options, language=language)
+            if drafted is not None
+            else None
+        )
+        if drafted_ok is not None and (correction or draft_matches_ask(ask, drafted_ok)):
+            return drafted_ok
+        if correction is None:
+            topic = named_poll_draft(ask, language=language)
+            if topic is not None:
+                return topic
+        return _fallback_draft(
+            context,
+            ask=ask,
+            language=language,
+            current=current,
+            correction=correction,
+        )
 
     async def _send_now(self, request: TurnRequest, draft: PollDraft, language: str) -> TurnResult:
         language = poll_copy_language(draft, language)
@@ -464,6 +505,7 @@ class PollService:
         draft: PollDraft,
         language: str,
         *,
+        ask_key: str = "",
         retry: bool = False,
     ) -> PollPrompt:
         return await self._draft_prompt_ids(
@@ -472,6 +514,7 @@ class PollService:
             thread_id=request.thread_id,
             draft=draft,
             language=language,
+            ask_key=ask_key,
             retry=retry,
         )
 
@@ -483,12 +526,15 @@ class PollService:
         thread_id: int,
         draft: PollDraft,
         language: str,
+        ask_key: str = "",
         retry: bool = False,
         ask_fix: bool = False,
     ) -> PollPrompt:
         strings = catalog(language)
         expires = datetime.now(timezone.utc) + ACTION_TTL
         payload = draft.as_payload()
+        if ask_key:
+            payload["ask_key"] = ask_key
         send = await self._pending.add(
             kind="poll_send",
             chat_id=chat_id,
@@ -555,11 +601,18 @@ class PollService:
             force_reply=force,
         )
 
-    async def _open_draft(self, chat_id: int, user_id: int, thread_id: int) -> PollDraft | None:
-        for action in await self._pending.list_open_for_owner(user_id, kind="poll_draft"):
-            if action.chat_id == chat_id and action.thread_id == thread_id:
-                return PollDraft.from_payload(action.payload)
-        return None
+    async def _open_poll_action(
+        self, chat_id: int, user_id: int, thread_id: int
+    ) -> PendingAction | None:
+        found = []
+        for kind in POLL_KINDS:
+            for action in await self._pending.list_open_for_owner(user_id, kind=kind):
+                if action.chat_id == chat_id and action.thread_id == thread_id:
+                    found.append(action)
+        if not found:
+            return None
+        found.sort(key=lambda action: action.created_at)
+        return found[0]
 
     async def _close_open(self, chat_id: int, user_id: int, thread_id: int) -> None:
         for kind in POLL_KINDS:
@@ -623,9 +676,16 @@ def _option_correction(text: str, *, language: str) -> tuple[str, ...] | None:
     return draft.options
 
 
+def _payload_ask_key(payload: dict[str, Any] | None) -> str:
+    if not payload:
+        return ""
+    return str(payload.get("ask_key") or "")
+
+
 def _fallback_draft(
     context: str,
     *,
+    ask: str = "",
     language: str,
     current: PollDraft | None,
     correction: str | None,
@@ -637,6 +697,12 @@ def _fallback_draft(
         options = _option_correction(correction, language=language)
         if options and current is not None:
             return normalize_draft(current.question, options, language=language)
+        if looks_like_poll_ask(correction):
+            topic = named_poll_draft(correction, language=language)
+            if topic is not None:
+                return topic
+    if current is None and ask and not poll_ask_uses_recent_chat(ask):
+        return named_poll_draft(ask, language=language)
     snippets: list[str] = []
     for line in (context or "").splitlines():
         item = line.strip()

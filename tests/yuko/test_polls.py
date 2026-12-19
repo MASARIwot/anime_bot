@@ -9,6 +9,12 @@ import pytest
 from tests.yuko.fakes import FakePollClient, FakePollDrafter
 from tests.yuko.helpers import build_turns, turn
 from yuko.domain.poll import PollDraft
+from yuko.domain.poll_topic import (
+    draft_matches_ask,
+    named_poll_draft,
+    named_poll_topic,
+    poll_ask_uses_recent_chat,
+)
 from yuko.repositories.facts import PostgresFactRepository
 from yuko.repositories.messages import PostgresMessageRepository
 from yuko.repositories.moderation import PostgresModerationRepository
@@ -224,7 +230,7 @@ async def test_exact_question_and_options_send_without_draft(sessions) -> None:
 async def test_second_poll_ask_while_draft_open_does_not_send(sessions) -> None:
     turns, _polls, _callbacks, drafter, client, _reply, _intent, _pending = await _wired(sessions)
     first = await turns.handle(turn(text="Юко, зроби опитування"))
-    second = await turns.handle(turn(text="Юко, зроби опитування ще раз", telegram_message_id=13))
+    second = await turns.handle(turn(text="Юко, зроби опитування", telegram_message_id=13))
     assert first.poll_prompt is not None
     assert second.poll_prompt is not None
     assert client.sent == []
@@ -350,6 +356,12 @@ async def test_correction_from_model_strips_pytannia_prefix(sessions) -> None:
 
 
 GENSHIN_POLL_ASK = "Юко зроби опитування хто з персонажів Геншин Імпакт краще"
+PRIMARCH_POLL_ASK = "Юко зроби опитування хто з Примархів краще"
+FRIEREN_WATCH_DRAFT = PollDraft(
+    question="Що дивимось сьогодні?",
+    options=("Frieren", "Аптекарка"),
+    language="uk",
+)
 
 
 def test_poll_spam_guard_is_ninety_seconds_for_the_same_repeat() -> None:
@@ -496,3 +508,147 @@ async def test_latin_confirm_keeps_ukrainian_poll_sent_copy(sessions) -> None:
     assert confirmed.messages[0].text == "Надіслала опитування."
     assert confirmed.messages[0].text != "Poll sent."
     assert client.sent
+
+
+def test_live_poll_asks_are_named_topics() -> None:
+    assert looks_like_poll_ask(GENSHIN_POLL_ASK)
+    assert looks_like_poll_ask(PRIMARCH_POLL_ASK)
+    assert named_poll_topic(GENSHIN_POLL_ASK) is not None
+    assert named_poll_topic(PRIMARCH_POLL_ASK) is not None
+    assert not poll_ask_uses_recent_chat(GENSHIN_POLL_ASK)
+    assert not poll_ask_uses_recent_chat(PRIMARCH_POLL_ASK)
+    assert poll_ask_uses_recent_chat("Юко, зроби опитування")
+    assert poll_ask_uses_recent_chat("Юко, зроби опитування що дивимось сьогодні")
+    genshin = named_poll_draft(GENSHIN_POLL_ASK, language="uk")
+    primarch = named_poll_draft(PRIMARCH_POLL_ASK, language="uk")
+    assert genshin is not None
+    assert primarch is not None
+    assert "Genshin" in genshin.question
+    assert "Райден" in genshin.options
+    assert "Фуріна" in genshin.options
+    assert "Примарх" in primarch.question
+    assert "Гілліман" in primarch.options
+    assert not draft_matches_ask(GENSHIN_POLL_ASK, FRIEREN_WATCH_DRAFT)
+    assert not draft_matches_ask(PRIMARCH_POLL_ASK, FRIEREN_WATCH_DRAFT)
+    assert not draft_matches_ask(PRIMARCH_POLL_ASK, genshin)
+
+
+async def _seed_frieren_chat(sessions) -> None:
+    messages = PostgresMessageRepository(sessions)
+    await messages.add(chat_id=-100, thread_id=0, user_id=8, role="user", content="Давай Frieren")
+    await messages.add(chat_id=-100, thread_id=0, user_id=9, role="user", content="Або Аптекарка")
+    await messages.add(
+        chat_id=-100,
+        thread_id=0,
+        user_id=8,
+        role="user",
+        content="Що дивимось сьогодні?",
+    )
+
+
+def _assert_genshin_draft(text: str) -> None:
+    assert "Чернетка опитування" in text
+    assert "Райден" in text
+    assert "Фуріна" in text
+    assert "Ху Тао" in text
+    assert "Що дивимось сьогодні?" not in text
+    assert "Frieren" not in text
+    assert "Аптекарка" not in text
+
+
+def _assert_primarch_draft(text: str) -> None:
+    assert "Чернетка опитування" in text
+    assert "Примарх" in text
+    assert "Гілліман" in text
+    assert "Магнус" in text
+    assert "Що дивимось сьогодні?" not in text
+    assert "Frieren" not in text
+    assert "Аптекарка" not in text
+    assert "Райден" not in text
+
+
+@pytest.mark.asyncio
+async def test_genshin_poll_ask_drafts_genshin_characters_not_recent_frieren(sessions) -> None:
+    await _seed_frieren_chat(sessions)
+    turns, _polls, _callbacks, drafter, client, reply, _intent, _pending = await _wired(
+        sessions,
+        drafter=FakePollDrafter(FRIEREN_WATCH_DRAFT),
+    )
+    result = await turns.handle(turn(text=GENSHIN_POLL_ASK, language_code="en"))
+    assert result.kind == "poll"
+    assert result.poll_prompt is not None
+    _assert_genshin_draft(result.poll_prompt.screen.text)
+    assert drafter.last_ask == GENSHIN_POLL_ASK
+    assert client.sent == []
+    assert reply.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_primarch_poll_ask_replaces_open_unrelated_draft(sessions) -> None:
+    await _seed_frieren_chat(sessions)
+    turns, _polls, _callbacks, drafter, client, reply, _intent, pending = await _wired(
+        sessions,
+        drafter=FakePollDrafter(FRIEREN_WATCH_DRAFT),
+    )
+    first = await turns.handle(turn(text=GENSHIN_POLL_ASK, language_code="en"))
+    assert first.poll_prompt is not None
+    _assert_genshin_draft(first.poll_prompt.screen.text)
+    second = await turns.handle(
+        turn(text=PRIMARCH_POLL_ASK, language_code="en", telegram_message_id=18)
+    )
+    assert second.kind == "poll"
+    assert second.poll_prompt is not None
+    _assert_primarch_draft(second.poll_prompt.screen.text)
+    assert client.sent == []
+    assert reply.calls == 0
+    open_drafts = await pending.list_open_for_owner(7, kind="poll_draft")
+    assert len(open_drafts) == 1
+    payload = open_drafts[0].payload
+    assert payload["question"] == "Хто з Примархів краще?"
+    assert "Frieren" not in payload["options"]
+    assert drafter.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_stale_frieren_draft_without_ask_key_is_replaced(sessions) -> None:
+    turns, _polls, _callbacks, _drafter, client, _reply, _intent, pending = await _wired(
+        sessions,
+        drafter=FakePollDrafter(FRIEREN_WATCH_DRAFT),
+    )
+    await pending.add(
+        kind="poll_draft",
+        chat_id=-100,
+        owner_user_id=7,
+        thread_id=0,
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=6),
+        payload=FRIEREN_WATCH_DRAFT.as_payload(),
+    )
+    result = await turns.handle(turn(text=GENSHIN_POLL_ASK, language_code="en"))
+    assert result.poll_prompt is not None
+    _assert_genshin_draft(result.poll_prompt.screen.text)
+    assert client.sent == []
+
+
+@pytest.mark.asyncio
+async def test_replying_with_a_new_poll_ask_drafts_that_ask(sessions) -> None:
+    await _seed_frieren_chat(sessions)
+    turns, polls, _callbacks, _drafter, client, _reply, _intent, _pending = await _wired(
+        sessions,
+        drafter=FakePollDrafter(FRIEREN_WATCH_DRAFT),
+    )
+    drafted = await turns.handle(turn(text=GENSHIN_POLL_ASK, language_code="en"))
+    assert drafted.poll_prompt is not None
+    await polls.bind_prompts(drafted.poll_prompt.prompt_ids, 50, drafted.poll_prompt.reply_id, 50)
+    replied = await turns.handle(
+        turn(
+            text=PRIMARCH_POLL_ASK,
+            language_code="en",
+            telegram_message_id=19,
+            reply_to_message_id=50,
+            reply_to_user_id=99,
+        )
+    )
+    assert replied.kind == "poll"
+    assert replied.poll_prompt is not None
+    _assert_primarch_draft(replied.poll_prompt.screen.text)
+    assert client.sent == []

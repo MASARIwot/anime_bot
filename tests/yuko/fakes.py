@@ -418,6 +418,31 @@ class FakePollDrafter:
         self.last_correction = correction
         if self.draft_value is not None and not correction:
             return self.draft_value
+        ask_blob = (ask or "").casefold()
+        if not correction and ("геншин" in ask_blob or "genshin" in ask_blob):
+            if language == "en":
+                return PollDraft(
+                    question="Which Genshin Impact character is better?",
+                    options=("Raiden", "Furina", "Hu Tao", "Nahida"),
+                    language="en",
+                )
+            return PollDraft(
+                question="Хто з персонажів Genshin Impact краще?",
+                options=("Райден", "Фуріна", "Ху Тао", "Нахіда"),
+                language="uk",
+            )
+        if not correction and ("примарх" in ask_blob or "primarch" in ask_blob):
+            if language == "en":
+                return PollDraft(
+                    question="Which Primarch is better?",
+                    options=("Guilliman", "Magnus", "Angron", "Mortarion"),
+                    language="en",
+                )
+            return PollDraft(
+                question="Хто з Примархів краще?",
+                options=("Гілліман", "Магнус", "Ангрон", "Мортаріон"),
+                language="uk",
+            )
         options: list[str] = []
         for title in ("Frieren", "Аптекарка", "Dungeon Meshi", "лате", "какао"):
             if title.casefold() in (context + " " + (correction or "")).casefold():
