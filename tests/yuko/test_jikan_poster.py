@@ -208,6 +208,7 @@ class _Sink:
     def __init__(self, inner: Message) -> None:
         self._inner = inner
         self.photos: list[str] = []
+        self.captions: list[str] = []
         self.replies: list[str] = []
         self.chat = inner.chat
 
@@ -216,6 +217,7 @@ class _Sink:
 
     async def answer_photo(self, photo, caption=None, **kwargs):
         self.photos.append(photo)
+        self.captions.append(caption or "")
         return _message(message_id=88, text=caption or "")
 
     async def reply(self, text: str, **kwargs):
@@ -259,6 +261,7 @@ async def test_send_turn_result_sends_poster_from_url() -> None:
         poster_lookup=None,
     )
     assert sink.photos == ["https://example.test/mushishi.jpg"]
+    assert sink.captions == ["Mushishi"]
     assert sink.replies  # text still goes out
 
 
@@ -324,3 +327,30 @@ async def test_send_turn_result_lookup_path_sends_photo() -> None:
         poster_lookup=lookup,
     )
     assert sink.photos == ["https://example.test/totoro.jpg"]
+
+
+@pytest.mark.asyncio
+async def test_send_turn_result_uses_ua_poster_caption() -> None:
+    sink = _Sink(_message())
+    result = TurnResult(
+        kind="reply",
+        messages=(OutgoingMessage(text="Так, ось Фуріна."),),
+        chat_id=7,
+        user_id=7,
+        language="uk",
+        chat_type="private",
+        poster_title="Furina",
+        poster_caption="Фуріна",
+        poster_url="https://example.test/furina.png",
+    )
+    await send_turn_result(
+        bot=_Bot(),  # type: ignore[arg-type]
+        message=sink,  # type: ignore[arg-type]
+        result=result,
+        catalog=StickerCatalog.load(),
+        cooldown=StickerCooldown(),
+        turns=_Turns(),  # type: ignore[arg-type]
+        poster_lookup=None,
+    )
+    assert sink.photos == ["https://example.test/furina.png"]
+    assert sink.captions == ["Фуріна"]

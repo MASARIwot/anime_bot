@@ -7,6 +7,9 @@ Alias map covers common mismatches; transliteration covers phonetic UA/RU
 spellings that already match English names. Café asks also inflect names
 (фото Фуріни, Гіллімана); nominative guesses map those cases back onto the same
 alias / transliteration path.
+
+Photo captions reverse the same café spellings for display (Furina → Фуріна)
+while catalog search and API ids stay Latin.
 """
 
 from __future__ import annotations
@@ -18,6 +21,9 @@ from typing import Final
 _CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 _CYR_CONSONANTS = frozenset("бвгґджзйклмнпрстфхцчшщ")
+_UK_MARKERS = frozenset("іїєґ")
+_RU_MARKERS = frozenset("ыэёъ")
+_NAME_SPLIT_RE = re.compile(r"[•·:—–\-_\/&]+")
 
 # Informal UA/RU → Latin for game names (х→h so «Ху»≈Hu; г→g so «геншин»≈genshin).
 _CYRILLIC_LATIN: Final[dict[str, str]] = {
@@ -80,8 +86,20 @@ def title_case_latin(value: str) -> str:
     return " ".join(part[:1].upper() + part[1:].lower() if part else "" for part in parts)
 
 
+def title_case_cafe(value: str) -> str:
+    """Title-case café display tokens (фуріна → Фуріна, елден рінг → Елден Рінг)."""
+    parts = [part for part in (value or "").split() if part]
+    return " ".join(part[:1].upper() + part[1:] for part in parts)
+
+
 def has_cyrillic(value: str) -> bool:
     return bool(_CYRILLIC_RE.search(value or ""))
+
+
+def name_tokens(value: str) -> tuple[str, ...]:
+    """Lowercase tokens for catalog-name matching (keeps word boundaries)."""
+    cleaned = _NAME_SPLIT_RE.sub(" ", (value or "").strip().lower())
+    return tuple(part for part in cleaned.split() if part)
 
 
 def _restore_token_case(original: str, lemma_lower: str) -> str:
@@ -186,20 +204,96 @@ def transliterate_cyrillic(value: str) -> str | None:
     return text or None
 
 
+def _preferred_cafe_spelling(spellings: list[str], canonical: str = "") -> str | None:
+    """Pick a nominative Ukrainian café spelling from alias keys for one catalog name."""
+    cyrillic = [item for item in spellings if has_cyrillic(item)]
+    if not cyrillic:
+        return None
+    keys = {normalize_name_key(item) for item in cyrillic}
+    nominative: list[str] = []
+    for spelling in cyrillic:
+        inflected = any(normalize_name_key(guess) in keys for guess in uk_nominative_guesses(spelling))
+        if not inflected:
+            nominative.append(spelling)
+    pool = nominative or cyrillic
+    ukrainian = [item for item in pool if any(ch in _UK_MARKERS for ch in item.lower())]
+    if ukrainian:
+        pool = ukrainian
+    else:
+        non_ru = [item for item in pool if not any(ch in _RU_MARKERS for ch in item.lower())]
+        pool = non_ru or pool
+    digits = tuple(tok for tok in name_tokens(canonical) if tok.isdigit())
+    if digits:
+        numbered = [item for item in pool if all(digit in item for digit in digits)]
+        pool = numbered or pool
+    return pool[0]
+
+
 class CatalogNameResolver:
     """Turn mixed-script franchise queries into ordered Latin API search candidates."""
 
     def __init__(self, aliases: Mapping[str, str] | None = None) -> None:
         self._aliases: dict[str, str] = {}
+        spellings_by_latin: dict[str, list[str]] = {}
+        latin_order: list[str] = []
+        self._latin_canonical: dict[str, str] = {}
         for key, canonical in (aliases or {}).items():
-            norm = normalize_name_key(key)
+            spelling = (key or "").strip()
+            norm = normalize_name_key(spelling)
             name = (canonical or "").strip()
-            if norm and name:
-                self._aliases[norm] = name
+            if not norm or not name:
+                continue
+            self._aliases[norm] = name
+            latin_key = normalize_name_key(name)
+            if not latin_key:
+                continue
+            if latin_key not in spellings_by_latin:
+                spellings_by_latin[latin_key] = []
+                latin_order.append(latin_key)
+                self._latin_canonical[latin_key] = name
+            if spelling:
+                spellings_by_latin[latin_key].append(spelling)
+        self._cafe_by_latin: dict[str, str] = {}
+        self._cafe_entries: list[tuple[str, str, tuple[str, ...]]] = []
+        for latin_key in latin_order:
+            chosen = _preferred_cafe_spelling(
+                spellings_by_latin[latin_key],
+                canonical=self._latin_canonical[latin_key],
+            )
+            if not chosen:
+                continue
+            display = title_case_cafe(chosen)
+            canonical = self._latin_canonical[latin_key]
+            self._cafe_by_latin[latin_key] = display
+            self._cafe_entries.append((canonical, display, name_tokens(canonical)))
 
     @property
     def alias_count(self) -> int:
         return len(self._aliases)
+
+    def cafe_name(self, catalog_name: str, *, allow_partial: bool = False) -> str | None:
+        """UA café caption for a Latin catalog/store name, when a café spelling exists."""
+        raw = (catalog_name or "").strip()
+        if not raw or has_cyrillic(raw):
+            return None
+        exact = self._cafe_by_latin.get(normalize_name_key(raw))
+        if exact:
+            return exact
+        if not allow_partial:
+            return None
+        tokens = name_tokens(raw)
+        if len(tokens) < 2:
+            return None
+        best: str | None = None
+        best_span = 0
+        for _canonical, display, latin_tokens in self._cafe_entries:
+            span = len(latin_tokens)
+            if span == 0 or span >= len(tokens) or span <= best_span:
+                continue
+            if tokens[:span] == latin_tokens or tokens[-span:] == latin_tokens:
+                best = display
+                best_span = span
+        return best
 
     def alias(self, query: str) -> str | None:
         key = normalize_name_key(query)
@@ -686,3 +780,52 @@ STEAM_NAME_ALIASES: Final[dict[str, str]] = {
 
 def default_steam_name_resolver() -> CatalogNameResolver:
     return CatalogNameResolver(STEAM_NAME_ALIASES)
+
+
+class CafeDisplayNames:
+    """UA café captions for catalog/store names. Lookup ids stay English."""
+
+    def __init__(
+        self,
+        *,
+        genshin: CatalogNameResolver | None = None,
+        warhammer40k: CatalogNameResolver | None = None,
+        starrail: CatalogNameResolver | None = None,
+        steam: CatalogNameResolver | None = None,
+    ) -> None:
+        self._by_id: dict[str, CatalogNameResolver] = {
+            "genshin": genshin or default_genshin_name_resolver(),
+            "warhammer40k": warhammer40k or default_warhammer40k_name_resolver(),
+            "starrail": starrail or default_starrail_name_resolver(),
+        }
+        self._steam = steam or default_steam_name_resolver()
+        self._franchise = tuple(self._by_id.values())
+
+    def caption_name(
+        self,
+        catalog_name: str,
+        *,
+        language: str,
+        source: str | None = None,
+    ) -> str:
+        raw = (catalog_name or "").strip()
+        if not raw:
+            return raw
+        if (language or "uk").strip().lower() == "en":
+            return raw
+        if has_cyrillic(raw):
+            return raw
+        source_id = (source or "").strip().lower() or None
+        if source_id == "steam":
+            return self._steam.cafe_name(raw, allow_partial=False) or raw
+        if source_id in self._by_id:
+            return self._by_id[source_id].cafe_name(raw, allow_partial=True) or raw
+        for resolver in self._franchise:
+            hit = resolver.cafe_name(raw, allow_partial=True)
+            if hit:
+                return hit
+        return self._steam.cafe_name(raw, allow_partial=False) or raw
+
+
+def default_cafe_display_names() -> CafeDisplayNames:
+    return CafeDisplayNames()

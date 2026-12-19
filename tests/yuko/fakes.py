@@ -214,7 +214,7 @@ class FakeSteam:
         self.game = game or SteamGame(
             app_id=1145360,
             name="Hades",
-            price="128₴",
+            price="128 грн",
             platforms=("Windows", "Mac"),
             summary="Defy the god of the dead.",
             image_url="https://cdn.example.test/hades-header.jpg",

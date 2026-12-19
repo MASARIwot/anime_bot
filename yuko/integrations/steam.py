@@ -257,10 +257,23 @@ def _platform_labels(payload: Any) -> tuple[str, ...]:
     return tuple(labels)
 
 
+def ua_store_price(label: str) -> str:
+    """UA user-facing Steam price copy: грн, not UAH or ₴."""
+    text = (label or "").strip()
+    if not text:
+        return text
+    text = re.sub(r"\bUAH\b", "грн", text, flags=re.IGNORECASE)
+    if "₴" in text:
+        text = text.replace("₴", " грн")
+        text = " ".join(text.split())
+    return text
+
+
 def _price_label(data: dict[str, Any], *, language: str) -> str:
     if data.get("is_free"):
         return "Free" if language == "en" else "безкоштовно"
     overview = data.get("price_overview")
+    label = ""
     if isinstance(overview, dict):
         formatted = str(overview.get("final_formatted") or "").strip()
         if formatted:
@@ -268,11 +281,28 @@ def _price_label(data: dict[str, Any], *, language: str) -> str:
             if isinstance(discount, int) and discount > 0:
                 initial = str(overview.get("initial_formatted") or "").strip()
                 if initial:
-                    return f"{formatted} (−{discount}%, було {initial})" if language != "en" else (
-                        f"{formatted} (−{discount}%, was {initial})"
+                    label = (
+                        f"{formatted} (−{discount}%, було {initial})"
+                        if language != "en"
+                        else f"{formatted} (−{discount}%, was {initial})"
                     )
-            return formatted
-    return "not listed" if language == "en" else "немає у відкритих даних"
+            if not label:
+                label = formatted
+        elif language != "en":
+            currency = str(overview.get("currency") or "").strip()
+            final = overview.get("final")
+            if currency and final not in (None, ""):
+                try:
+                    amount = int(final) / 100
+                    pretty = f"{amount:.0f}" if amount.is_integer() else f"{amount:.2f}"
+                    label = f"{pretty} {currency}"
+                except (TypeError, ValueError):
+                    label = ""
+    if not label:
+        label = "not listed" if language == "en" else "немає у відкритих даних"
+    if language != "en":
+        return ua_store_price(label)
+    return label
 
 
 def _image_from_details(data: dict[str, Any]) -> str | None:

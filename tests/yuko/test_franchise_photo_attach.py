@@ -10,7 +10,7 @@ from tests.yuko.fakes import FakeAnime, FakeGenshinCatalog, FakeIntent, FakeRepl
 from tests.yuko.helpers import build_turns, turn
 from yuko.domain.franchise import CatalogEntry
 from yuko.domain.turn import ReplyDraft
-from yuko.integrations.catalog_names import default_genshin_name_resolver
+from yuko.integrations.catalog_names import default_cafe_display_names, default_genshin_name_resolver
 from yuko.integrations.franchise import CatalogRegistry, format_entry_context
 from yuko.integrations.genshin import GenshinCatalogClient, splash_url_for_icon
 from yuko.services.turn import extract_poster_query, resolve_franchise_poster, wants_poster_ask
@@ -48,6 +48,7 @@ def test_resolve_franchise_poster_only_on_photo_ask() -> None:
     assert title == "Albedo"
     assert url == entry.image_url
     assert resolve_franchise_poster("розкажи про Альбедо", entry) == (None, None)
+    assert default_cafe_display_names().caption_name(title, language="uk", source="genshin") == "Альбедо"
 
 
 def test_format_entry_context_mentions_attachable_image() -> None:
@@ -190,6 +191,7 @@ async def test_ua_albedo_photo_ask_attaches_franchise_image(sessions) -> None:
     assert catalog.calls  # franchise lookup ran
     assert anime.search_calls == []  # franchise hit stops the chain
     assert result.poster_title == "Albedo"
+    assert result.poster_caption == "Альбедо"
     assert result.poster_url == "https://example.test/albedo.png"
     assert "Image:" in (reply.last_user_text or "")
     assert "Telegram will attach" in (reply.last_user_text or "")
@@ -210,6 +212,7 @@ async def test_genshin_keyword_photo_ask_stays_on_game_search(sessions) -> None:
         turn(chat_type="private", chat_id=7, text="Yuko send Albedo photo from genshin")
     )
     assert result.poster_title == "Albedo"
+    assert result.poster_caption == "Albedo"
     assert result.poster_url == "https://example.test/albedo.png"
     assert "Albedo" in (reply.last_user_text or "")
 
@@ -267,6 +270,7 @@ async def test_ua_furina_genitive_photo_ask_attaches_franchise_image(sessions) -
     assert catalog.calls[0] == "Фуріни"
     assert anime.search_calls == []
     assert result.poster_title == "Furina"
+    assert result.poster_caption == "Фуріна"
     assert result.poster_url == "https://example.test/furina.png"
     assert "Image:" in (reply.last_user_text or "")
     assert "Telegram will attach" in (reply.last_user_text or "")

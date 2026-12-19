@@ -8,12 +8,19 @@ import pytest
 
 from yuko.integrations.catalog_names import (
     CatalogNameResolver,
+    default_cafe_display_names,
     default_genshin_name_resolver,
+    default_starrail_name_resolver,
+    default_steam_name_resolver,
+    default_warhammer40k_name_resolver,
     normalize_name_key,
+    title_case_cafe,
     title_case_latin,
     transliterate_cyrillic,
     uk_nominative_guesses,
 )
+from yuko.i18n.en import MENU_PRICE_CURRENCY as EN_MENU_PRICE_CURRENCY
+from yuko.i18n.uk import MENU_PRICE_CURRENCY as UK_MENU_PRICE_CURRENCY
 from yuko.integrations.franchise import slugify_entity
 from yuko.integrations.genshin import GenshinCatalogClient
 
@@ -82,6 +89,42 @@ def test_custom_resolver_aliases_only() -> None:
     resolver = CatalogNameResolver({"тестовий": "Test Hero"})
     assert resolver.candidates("тестовий")[0] == "Test Hero"
     assert resolver.alias_count == 1
+
+
+def test_cafe_display_names_for_captions() -> None:
+    assert title_case_cafe("фуріна") == "Фуріна"
+    assert title_case_cafe("елден рінг") == "Елден Рінг"
+    genshin = default_genshin_name_resolver()
+    assert genshin.alias("Фуріна") == "Furina"
+    assert genshin.cafe_name("Furina") == "Фуріна"
+    assert genshin.cafe_name("Albedo") == "Альбедо"
+    assert genshin.cafe_name("Raiden Shogun", allow_partial=True) == "Райден"
+    assert genshin.cafe_name("Hu Tao") == "Ху Тао"
+    starrail = default_starrail_name_resolver()
+    assert starrail.cafe_name("Kafka") == "Кафка"
+    assert starrail.cafe_name("Firefly") == "Світлячок"
+    warhammer = default_warhammer40k_name_resolver()
+    assert warhammer.cafe_name("Guilliman") == "Гілліман"
+    assert warhammer.cafe_name("Roboute Guilliman", allow_partial=True) == "Гілліман"
+    assert warhammer.cafe_name("Captain Titus", allow_partial=True) == "Тітус"
+    steam = default_steam_name_resolver()
+    assert steam.cafe_name("ELDEN RING") == "Елден Рінг"
+    assert steam.cafe_name("Cyberpunk 2077") == "Кіберпанк 2077"
+    assert steam.cafe_name("ELDEN RING NIGHTREIGN") is None
+    display = default_cafe_display_names()
+    assert display.caption_name("Furina", language="uk", source="genshin") == "Фуріна"
+    assert display.caption_name("Furina", language="en", source="genshin") == "Furina"
+    assert display.caption_name("ELDEN RING", language="uk", source="steam") == "Елден Рінг"
+    assert display.caption_name("Hades", language="uk", source="steam") == "Hades"
+    assert display.caption_name("Відьмак 3: Дикий гін — Перевидання", language="uk", source="steam") == (
+        "Відьмак 3: Дикий гін — Перевидання"
+    )
+    assert display.caption_name("Mushishi", language="uk") == "Mushishi"
+
+
+def test_cafe_menu_currency_stays_uah() -> None:
+    assert UK_MENU_PRICE_CURRENCY == "UAH"
+    assert EN_MENU_PRICE_CURRENCY == "UAH"
 
 
 class _ScriptedSession:
