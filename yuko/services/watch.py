@@ -310,9 +310,7 @@ class WatchService:
             prompt = await self._clarification_prompt(task, language, ui_chat, ui_thread, candidates)
         else:
             prompt = await self._schedule_prompt(task, language, ui_chat, ui_thread)
-        private = origin == "group" and visibility == "private"
-        if private:
-            prompt = replace(prompt, private_in_group=True, group_notice=self.group_setup_notice(language, task.id))
+        prompt = self._with_group_privacy(task, prompt, language)
         return TurnResult(
             kind="watch",
             messages=(),
@@ -366,15 +364,17 @@ class WatchService:
             cadence = parse_cadence(text)
             if cadence is None:
                 prompt = await self._schedule_prompt(task, language, ui_chat, ui_thread, retry=True)
-                return self._prompt_result(request, language, prompt)
+                return self._prompt_result(request, language, prompt, task)
             updated = await self._store_cadence(task, cadence)
             prompt = await self._confirm_prompt(updated, language, ui_chat, ui_thread)
-            return self._prompt_result(request, language, prompt)
+            return self._prompt_result(request, language, prompt, updated)
+        if task.status != "awaiting_clarification":
+            return self._text_result(request, language, catalog(language).CALLBACK_EXPIRED)
         if not text:
             prompt = await self._clarification_prompt(
                 task, language, ui_chat, ui_thread, list(task.candidates or [])
             )
-            return self._prompt_result(request, language, prompt)
+            return self._prompt_result(request, language, prompt, task)
         kind = task.subject_kind or subject_kind_for(task.raw_request, text)
         candidates = await self._candidates(text, kind)
         if is_fuzzy(text) or self._needs_choice(text, candidates, False):
@@ -388,7 +388,7 @@ class WatchService:
             )
             await self._watches.save(updated)
             prompt = await self._clarification_prompt(updated, language, ui_chat, ui_thread, candidates)
-            return self._prompt_result(request, language, prompt)
+            return self._prompt_result(request, language, prompt, updated)
         subject = self._locked_subject(text, candidates)
         updated = replace(
             task,
@@ -399,8 +399,9 @@ class WatchService:
             candidates=None,
         )
         await self._watches.save(updated)
+        await self._close_clarification_actions(task.owner_user_id, task.id)
         prompt = await self._schedule_prompt(updated, language, ui_chat, ui_thread)
-        return self._prompt_result(request, language, prompt)
+        return self._prompt_result(request, language, prompt, updated)
 
     async def handle_callback(
         self,
@@ -419,25 +420,36 @@ class WatchService:
         task = await self._watches.get(int(payload.get("task_id") or 0))
         if task is None or task.owner_user_id != actor_id:
             return CallbackOutcome(toast=strings.WATCH_MISSING, alert=True)
-        if kind == "watch_candidate" and verb == "pick":
-            subject = str(payload.get("subject") or "").strip()
-            if not subject:
+        if kind == "watch_candidate":
+            if task.status != "awaiting_clarification":
                 return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
-            updated = replace(
-                task,
-                status="awaiting_schedule",
-                subject=subject,
-                query=str(payload.get("query") or subject),
-                candidates=None,
-            )
-            await self._watches.save(updated)
-            prompt = await self._schedule_prompt(updated, language, chat_id, thread_id)
-            return self._callback_prompt(prompt)
-        if kind == "watch_candidate" and verb == "type":
-            prompt = await self._clarification_prompt(
-                task, language, chat_id, thread_id, list(task.candidates or []), reply_only=True
-            )
-            return self._callback_prompt(prompt, edit=Screen(text=strings.WATCH_TYPE_NAME))
+            if verb == "pick":
+                subject = str(payload.get("subject") or "").strip()
+                if not subject:
+                    return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
+                updated = replace(
+                    task,
+                    status="awaiting_schedule",
+                    subject=subject,
+                    query=str(payload.get("query") or subject),
+                    candidates=None,
+                )
+                await self._watches.save(updated)
+                stale = await self.stale_force_reply_copies(
+                    user_id=actor_id, chat_id=chat_id, task_id=task.id
+                )
+                await self._close_clarification_actions(actor_id, task.id)
+                prompt = await self._schedule_prompt(updated, language, chat_id, thread_id)
+                outcome = self._callback_prompt(prompt)
+                if stale:
+                    return replace(outcome, copies_to_delete=stale)
+                return outcome
+            if verb == "type":
+                prompt = await self._clarification_prompt(
+                    task, language, chat_id, thread_id, list(task.candidates or []), reply_only=True
+                )
+                return self._callback_prompt(prompt, edit=Screen(text=strings.WATCH_TYPE_NAME))
+            return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
         if kind == "watch_schedule" and verb in {"week", "month"}:
             cadence = "weekly" if verb == "week" else "monthly"
             stale = await self.stale_force_reply_copies(
@@ -579,12 +591,14 @@ class WatchService:
         if task is None or task.owner_user_id != user_id or task.status == "cancelled":
             return None
         if task.status == "awaiting_clarification":
-            return await self._clarification_prompt(task, language, chat_id, 0, list(task.candidates or []))
-        if task.status == "awaiting_schedule":
-            return await self._schedule_prompt(task, language, chat_id, 0)
-        if task.status == "awaiting_confirm":
-            return await self._confirm_prompt(task, language, chat_id, 0)
-        return None
+            prompt = await self._clarification_prompt(task, language, chat_id, 0, list(task.candidates or []))
+        elif task.status == "awaiting_schedule":
+            prompt = await self._schedule_prompt(task, language, chat_id, 0)
+        elif task.status == "awaiting_confirm":
+            prompt = await self._confirm_prompt(task, language, chat_id, 0)
+        else:
+            return None
+        return self._with_group_privacy(task, prompt, language)
 
     async def task_screen(self, task_id: int, user_id: int, chat_id: int, language: str) -> Screen | None:
         task = await self._watches.get(task_id)
@@ -1154,6 +1168,22 @@ class WatchService:
             return CallbackOutcome(edit=screen, changed=True)
         return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
 
+    def _with_group_privacy(self, task: WatchTask, prompt: WatchPrompt, language: str) -> WatchPrompt:
+        if task.origin == "group" and task.visibility == "private":
+            return replace(
+                prompt,
+                private_in_group=True,
+                group_notice=prompt.group_notice or self.group_setup_notice(language, task.id),
+            )
+        return prompt
+
+    async def _close_clarification_actions(self, user_id: int, task_id: int) -> None:
+        """Consume leftover name buttons and the exact-name reply after the subject is locked."""
+        for action in await self._pending.list_open_for_owner(user_id, kind="watch_candidate"):
+            if int(action.payload.get("task_id") or 0) != task_id:
+                continue
+            await self._pending.consume(action.id)
+
     def _callback_prompt(self, prompt: WatchPrompt, edit: Screen | None = None) -> CallbackOutcome:
         return CallbackOutcome(
             edit=edit or prompt.screen,
@@ -1163,7 +1193,15 @@ class WatchService:
             reply_prompt_id=prompt.reply_id,
         )
 
-    def _prompt_result(self, request: TurnRequest, language: str, prompt: WatchPrompt) -> TurnResult:
+    def _prompt_result(
+        self,
+        request: TurnRequest,
+        language: str,
+        prompt: WatchPrompt,
+        task: WatchTask | None = None,
+    ) -> TurnResult:
+        if task is not None:
+            prompt = self._with_group_privacy(task, prompt, language)
         return TurnResult(
             kind="watch",
             chat_id=request.chat_id,
