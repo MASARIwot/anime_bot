@@ -24,6 +24,7 @@ from yuko.integrations.franchise import (
     extract_catalog_query,
 )
 from yuko.integrations.genshin import MATCH_KEYWORDS as GENSHIN_KEYWORDS
+from yuko.integrations.starrail import MATCH_KEYWORDS as STARRAIL_KEYWORDS
 from yuko.integrations.warhammer40k import MATCH_KEYWORDS as WARHAMMER40K_KEYWORDS
 from yuko.integrations.web_search import WebSearch, normalize_query
 from yuko.repositories.messages import MessageRepository
@@ -175,7 +176,7 @@ WEB_FALLBACK = (
     "latest",
 )
 
-FRANCHISE_KEYWORDS = GENSHIN_KEYWORDS + WARHAMMER40K_KEYWORDS
+FRANCHISE_KEYWORDS = GENSHIN_KEYWORDS + WARHAMMER40K_KEYWORDS + STARRAIL_KEYWORDS
 
 GAME_ASK_HINTS = (
     "who is",

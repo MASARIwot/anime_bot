@@ -79,20 +79,28 @@ def test_franchise_and_anilist_defaults(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.delenv("GENSHIN_API_BASE", raising=False)
     monkeypatch.delenv("GENSHIN_ASSET_BASE", raising=False)
     monkeypatch.delenv("WARHAMMER40K_API_BASE", raising=False)
+    monkeypatch.delenv("STARRAIL_API_BASE", raising=False)
+    monkeypatch.delenv("STARRAIL_ASSET_BASE", raising=False)
     monkeypatch.delenv("ANILIST_API_URL", raising=False)
     config = ConfigLoader.from_environment(_env_file=None)
     assert config.genshin_api_base == "https://gi.yatta.moe/api/v2/en"
     assert config.genshin_asset_base == "https://gi.yatta.moe/assets/UI"
     assert config.warhammer40k_api_base == "https://wahapedia.ru/wh40k11ed"
+    assert config.starrail_api_base == "https://sr.yatta.moe/api/v2/en"
+    assert config.starrail_asset_base == "https://sr.yatta.moe/hsr/assets/UI"
     assert config.anilist_api_url == "https://graphql.anilist.co"
     monkeypatch.setenv("GENSHIN_API_BASE", "https://genshin.example/api/")
     monkeypatch.setenv("GENSHIN_ASSET_BASE", "https://cdn.example/ui/")
     monkeypatch.setenv("WARHAMMER40K_API_BASE", "https://wahapedia.example/wh40k11ed/")
+    monkeypatch.setenv("STARRAIL_API_BASE", "https://starrail.example/api/")
+    monkeypatch.setenv("STARRAIL_ASSET_BASE", "https://cdn.example/hsr/")
     monkeypatch.setenv("ANILIST_API_URL", "https://anilist.example/graphql/")
     config = ConfigLoader.from_environment(_env_file=None)
     assert config.genshin_api_base == "https://genshin.example/api"
     assert config.genshin_asset_base == "https://cdn.example/ui"
     assert config.warhammer40k_api_base == "https://wahapedia.example/wh40k11ed"
+    assert config.starrail_api_base == "https://starrail.example/api"
+    assert config.starrail_asset_base == "https://cdn.example/hsr"
     assert config.anilist_api_url == "https://anilist.example/graphql"
 
 

@@ -83,6 +83,14 @@ class Settings(BaseSettings):
         default="https://wahapedia.ru/wh40k11ed",
         alias="WARHAMMER40K_API_BASE",
     )
+    starrail_api_base: str = Field(
+        default="https://sr.yatta.moe/api/v2/en",
+        alias="STARRAIL_API_BASE",
+    )
+    starrail_asset_base: str = Field(
+        default="https://sr.yatta.moe/hsr/assets/UI",
+        alias="STARRAIL_ASSET_BASE",
+    )
     anilist_api_url: str = Field(default="https://graphql.anilist.co", alias="ANILIST_API_URL")
 
     @field_validator("bot_token", "openai_api_key", mode="before")
@@ -144,6 +152,20 @@ class Settings(BaseSettings):
     def _warhammer40k_base(cls, value: Any) -> str:
         if value is None or (isinstance(value, str) and not value.strip()):
             return "https://wahapedia.ru/wh40k11ed"
+        return str(value).strip().rstrip("/")
+
+    @field_validator("starrail_api_base", mode="before")
+    @classmethod
+    def _starrail_base(cls, value: Any) -> str:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "https://sr.yatta.moe/api/v2/en"
+        return str(value).strip().rstrip("/")
+
+    @field_validator("starrail_asset_base", mode="before")
+    @classmethod
+    def _starrail_assets(cls, value: Any) -> str:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "https://sr.yatta.moe/hsr/assets/UI"
         return str(value).strip().rstrip("/")
 
     @field_validator("anilist_api_url", mode="before")
@@ -282,6 +304,14 @@ class ConfigLoader:
     @property
     def warhammer40k_api_base(self) -> str:
         return self._settings.warhammer40k_api_base
+
+    @property
+    def starrail_api_base(self) -> str:
+        return self._settings.starrail_api_base
+
+    @property
+    def starrail_asset_base(self) -> str:
+        return self._settings.starrail_asset_base
 
     @property
     def anilist_api_url(self) -> str:

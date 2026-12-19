@@ -1,6 +1,6 @@
 """Reusable franchise / game catalog protocols and a small registry.
 
-Providers (Genshin, future games, optionally anime) implement FranchiseCatalog.
+Providers (Genshin, Warhammer 40k, Honkai: Star Rail, optionally anime) implement FranchiseCatalog.
 Turn tooling asks the registry — it does not hard-code one API.
 """
 
