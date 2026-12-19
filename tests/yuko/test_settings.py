@@ -29,8 +29,8 @@ def test_settings_load_required_values(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.alarm_chat_id == -3
     assert settings.feedback_chat_id == -2
     assert settings.chat_model == "gpt-6-luna"
-    assert settings.classify_model == "gpt-4o-mini"
-    assert settings.translate_model == "gpt-4o-mini"
+    assert settings.classify_model == "gpt-6-luna"
+    assert settings.translate_model == "gpt-6-luna"
     assert settings.embedding_model == "text-embedding-3-small"
     assert settings.database_url.startswith("postgresql+asyncpg://")
 
@@ -40,6 +40,15 @@ def test_feedback_chat_may_differ(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FEEDBACK_CHAT_ID", "-9")
     settings = load_settings(_env_file=None)
     assert settings.feedback_chat_id == -9
+
+
+def test_unset_classify_and_translate_default_to_luna(monkeypatch: pytest.MonkeyPatch) -> None:
+    _base_env(monkeypatch)
+    monkeypatch.delenv("CLASSIFY_MODEL", raising=False)
+    monkeypatch.delenv("TRANSLATE_MODEL", raising=False)
+    settings = load_settings(_env_file=None)
+    assert settings.classify_model == "gpt-6-luna"
+    assert settings.translate_model == "gpt-6-luna"
 
 
 def test_classify_model_override(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -115,7 +124,8 @@ def test_config_loader_keeps_validated_settings(monkeypatch: pytest.MonkeyPatch)
     assert config.admin_ids == [11, 22]
     assert config.feedback_chat_id == -2
     assert config.chat_model == "gpt-6-luna"
-    assert config.classify_model == "gpt-4o-mini"
+    assert config.classify_model == "gpt-6-luna"
+    assert config.translate_model == "gpt-6-luna"
     assert config.database_url.startswith("postgresql+asyncpg://")
     assert config.sqlalchemy_url == config.database_url
 

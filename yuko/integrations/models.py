@@ -12,7 +12,9 @@ from pydantic_ai.providers.openai import OpenAIProvider
 
 from yuko.settings import ConfigLoader
 
-# Luna (and other GPT-6 reasoning models) default to medium effort; keep Telegram turns fast.
+# Luna (and other GPT-6 reasoning models) default to medium effort. Chat Completions
+# function calling — including PydanticAI structured outputs — requires effort none
+# on GPT-6 Luna. Keep chat, classify, and translate on that light setting.
 DEFAULT_CHAT_REASONING_EFFORT: Literal["none", "low"] = "none"
 CHAT_MODEL_SETTINGS = OpenAIChatModelSettings(
     openai_reasoning_effort=DEFAULT_CHAT_REASONING_EFFORT
@@ -77,12 +79,11 @@ class ModelClient:
         if role == ModelRole.EMBEDDING and model_name is None:
             raise ValueError("embedding calls use embed(), not a chat model")
         name = self.model_name_for(role, model_name)
-        # Chat role gets low/none reasoning effort; classify/translate stay on cheap non-reasoning models.
-        cache_key = f"{name}:chat" if role == ModelRole.CHAT else name
+        # Chat, classify, and translate all use GPT-6 Luna with reasoning effort none.
+        cache_key = name
         cached = self._models.get(cache_key)
         if cached is None:
-            settings = CHAT_MODEL_SETTINGS if role == ModelRole.CHAT else None
-            cached = OpenAIChatModel(name, provider=self._provider, settings=settings)
+            cached = OpenAIChatModel(name, provider=self._provider, settings=CHAT_MODEL_SETTINGS)
             self._models[cache_key] = cached
         return cached
 
