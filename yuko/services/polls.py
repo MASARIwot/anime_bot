@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import logging
 import re
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
@@ -165,23 +166,77 @@ def is_cancel_text(text: str) -> bool:
     return _clean_ask(text).casefold() in _CANCEL_WORDS
 
 
+def poll_ask_key(text: str) -> str:
+    """Stable key for an accidental repeat of the same poll request."""
+    return _clean_ask(text).casefold()
+
+
+def poll_draft_key(draft: PollDraft) -> str:
+    """Stable key for an accidental double-send of the same draft."""
+    options = "|".join(option.casefold() for option in draft.options)
+    return f"{draft.question.casefold()}|{options}"
+
+
+def poll_copy_language(draft: PollDraft | None, fallback: str) -> str:
+    """Prefer the draft language so a Latin confirm word cannot flip copy to English."""
+    if draft is not None and draft.language in {"uk", "en"}:
+        return draft.language
+    return fallback if fallback in {"uk", "en"} else "uk"
+
+
+@dataclass(frozen=True, slots=True)
+class _PollSendMark:
+    sent_at: datetime
+    ask_key: str
+    draft_key: str
+
+
 class PollSpamGuard:
-    """One send per chat inside the cooldown, plus one open draft per user."""
+    """Short cooldown for the same ask or the same draft, not for a new poll."""
 
     def __init__(self) -> None:
-        self._last_send: dict[int, datetime] = {}
+        self._last_send: dict[int, _PollSendMark] = {}
+        self._noted_ask: dict[int, str] = {}
 
-    def cooling(self, chat_id: int, *, now: datetime | None = None) -> bool:
-        last = self._last_send.get(chat_id)
-        if last is None:
-            return False
+    def note_ask(self, chat_id: int, ask_key: str) -> None:
+        if ask_key:
+            self._noted_ask[chat_id] = ask_key
+
+    def cooling_ask(self, chat_id: int, ask_key: str, *, now: datetime | None = None) -> bool:
+        mark = self._recent(chat_id, now=now)
+        return mark is not None and bool(ask_key) and mark.ask_key == ask_key
+
+    def cooling_draft(self, chat_id: int, draft_key: str, *, now: datetime | None = None) -> bool:
+        mark = self._recent(chat_id, now=now)
+        return mark is not None and bool(draft_key) and mark.draft_key == draft_key
+
+    def mark(
+        self,
+        chat_id: int,
+        *,
+        draft_key: str,
+        ask_key: str | None = None,
+        now: datetime | None = None,
+    ) -> None:
+        stamped = now or datetime.now(timezone.utc)
+        remembered = ask_key or self._noted_ask.get(chat_id) or ""
+        self._last_send[chat_id] = _PollSendMark(
+            sent_at=stamped,
+            ask_key=remembered,
+            draft_key=draft_key,
+        )
+
+    def _recent(self, chat_id: int, *, now: datetime | None = None) -> _PollSendMark | None:
+        mark = self._last_send.get(chat_id)
+        if mark is None:
+            return None
         current = now or datetime.now(timezone.utc)
-        if last.tzinfo is None:
-            last = last.replace(tzinfo=timezone.utc)
-        return current - last < SEND_COOLDOWN
-
-    def mark(self, chat_id: int, *, now: datetime | None = None) -> None:
-        self._last_send[chat_id] = now or datetime.now(timezone.utc)
+        sent_at = mark.sent_at
+        if sent_at.tzinfo is None:
+            sent_at = sent_at.replace(tzinfo=timezone.utc)
+        if current - sent_at >= SEND_COOLDOWN:
+            return None
+        return mark
 
 
 class PollService:
@@ -211,12 +266,14 @@ class PollService:
         deps: AgentDeps | None = None,
     ) -> TurnResult:
         strings = catalog(language)
-        if self._spam.cooling(request.chat_id):
+        ask_key = poll_ask_key(request.text)
+        if self._spam.cooling_ask(request.chat_id, ask_key):
             return self._text_result(request, language, strings.POLL_WAIT, kind="poll")
         open_draft = await self._open_draft(request.chat_id, request.user_id, request.thread_id)
         if open_draft is not None:
             prompt = await self._draft_prompt(request, open_draft, language)
             return self._prompt_result(request, language, prompt)
+        self._spam.note_ask(request.chat_id, ask_key)
         exact = parse_exact_poll(request.text, language=language)
         if exact is not None:
             return await self._send_now(request, exact, language)
@@ -260,9 +317,10 @@ class PollService:
             await self._pending.set_prompt_message_id(reply_id, message_id)
 
     async def handle_reply(self, request: TurnRequest, action, language: str) -> TurnResult:
+        draft = PollDraft.from_payload(action.payload)
+        language = poll_copy_language(draft, language)
         if action.owner_user_id not in {None, request.user_id}:
             return self._text_result(request, language, catalog(language).CALLBACK_NOT_YOURS, kind="poll")
-        draft = PollDraft.from_payload(action.payload)
         text = (request.text or "").strip()
         if is_cancel_text(text):
             await self._close_open(request.chat_id, request.user_id, request.thread_id)
@@ -339,7 +397,7 @@ class PollService:
                 text="",
             )
             await self._close_open(chat_id, actor_id, thread_id)
-            sent = await self._send_now(request, draft, language)
+            sent = await self._send_now(request, draft, poll_copy_language(draft, language))
             if sent.kind == "poll_sent":
                 return CallbackOutcome(
                     edit=Screen(text=strings.POLL_SENT),
@@ -377,10 +435,12 @@ class PollService:
         return _fallback_draft(context, language=language, current=current, correction=correction)
 
     async def _send_now(self, request: TurnRequest, draft: PollDraft, language: str) -> TurnResult:
+        language = poll_copy_language(draft, language)
         strings = catalog(language)
         if self._client is None:
             return self._text_result(request, language, strings.POLL_SEND_FAILED, kind="poll")
-        if self._spam.cooling(request.chat_id):
+        draft_key = poll_draft_key(draft)
+        if self._spam.cooling_draft(request.chat_id, draft_key):
             return self._text_result(request, language, strings.POLL_WAIT, kind="poll")
         try:
             await self._client.send_poll(
@@ -394,7 +454,8 @@ class PollService:
         except Exception:
             logger.warning("Poll send failed for chat %s", request.chat_id)
             return self._text_result(request, language, strings.POLL_SEND_FAILED, kind="poll")
-        self._spam.mark(request.chat_id)
+        ask_key = poll_ask_key(request.text) if looks_like_poll_ask(request.text) else None
+        self._spam.mark(request.chat_id, draft_key=draft_key, ask_key=ask_key)
         return self._text_result(request, language, strings.POLL_SENT, kind="poll_sent")
 
     async def _draft_prompt(
