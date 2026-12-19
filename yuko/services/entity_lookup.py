@@ -1,6 +1,7 @@
-"""Ambiguous-name lookup: franchise catalog → Steam → anime → web. Stop on first solid hit.
+"""Ambiguous-name lookup: exact franchise name, then Steam, then a weaker franchise hit, then anime, then web.
 
 Memory embeddings stay out of this path — they are for user prefs/facts only.
+A partial catalog token (Hades → Hades Breaching Drill) must not hide an exact Steam title.
 """
 
 from __future__ import annotations
@@ -52,6 +53,20 @@ _BOT_NOISE = re.compile(
     r"\b(yuko|юко|yoko|youko|юка|йоко)\b",
     re.IGNORECASE,
 )
+_NAME_FOLD_RE = re.compile(r"[^\w]+", re.UNICODE)
+
+
+def _fold_entity_name(value: str) -> str:
+    return " ".join(_NAME_FOLD_RE.sub(" ", (value or "").casefold()).split())
+
+
+def _franchise_name_exact(query: str, entry: CatalogEntry | None) -> bool:
+    """True when the catalog hit is the same name, not a longer token/substring match."""
+    if entry is None:
+        return False
+    needle = _fold_entity_name(query)
+    name = _fold_entity_name(entry.name)
+    return bool(needle) and needle == name
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +82,7 @@ class EntityLookupHit:
 
 
 class EntityLookupChain:
-    """Try franchise catalogs, then Steam, then anime lookup, then web search."""
+    """Try an exact franchise name, then Steam, then a weaker franchise hit, then anime, then web."""
 
     def __init__(
         self,
@@ -96,12 +111,15 @@ class EntityLookupChain:
         stamp = today or datetime.now().strftime("%B %Y")
 
         franchise = await self._try_franchise(needle, text_hint=text_hint, today=stamp)
-        if franchise is not None:
+        if franchise is not None and _franchise_name_exact(needle, franchise.franchise_entry):
             return franchise
 
         steam = await self._try_steam(needle, today=stamp, language=language)
         if steam is not None:
             return steam
+
+        if franchise is not None:
+            return franchise
 
         anime = await self._try_anime(needle, today=stamp)
         if anime is not None:
