@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from tests.yuko.fakes import FakePollClient, FakePollDrafter
@@ -14,7 +16,15 @@ from yuko.repositories.pending_actions import PostgresPendingActionRepository
 from yuko.repositories.users import PostgresUserRepository
 from yuko.services.callbacks import CallbackService, parse_callback
 from yuko.services.memory import MemoryService
-from yuko.services.polls import PollService, looks_like_poll_ask, parse_exact_poll
+from yuko.services.polls import (
+    SEND_COOLDOWN,
+    PollService,
+    PollSpamGuard,
+    looks_like_poll_ask,
+    parse_exact_poll,
+    poll_ask_key,
+    poll_draft_key,
+)
 from yuko.services.privacy import PrivacyService
 
 
@@ -337,3 +347,152 @@ async def test_correction_from_model_strips_pytannia_prefix(sessions) -> None:
     assert "Питання:" not in corrected.poll_prompt.screen.text
     assert client.sent == []
     assert drafter.last_correction is not None
+
+
+GENSHIN_POLL_ASK = "Юко зроби опитування хто з персонажів Геншин Імпакт краще"
+
+
+def test_poll_spam_guard_is_ninety_seconds_for_the_same_repeat() -> None:
+    assert SEND_COOLDOWN == timedelta(seconds=90)
+    guard = PollSpamGuard()
+    sent_at = datetime(2026, 12, 19, 15, 0, tzinfo=timezone.utc)
+    ask = poll_ask_key(GENSHIN_POLL_ASK)
+    draft = PollDraft(
+        question="Хто з персонажів Genshin Impact краще?",
+        options=("Райден", "Фуріна"),
+        language="uk",
+    )
+    guard.note_ask(-100, ask)
+    guard.mark(-100, draft_key=poll_draft_key(draft), now=sent_at)
+    assert guard.cooling_ask(-100, ask, now=sent_at + timedelta(seconds=30))
+    assert guard.cooling_draft(-100, poll_draft_key(draft), now=sent_at + timedelta(seconds=30))
+    other_ask = poll_ask_key("Юко, зроби опитування що дивимось сьогодні")
+    assert not guard.cooling_ask(-100, other_ask, now=sent_at + timedelta(seconds=30))
+    other_draft = PollDraft(question="Що дивимось сьогодні?", options=("Frieren", "Аптекарка"), language="uk")
+    assert not guard.cooling_draft(-100, poll_draft_key(other_draft), now=sent_at + timedelta(seconds=30))
+    later = sent_at + SEND_COOLDOWN
+    assert not guard.cooling_ask(-100, ask, now=later)
+    assert not guard.cooling_draft(-100, poll_draft_key(draft), now=later)
+
+
+@pytest.mark.asyncio
+async def test_genshin_poll_ask_drafts_instead_of_sending(sessions) -> None:
+    turns, _polls, _callbacks, drafter, client, reply, _intent, _pending = await _wired(sessions)
+    result = await turns.handle(turn(text=GENSHIN_POLL_ASK, language_code="en"))
+    assert looks_like_poll_ask(GENSHIN_POLL_ASK)
+    assert parse_exact_poll(GENSHIN_POLL_ASK) is None
+    assert result.kind == "poll"
+    assert result.poll_prompt is not None
+    assert result.messages[0].text != "Poll sent."
+    assert "Чернетка опитування" in result.poll_prompt.screen.text
+    assert "Poll sent." not in result.poll_prompt.screen.text
+    verbs = {verb for _token, verb in _tokens(result.poll_prompt.screen)}
+    assert verbs == {"yes", "fix", "no"}
+    assert drafter.calls == 1
+    assert client.sent == []
+    assert reply.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_repeat_same_poll_ask_keeps_short_ukrainian_cooldown(sessions) -> None:
+    turns, polls, callbacks, _drafter, client, _reply, _intent, _pending = await _wired(
+        sessions,
+        drafter=FakePollDrafter(
+            PollDraft(
+                question="Хто з персонажів Genshin Impact краще?",
+                options=("Райден", "Фуріна"),
+                language="uk",
+            )
+        ),
+    )
+    drafted = await turns.handle(turn(text=GENSHIN_POLL_ASK, language_code="en"))
+    assert drafted.poll_prompt is not None
+    sent = await _tap(callbacks, drafted.poll_prompt.screen, "yes", language_code="en")
+    assert sent.edit is not None
+    assert sent.edit.text == "Надіслала опитування."
+    assert "Poll sent." not in sent.edit.text
+    assert len(client.sent) == 1
+    repeat = await turns.handle(
+        turn(text=GENSHIN_POLL_ASK, language_code="en", telegram_message_id=14)
+    )
+    assert repeat.kind == "poll"
+    assert repeat.poll_prompt is None
+    assert repeat.messages[0].text == "Щойно вже було опитування. Зачекай трохи, будь ласка."
+    assert "A poll just went out." not in repeat.messages[0].text
+    assert len(client.sent) == 1
+    assert polls._spam.cooling_ask(-100, poll_ask_key(GENSHIN_POLL_ASK))
+
+
+@pytest.mark.asyncio
+async def test_different_poll_ask_after_send_is_allowed(sessions) -> None:
+    turns, _polls, callbacks, _drafter, client, _reply, _intent, _pending = await _wired(
+        sessions,
+        drafter=FakePollDrafter(
+            PollDraft(
+                question="Хто з персонажів Genshin Impact краще?",
+                options=("Райден", "Фуріна"),
+                language="uk",
+            )
+        ),
+    )
+    drafted = await turns.handle(turn(text=GENSHIN_POLL_ASK, language_code="en"))
+    assert drafted.poll_prompt is not None
+    await _tap(callbacks, drafted.poll_prompt.screen, "yes", language_code="en")
+    assert len(client.sent) == 1
+    nxt = await turns.handle(
+        turn(text="Юко, зроби опитування що дивимось сьогодні", language_code="en", telegram_message_id=15)
+    )
+    assert nxt.kind == "poll"
+    assert nxt.poll_prompt is not None
+    assert "Чернетка опитування" in nxt.poll_prompt.screen.text
+    assert "Зачекай трохи" not in nxt.poll_prompt.screen.text
+    assert len(client.sent) == 1
+
+
+@pytest.mark.asyncio
+async def test_same_draft_double_send_is_guarded(sessions) -> None:
+    turns, polls, _callbacks, _drafter, client, _reply, _intent, _pending = await _wired(sessions)
+    exact = (
+        "Юко, зроби опитування:\n"
+        "Що дивимось сьогодні?\n"
+        "1. Frieren\n"
+        "2. Аптекарка"
+    )
+    first = await turns.handle(turn(text=exact, language_code="en"))
+    assert first.kind == "poll_sent"
+    assert first.messages[0].text == "Надіслала опитування."
+    assert "Poll sent." not in first.messages[0].text
+    again = await polls._send_now(
+        turn(text=exact, language_code="en", telegram_message_id=16),
+        PollDraft(question="Що дивимось сьогодні?", options=("Frieren", "Аптекарка"), language="uk"),
+        "en",
+    )
+    assert again.kind == "poll"
+    assert again.messages[0].text == "Щойно вже було опитування. Зачекай трохи, будь ласка."
+    assert len(client.sent) == 1
+
+
+@pytest.mark.asyncio
+async def test_latin_confirm_keeps_ukrainian_poll_sent_copy(sessions) -> None:
+    turns, polls, _callbacks, _drafter, client, _reply, _intent, _pending = await _wired(
+        sessions,
+        drafter=FakePollDrafter(
+            PollDraft(question="Що дивимось сьогодні?", options=("Frieren", "Аптекарка"), language="uk")
+        ),
+    )
+    drafted = await turns.handle(turn(text="Юко, зроби опитування", language_code="en"))
+    assert drafted.poll_prompt is not None
+    await polls.bind_prompts(drafted.poll_prompt.prompt_ids, 50, drafted.poll_prompt.reply_id, 50)
+    confirmed = await turns.handle(
+        turn(
+            text="ok",
+            language_code="en",
+            telegram_message_id=17,
+            reply_to_message_id=50,
+            reply_to_user_id=99,
+        )
+    )
+    assert confirmed.kind == "poll_sent"
+    assert confirmed.messages[0].text == "Надіслала опитування."
+    assert confirmed.messages[0].text != "Poll sent."
+    assert client.sent
