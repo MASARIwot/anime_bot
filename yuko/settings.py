@@ -74,8 +74,11 @@ class Settings(BaseSettings):
     sticker_catalog_override: str | None = Field(default=None, alias="STICKER_CATALOG_OVERRIDE")
     import_origin_chat_id: int | None = Field(default=None, alias="IMPORT_ORIGIN_CHAT_ID")
     import_source_path: str = Field(default="data/yuko.db", alias="IMPORT_SOURCE_PATH")
-    genshin_api_base: str = Field(default="https://genshin.jmp.blue", alias="GENSHIN_API_BASE")
-    gsi_fly_api_base: str = Field(default="https://gsi.fly.dev", alias="GSI_FLY_API_BASE")
+    genshin_api_base: str = Field(default="https://gi.yatta.moe/api/v2/en", alias="GENSHIN_API_BASE")
+    genshin_asset_base: str = Field(
+        default="https://gi.yatta.moe/assets/UI",
+        alias="GENSHIN_ASSET_BASE",
+    )
     anilist_api_url: str = Field(default="https://graphql.anilist.co", alias="ANILIST_API_URL")
 
     @field_validator("bot_token", "openai_api_key", mode="before")
@@ -122,14 +125,14 @@ class Settings(BaseSettings):
     @classmethod
     def _genshin_base(cls, value: Any) -> str:
         if value is None or (isinstance(value, str) and not value.strip()):
-            return "https://genshin.jmp.blue"
+            return "https://gi.yatta.moe/api/v2/en"
         return str(value).strip().rstrip("/")
 
-    @field_validator("gsi_fly_api_base", mode="before")
+    @field_validator("genshin_asset_base", mode="before")
     @classmethod
-    def _gsi_fly_base(cls, value: Any) -> str:
+    def _genshin_assets(cls, value: Any) -> str:
         if value is None or (isinstance(value, str) and not value.strip()):
-            return "https://gsi.fly.dev"
+            return "https://gi.yatta.moe/assets/UI"
         return str(value).strip().rstrip("/")
 
     @field_validator("anilist_api_url", mode="before")
@@ -262,8 +265,8 @@ class ConfigLoader:
         return self._settings.genshin_api_base
 
     @property
-    def gsi_fly_api_base(self) -> str:
-        return self._settings.gsi_fly_api_base
+    def genshin_asset_base(self) -> str:
+        return self._settings.genshin_asset_base
 
     @property
     def anilist_api_url(self) -> str:

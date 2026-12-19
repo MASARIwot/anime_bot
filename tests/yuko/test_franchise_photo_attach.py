@@ -11,7 +11,7 @@ from tests.yuko.helpers import build_turns, turn
 from yuko.domain.franchise import CatalogEntry
 from yuko.domain.turn import ReplyDraft
 from yuko.integrations.franchise import CatalogRegistry, format_entry_context
-from yuko.integrations.gsi_fly import GsiFlyClient, _first_image_url, _youtube_thumbnail
+from yuko.integrations.genshin import GenshinCatalogClient, splash_url_for_icon
 from yuko.services.turn import extract_poster_query, resolve_franchise_poster, wants_poster_ask
 
 
@@ -21,27 +21,10 @@ def test_ua_albedo_photo_ask_extracts_clean_query() -> None:
     assert extract_poster_query("Юко, закинь фото Альбедо сюди") == "Альбедо"
 
 
-def test_youtube_media_url_becomes_telegram_thumb() -> None:
+def test_character_splash_url_from_catalog_icon() -> None:
     assert (
-        _youtube_thumbnail("https://youtu.be/dzpmNU8WJVg")
-        == "https://img.youtube.com/vi/dzpmNU8WJVg/hqdefault.jpg"
-    )
-    assert (
-        _youtube_thumbnail("https://www.youtube.com/watch?v=EgnqSKptayI")
-        == "https://img.youtube.com/vi/EgnqSKptayI/hqdefault.jpg"
-    )
-    assert _first_image_url(
-        {"artwork": ["https://genshin-impact.fandom.com/wiki/Albedo"], "videos": ["https://youtu.be/dzpmNU8WJVg"]}
-    ) == "https://img.youtube.com/vi/dzpmNU8WJVg/hqdefault.jpg"
-    # Direct stills still win over video thumbs.
-    assert (
-        _first_image_url(
-            {
-                "artwork": ["https://cdn.example.test/albedo.png"],
-                "videos": ["https://youtu.be/dzpmNU8WJVg"],
-            }
-        )
-        == "https://cdn.example.test/albedo.png"
+        splash_url_for_icon("UI_AvatarIcon_Albedo", asset_base="https://cdn.example.test/UI")
+        == "https://cdn.example.test/UI/UI_Gacha_AvatarImg_Albedo.png"
     )
 
 
@@ -52,7 +35,7 @@ def test_resolve_franchise_poster_only_on_photo_ask() -> None:
         entity_id="29",
         name="Albedo",
         summary="Kreideprinz",
-        image_url="https://img.youtube.com/vi/dzpmNU8WJVg/hqdefault.jpg",
+        image_url="https://cdn.example.test/UI_Gacha_AvatarImg_Albedo.png",
     )
     title, url = resolve_franchise_poster("Є фото Альбедо?", entry)
     assert title == "Albedo"
@@ -76,42 +59,24 @@ def test_format_entry_context_mentions_attachable_image() -> None:
 
 
 @pytest.mark.asyncio
-async def test_gsi_fly_uses_youtube_thumb_when_media_has_no_direct_image() -> None:
+async def test_genshin_catalog_attaches_character_splash() -> None:
+    albedo = {
+        "id": 10000038,
+        "name": "Albedo",
+        "element": "Rock",
+        "weaponType": "WEAPON_SWORD_ONE_HAND",
+        "region": "MONDSTADT",
+        "rank": 5,
+        "icon": "UI_AvatarIcon_Albedo",
+    }
+
     class _ScriptedSession:
         responses = {
-            "/characters/search?name=Albedo": (
+            "/avatar/10000038": (
                 200,
-                {
-                    "page": 1,
-                    "results": [{"id": 29, "name": "Albedo", "vision": "Geo", "weapon": "Sword"}],
-                    "total_results": 1,
-                },
+                {"response": 200, "data": {**albedo, "fetter": {"title": "Kreideprinz"}}},
             ),
-            "/characters/29/media": (
-                200,
-                {
-                    "result": {
-                        "videos": ["https://youtu.be/dzpmNU8WJVg"],
-                        "artwork": ["https://genshin-impact.fandom.com/wiki/Albedo"],
-                        "character": {"id": 29, "name": "Albedo"},
-                    }
-                },
-            ),
-            "/characters/29": (
-                200,
-                {
-                    "result": {
-                        "id": 29,
-                        "name": "Albedo",
-                        "vision": "Geo",
-                        "weapon": "Sword",
-                        "rarity": "5_star",
-                        "title": ["Kreideprinz"],
-                        "region": ["Mondstadt"],
-                        "wiki_url": "https://genshin-impact.fandom.com/wiki/Albedo",
-                    }
-                },
-            ),
+            "/avatar": (200, {"response": 200, "data": {"items": {"10000038": albedo}}}),
         }
 
         def __init__(self, *args, **kwargs) -> None:
@@ -125,6 +90,9 @@ async def test_gsi_fly_uses_youtube_thumb_when_media_has_no_direct_image() -> No
 
         def get(self, url: str):
             return _ScriptedResponse(url, self.responses)
+
+        def head(self, url: str, allow_redirects: bool = True):
+            return _ScriptedHead(url)
 
     class _ScriptedResponse:
         def __init__(self, url: str, responses: dict) -> None:
@@ -150,11 +118,32 @@ async def test_gsi_fly_uses_youtube_thumb_when_media_has_no_direct_image() -> No
                     return payload
             return {}
 
-    client = GsiFlyClient(base_url="https://gsi.test")
-    with patch("yuko.integrations.gsi_fly.aiohttp.ClientSession", _ScriptedSession):
+    class _ScriptedHead:
+        def __init__(self, url: str) -> None:
+            self._url = url
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        @property
+        def status(self) -> int:
+            return 200 if self._url.endswith(".png") else 404
+
+        @property
+        def headers(self) -> dict[str, str]:
+            return {"Content-Type": "image/png", "Content-Length": "1200"}
+
+    client = GenshinCatalogClient(
+        base_url="https://yatta.test/api/v2/en",
+        asset_base="https://yatta.test/assets/UI",
+    )
+    with patch("yuko.integrations.genshin.aiohttp.ClientSession", _ScriptedSession):
         entry = await client.search("Albedo")
     assert entry is not None
-    assert entry.image_url == "https://img.youtube.com/vi/dzpmNU8WJVg/hqdefault.jpg"
+    assert entry.image_url == "https://yatta.test/assets/UI/UI_Gacha_AvatarImg_Albedo.png"
 
 
 @pytest.mark.asyncio

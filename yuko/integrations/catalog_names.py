@@ -1,6 +1,6 @@
 """Resolve user franchise queries into Latin forms catalog APIs accept.
 
-gsi.fly.dev / genshin.dev search is Latin-only. UA traffic often uses Cyrillic
+The live Genshin catalog (Project Amber) is Latin-only. UA traffic often uses Cyrillic
 spellings (Альбедо, Ху Тао). Alias map covers common mismatches; transliteration
 covers phonetic UA/RU spellings that already match English names.
 """
@@ -145,7 +145,7 @@ class CatalogNameResolver:
             if has_cyrillic(base):
                 continue
             add(title_case_latin(base))
-            # Compact hyphen form for genshin.dev slugs (Hu Tao → already handled by slugify).
+            # Compact hyphen form for catalog matching (Hu Tao → already handled by slugify).
             spaced = base.replace("-", " ").replace("_", " ")
             add(spaced)
             add(title_case_latin(spaced))

@@ -237,7 +237,7 @@ def extract_catalog_query(text: str, *, franchise_keywords: Sequence[str] = ()) 
 
 
 def slugify_entity(value: str) -> str:
-    """genshin.dev-style id: lowercase, spaces → hyphens, drop punctuation."""
+    """Catalog-style id: lowercase, spaces → hyphens, drop punctuation."""
     text = (value or "").strip().lower()
     text = text.replace("'", "").replace("'", "")
     text = re.sub(r"[^a-z0-9]+", "-", text)

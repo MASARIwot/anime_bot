@@ -69,8 +69,8 @@ Copy `.env.example` → `.env`. **Chat titles/names are free-form and ignored fo
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | Compose Postgres credentials (default `yuko`); keep in sync if changed |
 | `STICKER_CATALOG_OVERRIDE` | Optional path to a sticker catalog JSON (file_ids are bot-scoped; refresh via `python -m yuko.tools.resolve_stickers --token …` or `--dump`) |
 | `IMPORT_ORIGIN_CHAT_ID` / `IMPORT_SOURCE_PATH` | One-shot SQLite→Postgres importer |
-| `GSI_FLY_API_BASE` | Primary Genshin catalog host (default `https://gsi.fly.dev`; no auth) |
-| `GENSHIN_API_BASE` | Secondary Genshin fan API (default `https://genshin.jmp.blue`; fail-fast) |
+| `GENSHIN_API_BASE` | Genshin catalog host (default `https://gi.yatta.moe/api/v2/en`; no auth) |
+| `GENSHIN_ASSET_BASE` | Genshin character/weapon image CDN (default `https://gi.yatta.moe/assets/UI`) |
 | `ANILIST_API_URL` | AniList GraphQL endpoint used as Jikan fallback (default `https://graphql.anilist.co`) |
 
 `DATABASE_URL` is set by Compose to the in-stack Postgres. Set it yourself only for host-side rewrite runs, pytest, or the importer (example in `.env.example`).

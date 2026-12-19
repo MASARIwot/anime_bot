@@ -154,7 +154,7 @@ class FakeGenshinCatalog:
         )
 
     def matches(self, text: str) -> bool:
-        # Mirror real GenshinDevClient: franchise cues only, not bare character names.
+        # Mirror real GenshinCatalogClient: franchise cues only, not bare character names.
         lower = (text or "").lower()
         return "genshin" in lower or "геншин" in lower or "геншін" in lower
 
