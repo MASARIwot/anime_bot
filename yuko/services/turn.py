@@ -24,6 +24,7 @@ from yuko.integrations.franchise import (
     extract_catalog_query,
 )
 from yuko.integrations.genshin import MATCH_KEYWORDS as GENSHIN_KEYWORDS
+from yuko.integrations.warhammer40k import MATCH_KEYWORDS as WARHAMMER40K_KEYWORDS
 from yuko.integrations.web_search import WebSearch, normalize_query
 from yuko.repositories.messages import MessageRepository
 from yuko.repositories.moderation import ModerationRepository
@@ -173,6 +174,8 @@ WEB_FALLBACK = (
     "news",
     "latest",
 )
+
+FRANCHISE_KEYWORDS = GENSHIN_KEYWORDS + WARHAMMER40K_KEYWORDS
 
 GAME_ASK_HINTS = (
     "who is",
@@ -821,7 +824,7 @@ class TurnService:
         if state.intent == "none" and self._catalogs and self._looks_like_game_search(state.text):
             state.intent = "game_search"
             state.query = (
-                extract_catalog_query(state.text, franchise_keywords=GENSHIN_KEYWORDS)
+                extract_catalog_query(state.text, franchise_keywords=FRANCHISE_KEYWORDS)
                 or state.query
             )
         # Poster/photo asks must use anime lookup media, not web shopping links.
@@ -831,7 +834,7 @@ class TurnService:
             state.intent = "entity_lookup"
             state.query = (
                 state.query
-                or extract_entity_query(state.text, franchise_keywords=GENSHIN_KEYWORDS)
+                or extract_entity_query(state.text, franchise_keywords=FRANCHISE_KEYWORDS)
             )
         # Re-assert after entity_lookup: visual asks still prefer anime posters.
         self._prefer_anime_for_poster_ask(state)
@@ -1086,7 +1089,7 @@ class TurnService:
         lower = text.lower()
         if any(hint in lower for hint in GAME_ASK_HINTS):
             return True
-        return extract_catalog_query(text, franchise_keywords=GENSHIN_KEYWORDS) is not None
+        return extract_catalog_query(text, franchise_keywords=FRANCHISE_KEYWORDS) is not None
 
     def _prefer_anime_for_poster_ask(self, state: _TurnState) -> None:
         """Route poster/photo asks toward lookup that can attach media (not shopping links).
@@ -1122,7 +1125,7 @@ class TurnService:
             return True
         # Classifier marked the subject unclear while picking anime/game — run the chain.
         if self._intent_ambiguous and state.intent in {"anime_search", "game_search", "none"}:
-            if state.query or extract_entity_query(state.text, franchise_keywords=GENSHIN_KEYWORDS):
+            if state.query or extract_entity_query(state.text, franchise_keywords=FRANCHISE_KEYWORDS):
                 # Keep clear franchise asks on the dedicated game path.
                 if state.intent == "game_search" and self._catalogs and self._catalogs.matching(state.text):
                     return False
@@ -1132,14 +1135,14 @@ class TurnService:
         if not looks_like_entity_ask(state.text):
             return False
         return (
-            extract_entity_query(state.text, franchise_keywords=GENSHIN_KEYWORDS) is not None
+            extract_entity_query(state.text, franchise_keywords=FRANCHISE_KEYWORDS) is not None
             or bool(state.query)
         )
 
     async def _prefetch_entity_lookup(self, state: _TurnState, *, today: str) -> None:
         query = (state.query or "").strip()
         if not query:
-            query = extract_entity_query(state.text, franchise_keywords=GENSHIN_KEYWORDS) or ""
+            query = extract_entity_query(state.text, franchise_keywords=FRANCHISE_KEYWORDS) or ""
         if not query:
             return
         hit = await self._entity_lookup.resolve(query, text_hint=state.text, today=today)
@@ -1165,7 +1168,7 @@ class TurnService:
     async def _prefetch_franchise(self, state: _TurnState, *, today: str) -> None:
         query = (state.query or "").strip()
         if not query:
-            query = extract_catalog_query(state.text, franchise_keywords=GENSHIN_KEYWORDS) or ""
+            query = extract_catalog_query(state.text, franchise_keywords=FRANCHISE_KEYWORDS) or ""
         if not query:
             return
         entry = await self._catalogs.search(query, text_hint=state.text)
@@ -1195,7 +1198,7 @@ class TurnService:
         matching = self._catalogs.matching(state.text)
         if not matching:
             return
-        query = extract_catalog_query(state.text, franchise_keywords=GENSHIN_KEYWORDS)
+        query = extract_catalog_query(state.text, franchise_keywords=FRANCHISE_KEYWORDS)
         blocks: list[str] = []
         for catalog in matching:
             hint = getattr(catalog, "vision_hint", None)

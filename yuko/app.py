@@ -23,6 +23,7 @@ from yuko.integrations.anime import AnimeLookup, FallbackAnimeLookup, JikanClien
 from yuko.integrations.franchise import CatalogRegistry
 from yuko.integrations.genshin import GenshinCatalogClient
 from yuko.integrations.models import ModelClient
+from yuko.integrations.warhammer40k import Warhammer40kCatalogClient
 from yuko.integrations.web_search import DuckDuckGoSearch
 from yuko.repositories.chats import PostgresChatRepository
 from yuko.repositories.deletable import PostgresDeletableMessageRepository
@@ -124,12 +125,13 @@ async def build_runtime(
             AniListClient(endpoint=config.anilist_api_url),
         )
     )
-    # One live public catalog (Project Amber). Misses stay honest — no dead-host chain.
+    # One live public catalog per franchise. Misses stay honest — no dead-host chain.
     genshin = GenshinCatalogClient(
         base_url=config.genshin_api_base,
         asset_base=config.genshin_asset_base,
     )
-    catalogs = CatalogRegistry((genshin,))
+    warhammer40k = Warhammer40kCatalogClient(base_url=config.warhammer40k_api_base)
+    catalogs = CatalogRegistry((genshin, warhammer40k))
     web = DuckDuckGoSearch()
     watches = PostgresWatchTaskRepository(sessions)
     deletable = PostgresDeletableMessageRepository(sessions)
