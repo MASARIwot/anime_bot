@@ -41,7 +41,7 @@ async def test_moderation_exit_nudges_and_skips_the_model(sessions) -> None:
     assert result.kind == "nudge"
     assert result.messages
     assert "Оля" in result.messages[0].text
-    assert result.sticker_mood == "warn-light"
+    assert result.sticker_mood in {"warn-light", "shy", "clown"}
     assert result.messages[0].sticker_file_id
     assert reply.calls == 0
     assert vibe.calls == 0

@@ -31,7 +31,7 @@ DEFAULT_EVENTS: dict[str, str] = {
 }
 
 # Café public auto-nudge may only use these moods (light-touch).
-DEFAULT_CAFE_MOD_MOODS: tuple[str, ...] = ("shy", "warn-light", "scared")
+DEFAULT_CAFE_MOD_MOODS: tuple[str, ...] = ("shy", "warn-light", "clown")
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,7 +136,7 @@ class StickerCatalog:
         return self._cafe_mod_moods
 
     def pick_cafe_mod_mood(self, preferred: str | None = None) -> str | None:
-        """Café nudge sticker: preferred if allowed, else warn-light, else first allowed."""
+        """Café nudge sticker: preferred if allowed (shy/warn-light/clown), else event/default."""
         allowed = [m for m in self._cafe_mod_moods if m in self.moods() and self.file_id_for(m)]
         if not allowed:
             return None

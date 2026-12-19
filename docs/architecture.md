@@ -7,6 +7,7 @@ Short map for humans and coding agents. Prefer this file over older planning not
 - **Yuko** is a multi-chat anime café Telegram bot (Ukrainian + English).
 - Milder persona in groups, freer in DMs; public tone roughly PG-13 unless the user steers it.
 - Café voice stays light and funny (sometimes flirty); public auto-moderation is rare — hard line for spam/abuse/bots only.
+- Hard auto-nudges stay one short café line (UA-first pool, light recent-chat flavor, optional shy / warn-light / clown sticker); 30-minute per-user cooldown still applies.
 - Durable state is **chat-scoped** (personal state is chat + user).
 - Postgres is the production store for the rewrite. The legacy SQLite bot (`main.py`) remains until cutover.
 
@@ -83,6 +84,7 @@ Alarm chat (`ALARM_CHAT_ID`) gets membership events (added/left/kicked/rights) a
 
 ## Moderation → Support (`MODERATION_CHAT_ID`)
 
+- Hard blocklist hits (soft seed banter skipped) → public café nudge from `yuko/services/cafe_nudge.py` (varied copy; may lean on recent chat cues; sticker shy / warn-light / clown). Cooldown 30 minutes per user.
 - `/report` (reply) → triage + staff keyboard (dismiss / warn / keyword / delete).
 - `/moderate` (reply, and `/moderate@bot`) → same Support **Block / No** (+ **Delete**) path as flood/tag review after triage; anyone who can post may use it (same as tag-to-moderate). Needs a reply to a member's message, not the bot.
 - **Flood** (many messages in a short window, groups) → Support alert with deep link + quote, inline **Block / No** (+ **Delete** when rights allow). Block tries `banChatMember` and records a warn.

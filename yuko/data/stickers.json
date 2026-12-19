@@ -226,7 +226,7 @@
     "opt_in": "soft-smile",
     "ack": "soft-smile"
   },
-  "cafe_mod_moods": ["shy", "warn-light", "scared"],
+  "cafe_mod_moods": ["shy", "warn-light", "clown"],
   "resolve_notes": {
     "telegram_set": "Yuko_chan",
     "add_url": "https://t.me/addstickers/Yuko_chan",

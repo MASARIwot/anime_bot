@@ -42,7 +42,7 @@ from yuko.services.moderation import (
     NUDGE_STICKER_MOOD,
     FloodTracker,
     NudgeCooldown,
-    nudge_text,
+    pick_cafe_nudge,
     should_auto_nudge,
 )
 from yuko.services.persona import PersonaBuilder
@@ -551,9 +551,22 @@ class TurnService:
         if not self._nudges.allow(state.request.user_id):
             return None
         name = state.request.display_name or state.request.username or ""
-        text = nudge_text(state.language, name)
-        mood = self._stickers.pick_cafe_mod_mood(NUDGE_STICKER_MOOD) or (
-            NUDGE_STICKER_MOOD if NUDGE_STICKER_MOOD in self._stickers.moods() else "shy"
+        recent_context = await self._recent_nudge_context(state)
+        pick = pick_cafe_nudge(
+            state.language,
+            name,
+            trigger_text=state.text,
+            recent_context=recent_context,
+            seed=f"{state.request.user_id}|{state.request.telegram_message_id}|{state.text}",
+        )
+        mood = self._stickers.pick_cafe_mod_mood(pick.mood) or (
+            pick.mood
+            if pick.mood in self._stickers.moods()
+            else (
+                NUDGE_STICKER_MOOD
+                if NUDGE_STICKER_MOOD in self._stickers.moods()
+                else "shy"
+            )
         )
         file_id = self._stickers.file_id_for(mood)
         return self._result(
@@ -561,13 +574,33 @@ class TurnService:
             "nudge",
             (
                 OutgoingMessage(
-                    text=text,
+                    text=pick.text,
                     sticker_mood=mood,
                     sticker_file_id=file_id,
                 ),
             ),
             sticker_mood=mood,
         )
+
+    async def _recent_nudge_context(self, state: _TurnState) -> str:
+        """Light recent-chat snippet for café nudge flavor (no LLM)."""
+        try:
+            rows = await self._messages.recent_in_thread(
+                state.request.chat_id,
+                state.request.thread_id or 0,
+                limit=8,
+            )
+        except Exception:
+            logger.exception("Failed loading recent context for café nudge")
+            return ""
+        snippets: list[str] = []
+        # Repository returns newest first; keep chronological order for cue matching.
+        for row in reversed(rows):
+            content = (row.content or "").strip()
+            if not content or row.role == "assistant":
+                continue
+            snippets.append(content)
+        return "\n".join(snippets[-6:])
 
     async def _maybe_mention_review(self, state: _TurnState) -> TurnResult | None:
         """Reply/tag Юко on someone else's message → Support moderation review."""
