@@ -1,34 +1,41 @@
-"""Genshin Impact static catalog via genshin.dev (genshin.jmp.blue). No auth / cookies."""
+"""Genshin Impact catalog via Project Amber (gi.yatta.moe). No auth / cookies.
+
+One live public host: current playable roster plus character splash/icon PNGs.
+A miss stays a miss — no secondary genshin.dev / gsi.fly.dev chain.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import urlparse, quote
 
 import aiohttp
 
 from yuko.domain.franchise import CatalogEntry
 from yuko.integrations.catalog_names import CatalogNameResolver, default_genshin_name_resolver
-from yuko.integrations.franchise import format_entry_context, slugify_entity
+from yuko.integrations.franchise import format_entry_context
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_GENSHIN_BASE = "https://genshin.jmp.blue"
+DEFAULT_GENSHIN_BASE = "https://gi.yatta.moe/api/v2/en"
+DEFAULT_GENSHIN_ASSET_BASE = "https://gi.yatta.moe/assets/UI"
 FRANCHISE_ID = "genshin"
 DISPLAY_NAME = "Genshin Impact"
 
-# Fail fast: never hold a turn for minutes waiting on the static API.
+# Fail fast: never hold a turn for minutes waiting on the catalog.
 _MAX_ATTEMPTS = 2
 _RETRY_DELAY_SECONDS = 0.35
 _REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=6, connect=2.5, sock_read=4)
 _INDEX_CACHE_TTL_SECONDS = 900
 _ENTRY_CACHE_TTL_SECONDS = 900
+# Telegram sendPhoto by URL is capped at 5 MB.
+_MAX_PHOTO_BYTES = 5 * 1024 * 1024
 
-# Search these entity types first (café chatter: characters + weapons).
 _DEFAULT_KINDS: tuple[str, ...] = ("characters", "weapons")
 
 MATCH_KEYWORDS: tuple[str, ...] = (
@@ -59,6 +66,37 @@ MATCH_KEYWORDS: tuple[str, ...] = (
     " gi",
 )
 
+_ELEMENT_LABELS: dict[str, str] = {
+    "fire": "Pyro",
+    "pyro": "Pyro",
+    "water": "Hydro",
+    "hydro": "Hydro",
+    "wind": "Anemo",
+    "anemo": "Anemo",
+    "electric": "Electro",
+    "electro": "Electro",
+    "ice": "Cryo",
+    "cryo": "Cryo",
+    "rock": "Geo",
+    "geo": "Geo",
+    "grass": "Dendro",
+    "dendro": "Dendro",
+}
+
+_WEAPON_LABELS: dict[str, str] = {
+    "weapon_sword_one_hand": "Sword",
+    "sword": "Sword",
+    "weapon_claymore": "Claymore",
+    "claymore": "Claymore",
+    "weapon_pole": "Polearm",
+    "polearm": "Polearm",
+    "pole": "Polearm",
+    "weapon_catalyst": "Catalyst",
+    "catalyst": "Catalyst",
+    "weapon_bow": "Bow",
+    "bow": "Bow",
+}
+
 
 def _truncate(text: str, limit: int) -> str:
     value = (text or "").strip()
@@ -67,26 +105,87 @@ def _truncate(text: str, limit: int) -> str:
     return value[: limit - 3].rstrip() + "..."
 
 
-class GenshinDevClient:
-    """FranchiseCatalog for Genshin Impact static fan data (genshin.dev)."""
+def _compact_name(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (value or "").lower())
+
+
+def _pretty_token(value: str) -> str:
+    text = (value or "").strip()
+    if not text:
+        return ""
+    return text[:1].upper() + text[1:].lower()
+
+
+def _element_label(value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    return _ELEMENT_LABELS.get(raw.lower(), _pretty_token(raw))
+
+
+def _weapon_label(value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    key = raw.lower()
+    if key in _WEAPON_LABELS:
+        return _WEAPON_LABELS[key]
+    stripped = key.removeprefix("weapon_")
+    return _WEAPON_LABELS.get(stripped, _pretty_token(raw.replace("_", " ")))
+
+
+def _nation_label(value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    return raw.replace("_", " ").title()
+
+
+def default_asset_base(api_base: str) -> str:
+    """Map ``https://host/api/v2/en`` → ``https://host/assets/UI``."""
+    parsed = urlparse((api_base or "").strip() or DEFAULT_GENSHIN_BASE)
+    if parsed.scheme and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}/assets/UI"
+    return DEFAULT_GENSHIN_ASSET_BASE
+
+
+def splash_url_for_icon(icon: str, *, asset_base: str) -> str | None:
+    name = (icon or "").strip()
+    if not name.startswith("UI_AvatarIcon_"):
+        return None
+    suffix = name[len("UI_AvatarIcon_") :]
+    if not suffix:
+        return None
+    return f"{asset_base.rstrip('/')}/UI_Gacha_AvatarImg_{suffix}.png"
+
+
+def icon_url(icon: str, *, asset_base: str) -> str | None:
+    name = (icon or "").strip()
+    if not name:
+        return None
+    return f"{asset_base.rstrip('/')}/{name}.png"
+
+
+class GenshinCatalogClient:
+    """FranchiseCatalog against Project Amber (gi.yatta.moe)."""
 
     def __init__(
         self,
         *,
         base_url: str = DEFAULT_GENSHIN_BASE,
+        asset_base: str | None = None,
         timeout: aiohttp.ClientTimeout | None = None,
         max_attempts: int = _MAX_ATTEMPTS,
         retry_delay: float = _RETRY_DELAY_SECONDS,
-        lang: str = "en",
         name_resolver: CatalogNameResolver | None = None,
     ) -> None:
         self._base = (base_url or DEFAULT_GENSHIN_BASE).rstrip("/")
+        self._assets = (asset_base or default_asset_base(self._base)).rstrip("/")
         self._timeout = timeout or _REQUEST_TIMEOUT
         self._max_attempts = max(1, max_attempts)
         self._retry_delay = max(0.0, retry_delay)
-        self._lang = lang or "en"
         self._names = name_resolver or default_genshin_name_resolver()
-        self._index_cache: dict[str, tuple[datetime, list[str]]] = {}
+        self._index_cache: dict[str, tuple[datetime, list[dict[str, Any]]]] = {}
         self._entry_cache: dict[str, tuple[datetime, CatalogEntry]] = {}
         self._last_transport_error = False
 
@@ -102,13 +201,11 @@ class GenshinDevClient:
         lower = f" {' '.join((text or '').lower().split())} "
         if "genshin impact" in lower or "геншин імпакт" in lower or "геншін імпакт" in lower:
             return True
-        # Standalone "gi" / "GI" as a token is noisy; require genshin-ish neighbors or full phrase.
         for keyword in MATCH_KEYWORDS:
             if keyword in ("gi ", " gi"):
                 continue
             if keyword in lower:
                 return True
-        # "GI" only when paired with game-ish words already covered above, or explicit "genshin".
         return False
 
     async def search(self, query: str, *, kinds: Sequence[str] | None = None) -> CatalogEntry | None:
@@ -116,62 +213,65 @@ class GenshinDevClient:
         if not needle:
             return None
         type_order = tuple(kinds) if kinds else _DEFAULT_KINDS
-        candidates = self._names.candidates(needle)
-        # 1) Direct id hit (albedo, hu-tao, skyward-blade) — try Latinized forms first.
-        tried_slugs: set[str] = set()
-        for candidate in candidates:
-            slug = slugify_entity(candidate)
-            if not slug or slug in tried_slugs:
-                continue
-            tried_slugs.add(slug)
+        if needle.isdigit():
             for kind in type_order:
-                entry = await self.get(kind, slug)
+                entry = await self.get(kind, needle)
                 if entry is not None:
                     return entry
-                # Same host for all kinds — one transport failure means stop.
                 if self._last_transport_error:
                     return None
-        # 2) Index scan: substring / slug match against known ids and display names.
+            return None
+
+        candidates = self._names.candidates(needle)
         for kind in type_order:
-            index = await self._list_ids(kind)
+            kind_key = _normalize_kind(kind)
+            if kind_key is None:
+                continue
+            index = await self._list_kind(kind_key)
             if self._last_transport_error and not index:
                 return None
             if not index:
                 continue
             for candidate in candidates:
-                slug = slugify_entity(candidate)
-                match_id = _best_index_match(candidate, slug, index)
-                if match_id:
-                    entry = await self.get(kind, match_id)
-                    if entry is not None:
-                        return entry
-                    if self._last_transport_error:
-                        return None
+                match = _best_index_match(candidate, index) or _best_index_match(needle, index)
+                if match is None:
+                    continue
+                entity_id = str(match.get("id") or "").strip()
+                if not entity_id:
+                    continue
+                entry = await self.get(kind_key, entity_id)
+                if entry is not None:
+                    return entry
+                if self._last_transport_error:
+                    return None
         return None
 
     async def get(self, kind: str, entity_id: str) -> CatalogEntry | None:
-        kind_key = (kind or "").strip().lower()
+        kind_key = _normalize_kind(kind)
         raw_id = (entity_id or "").strip()
-        entity_key = slugify_entity(raw_id)
-        if not entity_key:
-            entity_key = slugify_entity(self._names.latin_query(raw_id))
-        if not entity_key:
-            entity_key = raw_id.lower()
-        if not kind_key or not entity_key:
+        if kind_key is None or not raw_id:
             return None
-        cache_key = f"{kind_key}:{entity_key}:{self._lang}"
+        if not _looks_like_id(raw_id):
+            return await self.search(raw_id, kinds=(kind_key,))
+
+        cache_key = f"{kind_key}:{raw_id}"
         cached = self._cached_entry(cache_key)
         if cached is not None:
             return cached
-        path = f"/{kind_key}/{quote(entity_key)}?lang={quote(self._lang)}"
-        data = await self._get_json(path, f"{kind_key}/{entity_key}")
-        if not isinstance(data, dict) or not data:
+
+        path_kind = _yatta_path_kind(kind_key)
+        data = await self._get_json(
+            f"/{path_kind}/{quote(raw_id, safe='-')}",
+            f"{kind_key}/{raw_id}",
+        )
+        payload = _unwrap_data(data)
+        if not isinstance(payload, dict) or not payload:
             return None
-        # API returns string error bodies for missing entities sometimes; require a name.
-        name = str(data.get("name") or "").strip()
+        name = str(payload.get("name") or "").strip()
         if not name:
             return None
-        entry = self._entry_from_payload(kind_key, entity_key, data)
+        image_url = await self._image_for(kind_key, payload)
+        entry = self._entry_from_payload(kind_key, raw_id, payload, image_url=image_url)
         self._entry_cache[cache_key] = (datetime.now(), entry)
         return entry
 
@@ -186,20 +286,32 @@ class GenshinDevClient:
             "say honestly if the image is unclear or unrelated.]"
         )
 
-    async def _list_ids(self, kind: str) -> list[str]:
-        kind_key = kind.strip().lower()
+    async def _list_kind(self, kind: str) -> list[dict[str, Any]]:
         now = datetime.now()
-        hit = self._index_cache.get(kind_key)
+        hit = self._index_cache.get(kind)
         if hit is not None:
-            fetched_at, ids = hit
+            fetched_at, rows = hit
             if now - fetched_at < timedelta(seconds=_INDEX_CACHE_TTL_SECONDS):
-                return list(ids)
-        data = await self._get_json(f"/{kind_key}", f"list:{kind_key}")
-        if not isinstance(data, list):
-            return list(hit[1]) if hit else []
-        ids = [str(item).strip() for item in data if str(item).strip()]
-        self._index_cache[kind_key] = (now, ids)
-        return list(ids)
+                return list(rows)
+        data = await self._get_json(f"/{_yatta_path_kind(kind)}", f"list:{kind}")
+        payload = _unwrap_data(data)
+        items = payload.get("items") if isinstance(payload, dict) else None
+        rows: list[dict[str, Any]] = []
+        if isinstance(items, dict):
+            for entity_id, row in items.items():
+                if not isinstance(row, dict):
+                    continue
+                item = dict(row)
+                item.setdefault("id", entity_id)
+                rows.append(item)
+        elif isinstance(items, list):
+            rows = [item for item in items if isinstance(item, dict)]
+        if rows:
+            self._index_cache[kind] = (now, rows)
+            return list(rows)
+        if hit is not None:
+            return list(hit[1])
+        return []
 
     def _cached_entry(self, cache_key: str) -> CatalogEntry | None:
         hit = self._entry_cache.get(cache_key)
@@ -211,49 +323,92 @@ class GenshinDevClient:
             return None
         return entry
 
-    def _entry_from_payload(self, kind: str, entity_id: str, data: dict[str, Any]) -> CatalogEntry:
+    async def _image_for(self, kind: str, payload: dict[str, Any]) -> str | None:
+        icon = str(payload.get("icon") or "").strip()
+        if kind == "characters":
+            splash = splash_url_for_icon(icon, asset_base=self._assets)
+            if splash and await self._photo_ok(splash):
+                return splash
+        fallback = icon_url(icon, asset_base=self._assets)
+        if fallback and await self._photo_ok(fallback):
+            return fallback
+        return fallback
+
+    def _entry_from_payload(
+        self,
+        kind: str,
+        entity_id: str,
+        data: dict[str, Any],
+        *,
+        image_url: str | None,
+    ) -> CatalogEntry:
         name = str(data.get("name") or entity_id).strip()
         if kind == "characters":
+            fetter = data.get("fetter") if isinstance(data.get("fetter"), dict) else {}
+            title = str((fetter or {}).get("title") or data.get("title") or "").strip()
+            summary = _truncate(str((fetter or {}).get("detail") or title or ""), 280)
+            attributes = {
+                "Title": title,
+                "Element": _element_label(data.get("element")),
+                "Weapon": _weapon_label(data.get("weaponType") or data.get("weapon")),
+                "Nation": _nation_label(data.get("region") or data.get("nation")),
+                "Rarity": str(data.get("rank") or data.get("rarity") or ""),
+                "Affiliation": str((fetter or {}).get("native") or data.get("affiliation") or ""),
+                "Constellation": str((fetter or {}).get("constellation") or ""),
+            }
+            route = str(data.get("route") or name).strip().replace(" ", "_")
+            source_url = f"https://gi.yatta.moe/en/archive/avatar/{entity_id}"
+            if route:
+                source_url = f"https://gi.yatta.moe/en/archive/avatar/{entity_id}/{quote(route)}"
+        else:
             summary = _truncate(str(data.get("description") or ""), 280)
             attributes = {
-                "Title": str(data.get("title") or ""),
-                "Element": str(data.get("vision") or data.get("vision_key") or ""),
-                "Weapon": str(data.get("weapon") or data.get("weapon_type") or ""),
-                "Nation": str(data.get("nation") or ""),
-                "Rarity": str(data.get("rarity") or ""),
-                "Affiliation": str(data.get("affiliation") or ""),
+                "Type": _weapon_label(data.get("type")),
+                "Rarity": str(data.get("rank") or data.get("rarity") or ""),
             }
-            image_url = f"{self._base}/characters/{entity_id}/card"
-        elif kind == "weapons":
-            summary = _truncate(str(data.get("passiveDesc") or data.get("passiveName") or ""), 280)
-            attributes = {
-                "Type": str(data.get("type") or ""),
-                "Rarity": str(data.get("rarity") or ""),
-                "Base ATK": str(data.get("baseAttack") or ""),
-                "Substat": str(data.get("subStat") or ""),
-                "Passive": str(data.get("passiveName") or ""),
-                "Location": str(data.get("location") or ""),
-            }
-            image_url = f"{self._base}/weapons/{entity_id}/icon"
-        else:
-            summary = _truncate(str(data.get("description") or data.get("name") or ""), 280)
-            attributes = {
-                key: str(value)
-                for key, value in data.items()
-                if key != "name" and isinstance(value, (str, int, float)) and value != ""
-            }
-            image_url = f"{self._base}/{kind}/{entity_id}/icon"
+            source_url = f"https://gi.yatta.moe/en/archive/weapon/{entity_id}"
         attributes = {key: value for key, value in attributes.items() if value}
+        entry_kind = "character" if kind == "characters" else "weapon" if kind == "weapons" else kind
         return CatalogEntry(
             franchise_id=self.franchise_id,
-            kind=kind.rstrip("s") if kind.endswith("s") else kind,
+            kind=entry_kind,
             entity_id=entity_id,
             name=name,
             summary=summary,
             image_url=image_url,
-            source_url=f"{self._base}/{kind}/{entity_id}",
+            source_url=source_url,
             attributes=attributes,
         )
+
+    async def _photo_ok(self, url: str) -> bool:
+        """True when the asset is a Telegram-sendable image. Same host as the catalog."""
+        for attempt in range(1, self._max_attempts + 1):
+            try:
+                async with aiohttp.ClientSession(
+                    timeout=self._timeout,
+                    skip_auto_headers=["Accept-Encoding"],
+                ) as session:
+                    async with session.head(url, allow_redirects=True) as response:
+                        if response.status != 200:
+                            return False
+                        length = response.headers.get("Content-Length")
+                        if length:
+                            try:
+                                if int(length) > _MAX_PHOTO_BYTES:
+                                    return False
+                            except ValueError:
+                                pass
+                        ctype = (response.headers.get("Content-Type") or "").lower()
+                        if ctype and not ctype.startswith("image/") and "octet-stream" not in ctype:
+                            return False
+                        return True
+            except Exception as exc:
+                if attempt < self._max_attempts:
+                    await asyncio.sleep(self._retry_delay)
+                    continue
+                logger.info("Genshin media HEAD failed for %s: %s", url, type(exc).__name__)
+                return False
+        return False
 
     async def _get_json(self, path: str, label: str) -> Any | None:
         url = f"{self._base}{path}"
@@ -294,24 +449,78 @@ class GenshinDevClient:
         return None
 
 
-def _best_index_match(query: str, slug: str, index: list[str]) -> str | None:
-    q = query.strip().lower()
-    s = slug.strip().lower()
-    if not q and not s:
-        return None
-    # Exact slug
-    for item in index:
-        if item == s or item == q:
-            return item
-    # Substring either way (hu tao ↔ hu-tao)
-    compact_q = q.replace(" ", "").replace("-", "")
-    for item in index:
-        compact_i = item.replace("-", "").replace(" ", "")
-        readable = item.replace("-", " ")
-        if s and (s in item or item in s):
-            return item
-        if q and (q in readable or readable in q):
-            return item
-        if compact_q and compact_q == compact_i:
-            return item
+def _unwrap_data(data: Any) -> Any:
+    if isinstance(data, dict) and "data" in data:
+        return data.get("data")
+    return data
+
+
+def _normalize_kind(kind: str) -> str | None:
+    key = (kind or "").strip().lower()
+    if key in {"characters", "character", "avatar", "avatars"}:
+        return "characters"
+    if key in {"weapons", "weapon"}:
+        return "weapons"
     return None
+
+
+def _looks_like_id(value: str) -> bool:
+    text = (value or "").strip()
+    if not text:
+        return False
+    if text.isdigit():
+        return True
+    # Traveler variants: 10000005-pyro
+    return bool(re.fullmatch(r"\d{5,}-\w+", text))
+
+
+def _best_index_match(query: str, index: list[dict[str, Any]]) -> dict[str, Any] | None:
+    needle = (query or "").strip().lower()
+    compact_q = _compact_name(query)
+    if not needle and not compact_q:
+        return None
+
+    def name_of(item: dict[str, Any]) -> str:
+        return str(item.get("name") or "").strip()
+
+    for item in index:
+        if name_of(item).lower() == needle:
+            return item
+    for item in index:
+        if compact_q and _compact_name(name_of(item)) == compact_q:
+            return item
+
+    token_hits: list[dict[str, Any]] = []
+    for item in index:
+        tokens = [part for part in re.split(r"[\s\-]+", name_of(item).lower()) if part]
+        if needle and needle in tokens:
+            token_hits.append(item)
+        elif compact_q and any(_compact_name(part) == compact_q for part in tokens):
+            token_hits.append(item)
+    unique_token = _unique_by_name(token_hits)
+    if unique_token is not None:
+        return unique_token
+
+    substring_hits: list[dict[str, Any]] = []
+    for item in index:
+        name = name_of(item).lower()
+        if needle and (needle in name or name in needle):
+            substring_hits.append(item)
+    return _unique_by_name(substring_hits) or (substring_hits[0] if len(substring_hits) == 1 else None)
+
+
+def _unique_by_name(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not rows:
+        return None
+    names = {str(item.get("name") or "").strip().lower() for item in rows}
+    if len(names) == 1:
+        return rows[0]
+    return None
+
+
+# Kind path on yatta is /avatar and /weapon, not /characters. Map before request.
+_KIND_PATH = {"characters": "avatar", "weapons": "weapon"}
+
+
+def _yatta_path_kind(kind: str) -> str:
+    return _KIND_PATH.get(kind, kind)

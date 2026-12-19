@@ -10,8 +10,12 @@ from tests.yuko.fakes import FakeGenshinCatalog, FakeIntent, FakeReply
 from tests.yuko.helpers import build_turns, turn
 from yuko.domain.franchise import CatalogEntry
 from yuko.domain.turn import ReplyDraft
-from yuko.integrations.franchise import CatalogRegistry, extract_catalog_query, slugify_entity
-from yuko.integrations.genshin import MATCH_KEYWORDS, GenshinDevClient
+from yuko.integrations.franchise import CatalogRegistry, FallbackFranchiseCatalog, extract_catalog_query, slugify_entity
+from yuko.integrations.genshin import (
+    MATCH_KEYWORDS,
+    GenshinCatalogClient,
+    splash_url_for_icon,
+)
 from yuko.repositories.users import PostgresUserRepository
 
 
@@ -26,6 +30,9 @@ class _SlowSession:
         return False
 
     def get(self, url):
+        return _SlowResponse(self.timeout)
+
+    def head(self, url, allow_redirects=True):
         return _SlowResponse(self.timeout)
 
 
@@ -43,9 +50,10 @@ class _SlowResponse:
 
 
 class _ScriptedSession:
-    """Return canned JSON by URL suffix."""
+    """Return canned JSON/HEAD by URL substring."""
 
     responses: dict[str, tuple[int, object]] = {}
+    heads: dict[str, tuple[int, dict[str, str]]] = {}
 
     def __init__(self, *args, **kwargs) -> None:
         pass
@@ -58,6 +66,9 @@ class _ScriptedSession:
 
     def get(self, url: str):
         return _ScriptedResponse(url, self.responses)
+
+    def head(self, url: str, allow_redirects: bool = True):
+        return _ScriptedHead(url, self.heads)
 
 
 class _ScriptedResponse:
@@ -85,6 +96,75 @@ class _ScriptedResponse:
         return {"error": "not found"}
 
 
+class _ScriptedHead:
+    def __init__(self, url: str, heads: dict[str, tuple[int, dict[str, str]]]) -> None:
+        self._url = url
+        self._heads = heads
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    @property
+    def status(self) -> int:
+        for key, (status, _headers) in self._heads.items():
+            if key in self._url:
+                return status
+        if self._url.endswith(".png"):
+            return 200
+        return 404
+
+    @property
+    def headers(self) -> dict[str, str]:
+        for key, (_status, headers) in self._heads.items():
+            if key in self._url:
+                return headers
+        return {"Content-Type": "image/png", "Content-Length": "1200"}
+
+
+def _avatar_index(*rows: dict) -> dict:
+    items = {str(row["id"]): row for row in rows}
+    return {"response": 200, "data": {"items": items}}
+
+
+def _detail(payload: dict) -> dict:
+    return {"response": 200, "data": payload}
+
+
+_RAIDEN_ROW = {
+    "id": 10000052,
+    "name": "Raiden Shogun",
+    "element": "Electric",
+    "weaponType": "WEAPON_POLE",
+    "region": "INAZUMA",
+    "rank": 5,
+    "icon": "UI_AvatarIcon_Shougun",
+    "route": "Raiden Shogun",
+}
+_FURINA_ROW = {
+    "id": 10000089,
+    "name": "Furina",
+    "element": "Water",
+    "weaponType": "WEAPON_SWORD_ONE_HAND",
+    "region": "FONTAINE",
+    "rank": 5,
+    "icon": "UI_AvatarIcon_Furina",
+    "route": "Furina",
+}
+_ALBEDO_ROW = {
+    "id": 10000038,
+    "name": "Albedo",
+    "element": "Rock",
+    "weaponType": "WEAPON_SWORD_ONE_HAND",
+    "region": "MONDSTADT",
+    "rank": 5,
+    "icon": "UI_AvatarIcon_Albedo",
+    "route": "Albedo",
+}
+
+
 def test_slugify_and_query_extract() -> None:
     assert slugify_entity("Hu Tao") == "hu-tao"
     assert slugify_entity("Skyward Blade") == "skyward-blade"
@@ -96,15 +176,22 @@ def test_slugify_and_query_extract() -> None:
 
 
 def test_genshin_matches_franchise_keywords() -> None:
-    client = GenshinDevClient()
+    client = GenshinCatalogClient()
     assert client.matches("любиш genshin?")
     assert client.matches("геншин скрін")
     assert not client.matches("просто матча в кафе")
 
 
+def test_splash_url_from_internal_icon_name() -> None:
+    assert (
+        splash_url_for_icon("UI_AvatarIcon_Shougun", asset_base="https://cdn.test/UI")
+        == "https://cdn.test/UI/UI_Gacha_AvatarImg_Shougun.png"
+    )
+
+
 @pytest.mark.asyncio
 async def test_genshin_fail_fast_does_not_block_for_minutes() -> None:
-    client = GenshinDevClient(
+    client = GenshinCatalogClient(
         timeout=aiohttp.ClientTimeout(total=0.2, connect=0.1, sock_read=0.1),
         max_attempts=2,
         retry_delay=0.05,
@@ -118,46 +205,153 @@ async def test_genshin_fail_fast_does_not_block_for_minutes() -> None:
 
 
 @pytest.mark.asyncio
+async def test_genshin_search_raiden_and_furina_with_media() -> None:
+    _ScriptedSession.responses = {
+            "/avatar/10000052": (
+                200,
+                _detail(
+                    {
+                        **_RAIDEN_ROW,
+                        "fetter": {
+                            "title": "Plane of Euthymia",
+                            "detail": "Narukami Ogosho of Inazuma.",
+                            "constellation": "Imperatrix Umbrosa",
+                            "native": "Inazuma City",
+                        },
+                    }
+                ),
+            ),
+            "/avatar/10000089": (
+                200,
+                _detail(
+                    {
+                        **_FURINA_ROW,
+                        "fetter": {
+                            "title": "Endless Solo of Solitude",
+                            "detail": "Focus of the stage of judgment.",
+                            "constellation": "Animula Choragi",
+                            "native": "Court of Fontaine",
+                        },
+                    }
+                ),
+            ),
+        "/avatar": (200, _avatar_index(_RAIDEN_ROW, _FURINA_ROW, _ALBEDO_ROW)),
+    }
+    _ScriptedSession.heads = {}
+    client = GenshinCatalogClient(
+        base_url="https://yatta.test/api/v2/en",
+        asset_base="https://yatta.test/assets/UI",
+    )
+    with patch("yuko.integrations.genshin.aiohttp.ClientSession", _ScriptedSession):
+        raiden = await client.search("Raiden")
+        furina = await client.search("Furina")
+    assert raiden is not None
+    assert raiden.name == "Raiden Shogun"
+    assert raiden.entity_id == "10000052"
+    assert raiden.attribute("Element") == "Electro"
+    assert raiden.attribute("Weapon") == "Polearm"
+    assert raiden.attribute("Nation") == "Inazuma"
+    assert raiden.image_url == "https://yatta.test/assets/UI/UI_Gacha_AvatarImg_Shougun.png"
+    assert furina is not None
+    assert furina.name == "Furina"
+    assert furina.attribute("Element") == "Hydro"
+    assert furina.image_url == "https://yatta.test/assets/UI/UI_Gacha_AvatarImg_Furina.png"
+    assert "Plane of Euthymia" in client.format_context(raiden)
+
+
+@pytest.mark.asyncio
+async def test_genshin_honest_miss_does_not_invent_hit() -> None:
+    _ScriptedSession.responses = {
+        "/avatar": (200, _avatar_index(_ALBEDO_ROW)),
+    }
+    client = GenshinCatalogClient(base_url="https://yatta.test/api/v2/en")
+    with patch("yuko.integrations.genshin.aiohttp.ClientSession", _ScriptedSession):
+        assert await client.search("Nobody") is None
+
+
+@pytest.mark.asyncio
+async def test_genshin_falls_back_to_icon_when_splash_missing() -> None:
+    manekin = {
+        "id": 10000117,
+        "name": "Manekin",
+        "element": "Fire",
+        "weaponType": "WEAPON_SWORD_ONE_HAND",
+        "region": "NATLAN",
+        "rank": 5,
+        "icon": "UI_AvatarIcon_MannequinBoy",
+    }
+    _ScriptedSession.responses = {
+            "/avatar/10000117": (200, _detail(manekin)),
+        "/avatar": (200, _avatar_index(manekin)),
+    }
+    _ScriptedSession.heads = {
+        "UI_Gacha_AvatarImg_MannequinBoy.png": (404, {}),
+        "UI_AvatarIcon_MannequinBoy.png": (200, {"Content-Type": "image/png", "Content-Length": "800"}),
+    }
+    client = GenshinCatalogClient(
+        base_url="https://yatta.test/api/v2/en",
+        asset_base="https://yatta.test/assets/UI",
+    )
+    with patch("yuko.integrations.genshin.aiohttp.ClientSession", _ScriptedSession):
+        entry = await client.search("Manekin")
+    assert entry is not None
+    assert entry.image_url == "https://yatta.test/assets/UI/UI_AvatarIcon_MannequinBoy.png"
+
+
+@pytest.mark.asyncio
 async def test_genshin_search_character_and_weapon() -> None:
     _ScriptedSession.responses = {
-        "/characters/albedo?lang=en": (
+            "/weapon/11502": (
+                200,
+                _detail(
+                    {
+                        "id": 11502,
+                        "name": "Skyward Blade",
+                        "type": "WEAPON_SWORD_ONE_HAND",
+                        "rank": 5,
+                        "icon": "UI_EquipIcon_Sword_Dvalin",
+                        "description": "The sword of a knight that symbolizes the restored honor of Dvalin.",
+                    }
+                ),
+            ),
+            "/avatar/10000038": (
+                200,
+                _detail({**_ALBEDO_ROW, "fetter": {"title": "Kreideprinz", "detail": "Chief Alchemist."}}),
+            ),
+        "/weapon": (
             200,
             {
-                "name": "Albedo",
-                "title": "Kreideprinz",
-                "vision": "Geo",
-                "weapon": "Sword",
-                "nation": "Mondstadt",
-                "rarity": 5,
-                "description": "A genius known as the Kreideprinz.",
+                "response": 200,
+                "data": {
+                    "items": {
+                        "11502": {
+                            "id": 11502,
+                            "name": "Skyward Blade",
+                            "type": "WEAPON_SWORD_ONE_HAND",
+                            "rank": 5,
+                            "icon": "UI_EquipIcon_Sword_Dvalin",
+                        }
+                    }
+                },
             },
         ),
-        "/weapons/skyward-blade?lang=en": (
-            200,
-            {
-                "name": "Skyward Blade",
-                "type": "Sword",
-                "rarity": 5,
-                "baseAttack": 44,
-                "subStat": "Energy Recharge",
-                "passiveName": "Sky-Piercing Fang",
-                "passiveDesc": "CRIT Rate increased by 4%.",
-                "location": "Gacha",
-            },
-        ),
+        "/avatar": (200, _avatar_index(_ALBEDO_ROW)),
     }
-    client = GenshinDevClient(base_url="https://genshin.test")
+    client = GenshinCatalogClient(
+        base_url="https://yatta.test/api/v2/en",
+        asset_base="https://yatta.test/assets/UI",
+    )
     with patch("yuko.integrations.genshin.aiohttp.ClientSession", _ScriptedSession):
         character = await client.search("Albedo")
         weapon = await client.search("Skyward Blade", kinds=("weapons",))
     assert character is not None
     assert character.name == "Albedo"
     assert character.attribute("Element") == "Geo"
-    assert character.image_url.endswith("/characters/albedo/card")
-    assert "Kreideprinz" in client.format_context(character) or "Geo" in client.format_context(character)
+    assert character.image_url.endswith("/UI_Gacha_AvatarImg_Albedo.png")
     assert weapon is not None
     assert weapon.name == "Skyward Blade"
     assert weapon.kind == "weapon"
+    assert weapon.image_url.endswith("/UI_EquipIcon_Sword_Dvalin.png")
 
 
 @pytest.mark.asyncio
@@ -169,24 +363,27 @@ async def test_genshin_entry_cache_avoids_second_network_call() -> None:
             calls.append(url)
             return _ScriptedResponse(url, self.responses)
 
+        def head(self, url: str, allow_redirects: bool = True):
+            calls.append(f"HEAD:{url}")
+            return _ScriptedHead(url, self.heads)
+
     _CountingSession.responses = {
-        "/characters/albedo?lang=en": (
-            200,
-            {
-                "name": "Albedo",
-                "vision": "Geo",
-                "weapon": "Sword",
-                "description": "Chief Alchemist.",
-            },
-        ),
+            "/avatar/10000038": (200, _detail({**_ALBEDO_ROW, "fetter": {"title": "Kreideprinz"}})),
     }
-    client = GenshinDevClient(base_url="https://genshin.test")
+    _CountingSession.heads = {}
+    client = GenshinCatalogClient(base_url="https://yatta.test/api/v2/en")
     with patch("yuko.integrations.genshin.aiohttp.ClientSession", _CountingSession):
-        first = await client.get("characters", "albedo")
-        second = await client.get("characters", "albedo")
+        first = await client.get("characters", "10000038")
+        second = await client.get("characters", "10000038")
     assert first is not None and second is not None
     assert first.name == second.name == "Albedo"
-    assert len(calls) == 1
+    assert sum(1 for url in calls if url.endswith("/avatar/10000038")) == 1
+
+
+@pytest.mark.asyncio
+async def test_fallback_empty_providers_raises() -> None:
+    with pytest.raises(ValueError):
+        FallbackFranchiseCatalog(())
 
 
 @pytest.mark.asyncio

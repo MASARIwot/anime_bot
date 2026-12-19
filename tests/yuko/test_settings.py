@@ -77,18 +77,18 @@ def test_sqlite_url_is_rejected() -> None:
 def test_franchise_and_anilist_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     _base_env(monkeypatch)
     monkeypatch.delenv("GENSHIN_API_BASE", raising=False)
-    monkeypatch.delenv("GSI_FLY_API_BASE", raising=False)
+    monkeypatch.delenv("GENSHIN_ASSET_BASE", raising=False)
     monkeypatch.delenv("ANILIST_API_URL", raising=False)
     config = ConfigLoader.from_environment(_env_file=None)
-    assert config.genshin_api_base == "https://genshin.jmp.blue"
-    assert config.gsi_fly_api_base == "https://gsi.fly.dev"
+    assert config.genshin_api_base == "https://gi.yatta.moe/api/v2/en"
+    assert config.genshin_asset_base == "https://gi.yatta.moe/assets/UI"
     assert config.anilist_api_url == "https://graphql.anilist.co"
-    monkeypatch.setenv("GENSHIN_API_BASE", "https://genshin.example/")
-    monkeypatch.setenv("GSI_FLY_API_BASE", "https://gsi.example/")
+    monkeypatch.setenv("GENSHIN_API_BASE", "https://genshin.example/api/")
+    monkeypatch.setenv("GENSHIN_ASSET_BASE", "https://cdn.example/ui/")
     monkeypatch.setenv("ANILIST_API_URL", "https://anilist.example/graphql/")
     config = ConfigLoader.from_environment(_env_file=None)
-    assert config.genshin_api_base == "https://genshin.example"
-    assert config.gsi_fly_api_base == "https://gsi.example"
+    assert config.genshin_api_base == "https://genshin.example/api"
+    assert config.genshin_asset_base == "https://cdn.example/ui"
     assert config.anilist_api_url == "https://anilist.example/graphql"
 
 

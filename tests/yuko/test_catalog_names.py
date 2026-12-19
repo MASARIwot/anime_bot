@@ -13,9 +13,8 @@ from yuko.integrations.catalog_names import (
     title_case_latin,
     transliterate_cyrillic,
 )
-from yuko.integrations.franchise import FallbackFranchiseCatalog, slugify_entity
-from yuko.integrations.genshin import GenshinDevClient
-from yuko.integrations.gsi_fly import GsiFlyClient
+from yuko.integrations.franchise import slugify_entity
+from yuko.integrations.genshin import GenshinCatalogClient
 
 
 def test_normalize_and_title_case() -> None:
@@ -64,6 +63,7 @@ def test_custom_resolver_aliases_only() -> None:
 
 class _ScriptedSession:
     responses: dict[str, tuple[int, object]] = {}
+    heads: dict[str, tuple[int, dict[str, str]]] = {}
 
     def __init__(self, *args, **kwargs) -> None:
         pass
@@ -76,6 +76,9 @@ class _ScriptedSession:
 
     def get(self, url: str):
         return _ScriptedResponse(url, self.responses)
+
+    def head(self, url: str, allow_redirects: bool = True):
+        return _ScriptedHead(url, self.heads)
 
 
 class _ScriptedResponse:
@@ -103,156 +106,128 @@ class _ScriptedResponse:
         return {"error": "not found"}
 
 
+class _ScriptedHead:
+    def __init__(self, url: str, heads: dict[str, tuple[int, dict[str, str]]]) -> None:
+        self._url = url
+        self._heads = heads
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    @property
+    def status(self) -> int:
+        return 200 if self._url.endswith(".png") else 404
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return {"Content-Type": "image/png", "Content-Length": "1200"}
+
+
+def _index(*rows: dict) -> dict:
+    return {"response": 200, "data": {"items": {str(row["id"]): row for row in rows}}}
+
+
 @pytest.mark.asyncio
-async def test_gsi_fly_search_cyrillic_albedo() -> None:
-    _ScriptedSession.responses = {
-        "/characters/search?name=Albedo": (
-            200,
-            {
-                "page": 1,
-                "results": [{"id": 29, "name": "Albedo", "vision": "Geo", "weapon": "Sword"}],
-                "total_results": 1,
-            },
-        ),
-        "/characters/29/media": (200, {"result": {}}),
-        "/characters/29": (
-            200,
-            {
-                "result": {
-                    "id": 29,
-                    "name": "Albedo",
-                    "vision": "Geo",
-                    "weapon": "Sword",
-                    "rarity": "5_star",
-                    "title": ["Kreideprinz"],
-                    "region": ["Mondstadt"],
-                }
-            },
-        ),
+async def test_genshin_search_cyrillic_albedo() -> None:
+    albedo = {
+        "id": 10000038,
+        "name": "Albedo",
+        "element": "Rock",
+        "weaponType": "WEAPON_SWORD_ONE_HAND",
+        "region": "MONDSTADT",
+        "rank": 5,
+        "icon": "UI_AvatarIcon_Albedo",
     }
-    client = GsiFlyClient(base_url="https://gsi.test")
-    with patch("yuko.integrations.gsi_fly.aiohttp.ClientSession", _ScriptedSession):
+    _ScriptedSession.responses = {
+            "/avatar/10000038": (
+                200,
+                {
+                    "response": 200,
+                    "data": {**albedo, "fetter": {"title": "Kreideprinz", "detail": "Chief Alchemist."}},
+                },
+            ),
+        "/avatar": (200, _index(albedo)),
+    }
+    client = GenshinCatalogClient(
+        base_url="https://yatta.test/api/v2/en",
+        asset_base="https://yatta.test/assets/UI",
+    )
+    with patch("yuko.integrations.genshin.aiohttp.ClientSession", _ScriptedSession):
         entry = await client.search("Альбедо")
     assert entry is not None
     assert entry.name == "Albedo"
-    assert entry.entity_id == "29"
+    assert entry.entity_id == "10000038"
     assert entry.attribute("Element") == "Geo"
 
 
 @pytest.mark.asyncio
-async def test_gsi_fly_search_cyrillic_hu_tao() -> None:
-    _ScriptedSession.responses = {
-        "/characters/search?name=Hu%20Tao": (
-            200,
-            {
-                "page": 1,
-                "results": [{"id": 30, "name": "Hu Tao", "vision": "Pyro", "weapon": "Polearm"}],
-                "total_results": 1,
-            },
-        ),
-        "/characters/30/media": (200, {"result": {}}),
-        "/characters/30": (
-            200,
-            {
-                "result": {
-                    "id": 30,
-                    "name": "Hu Tao",
-                    "vision": "Pyro",
-                    "weapon": "Polearm",
-                    "rarity": "5_star",
-                    "title": ["Fragrance in Thaw"],
-                    "region": ["Liyue"],
-                }
-            },
-        ),
+async def test_genshin_search_cyrillic_hu_tao() -> None:
+    hutao = {
+        "id": 10000046,
+        "name": "Hu Tao",
+        "element": "Fire",
+        "weaponType": "WEAPON_POLE",
+        "region": "LIYUE",
+        "rank": 5,
+        "icon": "UI_AvatarIcon_Hutao",
     }
-    client = GsiFlyClient(base_url="https://gsi.test")
-    with patch("yuko.integrations.gsi_fly.aiohttp.ClientSession", _ScriptedSession):
+    _ScriptedSession.responses = {
+            "/avatar/10000046": (
+                200,
+                {
+                    "response": 200,
+                    "data": {**hutao, "fetter": {"title": "Fragrance in Thaw"}},
+                },
+            ),
+        "/avatar": (200, _index(hutao)),
+    }
+    client = GenshinCatalogClient(
+        base_url="https://yatta.test/api/v2/en",
+        asset_base="https://yatta.test/assets/UI",
+    )
+    with patch("yuko.integrations.genshin.aiohttp.ClientSession", _ScriptedSession):
         entry = await client.search("Ху Тао")
     assert entry is not None
     assert entry.name == "Hu Tao"
-    assert entry.entity_id == "30"
+    assert entry.entity_id == "10000046"
 
 
 @pytest.mark.asyncio
-async def test_genshin_dev_search_cyrillic_albedo() -> None:
+async def test_genshin_search_cyrillic_raiden_and_furina() -> None:
+    raiden = {
+        "id": 10000052,
+        "name": "Raiden Shogun",
+        "element": "Electric",
+        "weaponType": "WEAPON_POLE",
+        "region": "INAZUMA",
+        "rank": 5,
+        "icon": "UI_AvatarIcon_Shougun",
+    }
+    furina = {
+        "id": 10000089,
+        "name": "Furina",
+        "element": "Water",
+        "weaponType": "WEAPON_SWORD_ONE_HAND",
+        "region": "FONTAINE",
+        "rank": 5,
+        "icon": "UI_AvatarIcon_Furina",
+    }
     _ScriptedSession.responses = {
-        "/characters/albedo?lang=en": (
-            200,
-            {
-                "name": "Albedo",
-                "title": "Kreideprinz",
-                "vision": "Geo",
-                "weapon": "Sword",
-                "nation": "Mondstadt",
-                "rarity": 5,
-                "description": "Chief Alchemist.",
-            },
-        ),
+            "/avatar/10000052": (200, {"response": 200, "data": {**raiden, "fetter": {"title": "Plane of Euthymia"}}}),
+            "/avatar/10000089": (200, {"response": 200, "data": {**furina, "fetter": {"title": "Endless Solo of Solitude"}}}),
+        "/avatar": (200, _index(raiden, furina)),
     }
-    client = GenshinDevClient(base_url="https://genshin.test")
-    with patch("yuko.integrations.genshin.aiohttp.ClientSession", _ScriptedSession):
-        entry = await client.search("альбедо")
-    assert entry is not None
-    assert entry.name == "Albedo"
-    assert entry.entity_id == "albedo"
-
-
-@pytest.mark.asyncio
-async def test_fallback_chain_cyrillic_hits_gsi_first() -> None:
-    calls: list[str] = []
-
-    class _RoutedSession(_ScriptedSession):
-        gsi_responses: dict[str, tuple[int, object]] = {}
-        genshin_responses: dict[str, tuple[int, object]] = {}
-
-        def get(self, url: str):
-            if "gsi.test" in url:
-                calls.append(f"gsi:{url}")
-                return _ScriptedResponse(url, self.gsi_responses)
-            calls.append(f"genshin:{url}")
-            return _ScriptedResponse(url, self.genshin_responses)
-
-    _RoutedSession.gsi_responses = {
-        "/characters/search?name=Albedo": (
-            200,
-            {
-                "page": 1,
-                "results": [{"id": 29, "name": "Albedo", "vision": "Geo", "weapon": "Sword"}],
-                "total_results": 1,
-            },
-        ),
-        "/characters/29/media": (200, {"result": {}}),
-        "/characters/29": (
-            200,
-            {
-                "result": {
-                    "id": 29,
-                    "name": "Albedo",
-                    "vision": "Geo",
-                    "weapon": "Sword",
-                    "rarity": "5_star",
-                    "region": ["Mondstadt"],
-                }
-            },
-        ),
-    }
-    _RoutedSession.genshin_responses = {
-        "/characters/albedo?lang=en": (
-            200,
-            {"name": "Albedo", "vision": "Geo", "weapon": "Sword", "description": "should not win"},
-        ),
-    }
-    chain = FallbackFranchiseCatalog(
-        (
-            GsiFlyClient(base_url="https://gsi.test"),
-            GenshinDevClient(base_url="https://genshin.test"),
-        )
+    client = GenshinCatalogClient(
+        base_url="https://yatta.test/api/v2/en",
+        asset_base="https://yatta.test/assets/UI",
     )
-    with patch("aiohttp.ClientSession", _RoutedSession):
-        hit = await chain.search("Альбедо")
-    assert hit is not None
-    assert hit.name == "Albedo"
-    assert hit.entity_id == "29"
-    assert any("name=Albedo" in c for c in calls)
-    assert not any(c.startswith("genshin:") for c in calls)
+    with patch("yuko.integrations.genshin.aiohttp.ClientSession", _ScriptedSession):
+        raiden_hit = await client.search("Райден")
+        furina_hit = await client.search("Фуріна")
+    assert raiden_hit is not None
+    assert raiden_hit.name == "Raiden Shogun"
+    assert furina_hit is not None
+    assert furina_hit.name == "Furina"

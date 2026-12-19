@@ -1030,7 +1030,7 @@ class TurnService:
             if poster_title
             else None
         )
-        # Franchise catalog media (Genshin gsi/genshin.dev) — same Telegram send_photo path.
+        # Franchise catalog media (Genshin) — same Telegram send_photo path.
         if not poster_url:
             franchise_title, franchise_url = resolve_franchise_poster(
                 state.text, state.franchise_hit
@@ -1092,7 +1092,7 @@ class TurnService:
         """Route poster/photo asks toward lookup that can attach media (not shopping links).
 
         Prefer entity_lookup (franchise → anime → web) when catalogs are wired so Genshin
-        character photos attach from gsi media; plain anime_search when no catalogs.
+        character photos attach from catalog media; plain anime_search when no catalogs.
         Never clobber an existing entity_lookup / game_search intent.
         """
         if not wants_poster_ask(state.text):
