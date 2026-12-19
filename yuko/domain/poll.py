@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from yuko.domain.view import Screen
@@ -10,6 +11,11 @@ QUESTION_MAX = 300
 OPTION_MAX = 100
 OPTION_MIN = 2
 OPTION_LIMIT = 6
+
+_QUESTION_PREFIX = re.compile(
+    r"^(?:питання|question)\s*[:\-–]\s*",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,7 +71,8 @@ def normalize_draft(
     *,
     language: str = "uk",
 ) -> PollDraft | None:
-    cleaned_question = " ".join((question or "").split()).strip()[:QUESTION_MAX]
+    cleaned_question = " ".join((question or "").split()).strip()
+    cleaned_question = _QUESTION_PREFIX.sub("", cleaned_question, count=1).strip()[:QUESTION_MAX]
     seen: set[str] = set()
     cleaned_options: list[str] = []
     for raw in options:
