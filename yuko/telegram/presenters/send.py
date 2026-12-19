@@ -394,7 +394,7 @@ async def _send_poster(
         image_url = (anime or {}).get("image_url")
     if not anime or not image_url:
         return False
-    title = anime.get("title") or result.poster_title or ""
+    title = (result.poster_caption or "").strip() or anime.get("title") or result.poster_title or ""
     score = anime.get("score")
     caption_bits = [str(title)]
     if score not in (None, "", "N/A"):

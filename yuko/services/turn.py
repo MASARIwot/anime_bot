@@ -19,6 +19,7 @@ from yuko.domain.turn import OutgoingMessage, ReplyDraft, TurnRequest, TurnResul
 from yuko.domain.view import ConfirmationPrompt, Screen
 from yuko.i18n import catalog
 from yuko.integrations.anime import AnimeLookup
+from yuko.integrations.catalog_names import default_cafe_display_names
 from yuko.integrations.franchise import (
     CatalogRegistry,
     ensure_franchise_image_note,
@@ -1056,6 +1057,7 @@ class TurnService:
             if poster_title
             else None
         )
+        poster_source: str | None = None
         # Franchise catalog media (Genshin) — same Telegram send_photo path.
         if not poster_url:
             franchise_title, franchise_url = resolve_franchise_poster(
@@ -1064,14 +1066,25 @@ class TurnService:
             if franchise_url:
                 poster_title = franchise_title
                 poster_url = franchise_url
+                franchise_id = getattr(state.franchise_hit, "franchise_id", None)
+                poster_source = str(franchise_id) if franchise_id else None
         if not poster_url:
             steam_title, steam_url = resolve_steam_poster(state.steam_hit)
             if steam_url:
                 poster_title = steam_title
                 poster_url = steam_url
+                poster_source = "steam"
+        poster_caption = None
+        if poster_title:
+            poster_caption = default_cafe_display_names().caption_name(
+                poster_title,
+                language=state.language,
+                source=poster_source,
+            )
         if looks_like_look_again(state.text) or draft.text in _ALREADY_SAID.values():
             poster_title = None
             poster_url = None
+            poster_caption = None
         kind = "fallback" if draft.text == catalog(state.language).FALLBACK else "reply"
         return self._result(
             state,
@@ -1080,6 +1093,7 @@ class TurnService:
             sticker_mood=mood,
             poster_title=poster_title,
             poster_url=poster_url,
+            poster_caption=poster_caption,
             screen=state.picker_screen,
         )
 

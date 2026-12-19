@@ -21,6 +21,7 @@ from yuko.integrations.steam import (
     looks_like_steam_ask,
     name_match_score,
     pick_store_item,
+    ua_store_price,
 )
 from yuko.repositories.users import PostgresUserRepository
 from yuko.services.entity_lookup import EntityLookupChain
@@ -271,6 +272,13 @@ def test_resolve_steam_poster_uses_header() -> None:
     assert resolve_steam_poster(None) == (None, None)
 
 
+def test_ua_store_price_writes_grn() -> None:
+    assert ua_store_price("128₴") == "128 грн"
+    assert ua_store_price("1 169₴") == "1 169 грн"
+    assert ua_store_price("128₴ (−75%, було 515₴)") == "128 грн (−75%, було 515 грн)"
+    assert ua_store_price("539 UAH") == "539 грн"
+
+
 @pytest.mark.asyncio
 async def test_steam_fail_fast_does_not_block_for_minutes() -> None:
     client = SteamStoreClient(
@@ -295,17 +303,23 @@ async def test_steam_search_hades_returns_facts_and_header() -> None:
     client = SteamStoreClient(base_url="https://store.example.test")
     with patch("yuko.integrations.steam.aiohttp.ClientSession", _ScriptedSession):
         game = await client.search("Hades", language="uk")
+        english = await client.search("Hades", language="en")
     assert game is not None
     assert game.app_id == 1145360
     assert game.name == "Hades"
-    assert "128₴" in game.price
+    assert game.price == "128 грн (−75%, було 515 грн)"
     assert game.platforms == ("Windows", "Mac")
     assert "Underworld" in game.summary
     assert game.image_url.endswith("header.jpg")
     block = client.format_context(game, as_of="December 2026", language="uk")
     assert "Живі дані Steam" in block
     assert "Ціна:" in block
+    assert "128 грн" in block
+    assert "UAH" not in block
     assert "header.jpg" in block
+    assert english is not None
+    assert "128₴" in english.price
+    assert "UAH" not in english.price
 
 
 @pytest.mark.asyncio
@@ -333,7 +347,7 @@ async def test_steam_search_ua_witcher_title() -> None:
     assert game is not None
     assert game.app_id == 292030
     assert "Відьмак 3" in game.name
-    assert game.price == "539₴"
+    assert game.price == "539 грн"
 
 
 @pytest.mark.asyncio
@@ -348,6 +362,7 @@ async def test_steam_search_ua_elden_ring_transliteration() -> None:
     assert game is not None
     assert game.name == "ELDEN RING"
     assert game.app_id == 1245620
+    assert game.price == "1 169 грн"
 
 
 @pytest.mark.asyncio
@@ -409,11 +424,45 @@ async def test_turn_ua_steam_search_injects_store_facts_and_header(sessions) -> 
     assert result.kind == "reply"
     assert steam.calls == ["Hades"]
     assert "Живі дані Steam" in reply.last_user_text
-    assert "128₴" in reply.last_user_text
+    assert "128 грн" in reply.last_user_text
     assert result.poster_url == steam.game.image_url
     assert result.poster_title == "Hades"
+    assert result.poster_caption == "Hades"
     assert anime.search_calls == []
     assert web.context_calls == []
+
+
+@pytest.mark.asyncio
+async def test_turn_ua_elden_ring_photo_caption_uses_cafe_name(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    elden = SteamGame(
+        app_id=1245620,
+        name="ELDEN RING",
+        price="1 169 грн",
+        platforms=("Windows",),
+        summary="A new fantasy action RPG.",
+        image_url="https://cdn.example.test/steam/apps/1245620/header.jpg",
+        source_url="https://store.steampowered.com/app/1245620",
+    )
+    steam = FakeSteam(elden, hits={"елден рінг": elden, "elden ring": elden})
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="steam_search", query="Елден Рінг"),
+        reply=FakeReply(ReplyDraft(text="Елден Рінг зараз у Steam.", language="uk")),
+        steam=steam,
+        anime=FakeAnime(),
+        web=FakeWeb(),
+    )
+    result = await turns.handle(
+        turn(chat_type="private", chat_id=7, text="Юко, розкажи про Елден Рінг у стімі")
+    )
+    assert result.kind == "reply"
+    assert steam.calls
+    assert result.poster_title == "ELDEN RING"
+    assert result.poster_caption == "Елден Рінг"
+    assert result.poster_url == steam.game.image_url
+    assert "1 169 грн" in (reply.last_user_text or "")
 
 
 @pytest.mark.asyncio
@@ -447,10 +496,11 @@ async def test_turn_ua_hades_tell_me_about_keeps_steam_price(sessions) -> None:
     assert result.kind == "reply"
     assert steam.calls == ["Hades"]
     assert "Живі дані Steam" in reply.last_user_text
-    assert "128₴" in reply.last_user_text
+    assert "128 грн" in reply.last_user_text
     assert "Hades Breaching Drill" not in reply.last_user_text
     assert result.poster_url == steam.game.image_url
     assert result.poster_title == "Hades"
+    assert result.poster_caption == "Hades"
     assert anime.search_calls == []
     assert web.context_calls == []
 
@@ -559,7 +609,7 @@ async def test_entity_chain_prefers_exact_steam_over_partial_franchise() -> None
     assert hit.source == "steam"
     assert hit.steam_game is not None
     assert hit.steam_game.name == "Hades"
-    assert "128₴" in hit.context
+    assert "128 грн" in hit.context
     assert steam.calls == ["Hades"]
     assert anime.search_calls == []
     assert web.context_calls == []
