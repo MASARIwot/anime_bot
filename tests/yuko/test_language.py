@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
+from aiogram.types import Chat, Message, User
 
 from yuko.domain.turn import TurnRequest
 from yuko.repositories.menu import PostgresMenuRepository
@@ -11,6 +14,7 @@ from yuko.services.commands import CommandService
 from yuko.services.language import choose_language, detect_language
 from yuko.services.privacy import PrivacyService
 from yuko.services.turn import normalize_ingest
+from yuko.telegram.handlers.commands import _language
 
 
 def test_language_follows_clear_conversation_then_preference() -> None:
@@ -31,7 +35,28 @@ def test_slash_commands_use_preferred_not_latin_detect() -> None:
     assert choose_language("/news@melvoice_bot", preferred=None, language_code=None) == "uk"
     assert choose_language("/language uk", preferred="uk") == "uk"
     assert choose_language("/help", preferred=None, language_code=None) == "uk"
+    # Private slash commands may still follow Telegram UI language when unset.
     assert choose_language("/help", preferred=None, language_code="en") == "en"
+    assert choose_language("/help", preferred=None, language_code="en", chat_type="private") == "en"
+    # Groups: unset preferred_language defaults UA, even if Telegram language_code=en.
+    assert (
+        choose_language(
+            "/news@melvoice_bot", preferred=None, language_code="en", chat_type="supergroup"
+        )
+        == "uk"
+    )
+    assert choose_language("/start", preferred=None, language_code="en", chat_type="group") == "uk"
+    assert choose_language("/idea", preferred=None, language_code="en", chat_type="supergroup") == "uk"
+    assert (
+        choose_language("/moderate", preferred=None, language_code="en", chat_type="supergroup")
+        == "uk"
+    )
+    # Explicit saved EN still wins in groups.
+    assert (
+        choose_language("/news@melvoice_bot", preferred="en", language_code="uk", chat_type="supergroup")
+        == "en"
+    )
+    assert choose_language("/start", preferred="uk", language_code="en", chat_type="supergroup") == "uk"
     # Free-form conversation still detects language over preference.
     assert choose_language("hello there, how are you today", preferred="uk") == "en"
 
@@ -70,3 +95,58 @@ async def test_command_language_for_respects_preferred_on_slash(sessions) -> Non
     await users.set_preferred_language(7, "en")
     assert await commands.language_for(7, "/tasks", "uk") == "en"
     assert await commands.language_for(7, "/news@melvoice_bot", "uk") == "en"
+
+
+@pytest.mark.asyncio
+async def test_group_slash_defaults_ua_when_preferred_unset(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="en")
+    commands = CommandService(
+        users=users,
+        privacy=PrivacyService(users),
+        menu=PostgresMenuRepository(sessions),
+        ops=PostgresOpsRepository(sessions),
+        moderation=PostgresModerationRepository(sessions),
+    )
+    # Live Café case: preferred unset, Telegram language_code=en.
+    assert await commands.language_for(7, "/news@melvoice_bot", "en", chat_type="supergroup") == "uk"
+    assert await commands.language_for(7, "/start", "en", chat_type="supergroup") == "uk"
+    assert await commands.language_for(7, "/idea mb55", "en", chat_type="group") == "uk"
+    assert await commands.language_for(7, "/moderate", "en", chat_type="supergroup") == "uk"
+    # DM still follows Telegram EN when the user has not saved a language.
+    assert await commands.language_for(7, "/help", "en", chat_type="private") == "en"
+    await users.set_preferred_language(7, "en")
+    assert await commands.language_for(7, "/news@melvoice_bot", "uk", chat_type="supergroup") == "en"
+    await users.set_preferred_language(7, "uk")
+    assert await commands.language_for(7, "/start", "en", chat_type="supergroup") == "uk"
+
+
+@pytest.mark.asyncio
+async def test_group_command_handler_passes_chat_type_for_ua_default(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="en")
+    commands = CommandService(
+        users=users,
+        privacy=PrivacyService(users),
+        menu=PostgresMenuRepository(sessions),
+        ops=PostgresOpsRepository(sessions),
+        moderation=PostgresModerationRepository(sessions),
+    )
+    cafe = Message(
+        message_id=10,
+        date=datetime(2026, 12, 19, 11, 53, 0),
+        chat=Chat(id=-5530821534, type="supergroup", title="Кафе"),
+        from_user=User(id=7, is_bot=False, first_name="Оля", language_code="en"),
+        text="/news@melvoice_bot",
+    )
+    assert await _language(commands, cafe) == "uk"
+    dm = Message(
+        message_id=11,
+        date=datetime(2026, 12, 19, 11, 53, 0),
+        chat=Chat(id=7, type="private"),
+        from_user=User(id=7, is_bot=False, first_name="Оля", language_code="en"),
+        text="/help",
+    )
+    assert await _language(commands, dm) == "en"
+    await users.set_preferred_language(7, "en")
+    assert await _language(commands, cafe) == "en"

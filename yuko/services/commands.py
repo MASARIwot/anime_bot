@@ -58,10 +58,22 @@ class CommandService:
             chat_id=chat_id, message_id=message_id, user_id=user_id, kind=kind
         )
 
-    async def language_for(self, user_id: int, text: str, language_code: str | None) -> str:
+    async def language_for(
+        self,
+        user_id: int,
+        text: str,
+        language_code: str | None,
+        *,
+        chat_type: str | None = None,
+    ) -> str:
         user = await self._users.get(user_id)
         preferred = user.preferred_language if user else None
-        return choose_language(text, preferred=preferred, language_code=language_code)
+        return choose_language(
+            text,
+            preferred=preferred,
+            language_code=language_code,
+            chat_type=chat_type,
+        )
 
     async def start(self, *, chat_type: str, language: str, payload: str | None) -> str:
         strings = catalog(language)

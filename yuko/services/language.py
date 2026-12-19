@@ -28,11 +28,16 @@ def _is_slash_command(text: str) -> bool:
     return (text or "").lstrip().startswith("/")
 
 
+def _is_group_chat(chat_type: str | None) -> bool:
+    return (chat_type or "").lower() in {"group", "supergroup"}
+
+
 def choose_language(
     text: str,
     *,
     preferred: str | None = None,
     language_code: str | None = None,
+    chat_type: str | None = None,
 ) -> str:
     # Slash commands like /tasks are Latin tokens; do not let them override UI language.
     detected = None if _is_slash_command(text) else detect_language(text)
@@ -40,6 +45,9 @@ def choose_language(
         return detected
     if preferred in {"uk", "en"}:
         return preferred
+    # Café groups are UA-first. Telegram UI language_code=en is not a saved EN choice.
+    if _is_slash_command(text) and _is_group_chat(chat_type):
+        return "uk"
     code = (language_code or "").lower()
     if code.startswith("en"):
         return "en"
