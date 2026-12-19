@@ -1,4 +1,4 @@
-"""Draft a native poll question and options from recent chat."""
+"""Draft a native poll question and options from the user's ask."""
 
 from __future__ import annotations
 
@@ -12,10 +12,18 @@ from yuko.domain.poll import PollDraft, normalize_draft
 from yuko.integrations.models import ModelClient, ModelRole
 
 _PROMPT = """\
-You draft a native Telegram poll from the recent café chat.
-Write the question and every option in Ukrainian unless the recent chat is clearly English.
-Use 2 to 6 short options taken from what people just discussed.
-Do not invent unrelated titles.
+You draft a native Telegram poll from the user's Ask.
+The Ask is the source of truth. Follow that request even when recent café chat
+talks about something else.
+Write the question and every option in Ukrainian unless the Ask is clearly English.
+Use 2 to 6 short options that answer the Ask.
+If the Ask names a topic, people, franchise, or question, draft that poll.
+Examples: Genshin Impact characters stay Genshin characters; Warhammer Primarchs
+stay Primarchs. Do not replace a named Ask with unrelated recent titles such as
+Frieren or Аптекарка.
+Use recent chat only when the Ask has no topic, for example a bare
+«зроби опитування» or «що дивимось сьогодні».
+Do not invent titles unrelated to the Ask.
 Keep the question under 300 characters and each option under 100 characters.
 If the user is correcting a draft, apply that correction.
 """
@@ -51,8 +59,8 @@ class PydanticPollDrafter:
     ) -> PollDraft | None:
         parts = [
             f"Language: {language}",
-            f"Recent chat:\n{context or '(empty)'}",
             f"Ask: {ask}",
+            f"Recent chat:\n{context or '(empty)'}",
         ]
         if current is not None:
             parts.append(f"Current question: {current.question}")
