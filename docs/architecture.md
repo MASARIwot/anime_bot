@@ -28,7 +28,7 @@ Do not delete `main.py`, `agent/`, `handlers/`, `services/`, `config.py`, or `pe
 - **Application services** (`yuko/services/`) own the turn pipeline, commands, watch jobs, reports, retention.
 - **SQLAlchemy 2 async + asyncpg + Alembic** — repositories in `yuko/repositories/`; migrations in `yuko/db/migrations/`.
 - **One injected config** — `yuko.settings.ConfigLoader` (built once at startup from env). No hardcoded admin/chat IDs in the rewrite.
-- **OpenAI** — default chat model `gpt-6-luna` (reasoning effort `none` for Telegram latency); classify/translate default `gpt-4o-mini`; embeddings `text-embedding-3-small`. Model names are settings.
+- **OpenAI** — default chat, classify, and translate model `gpt-6-luna` (reasoning effort `none` for Telegram latency and Chat Completions function calling); embeddings `text-embedding-3-small`. Model names are settings.
 - **Integrations** — Anime lookup (Jikan primary + AniList GraphQL fallback), franchise catalogs (Genshin via Project Amber `gi.yatta.moe`; Warhammer 40k via Wahapedia 11th-edition CSV; Honkai: Star Rail via Project Yatta `sr.yatta.moe`), Steam game lookup (`store.steampowered.com` storesearch + appdetails, no API key), Steam news (official per-app store RSS, no API key), DuckDuckGo (search), ffmpeg keyframes (video) under `yuko/integrations/`.
 - **Ambiguous-name tools** — for “tell me about X” / unclear entity (`entity_lookup`), `EntityLookupChain` tries an exact franchise catalog name, then Steam, then a weaker franchise token/substring hit, then anime → web, and stops on the first solid hit. Memory embeddings stay for user prefs/facts only (no catalog vector DB).
 

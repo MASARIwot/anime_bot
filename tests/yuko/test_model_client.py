@@ -38,19 +38,26 @@ def test_model_client_routes_roles_and_overrides(monkeypatch: pytest.MonkeyPatch
     settings = ConfigLoader.from_environment(_env_file=None)
     client = ModelClient(settings)
     assert client.model_name_for(ModelRole.CHAT) == "gpt-6-luna"
-    assert client.model_name_for(ModelRole.CLASSIFY) == "gpt-4o-mini"
-    assert client.model_name_for(ModelRole.TRANSLATE) == "gpt-4o-mini"
+    assert client.model_name_for(ModelRole.CLASSIFY) == "gpt-6-luna"
+    assert client.model_name_for(ModelRole.TRANSLATE) == "gpt-6-luna"
     assert client.model_name_for(ModelRole.EMBEDDING) == "text-embedding-3-small"
     assert client.model_name_for(ModelRole.CHAT, "gpt-4.1") == "gpt-4.1"
 
     chat = client.model_for(ModelRole.CHAT)
     classify = client.model_for(ModelRole.CLASSIFY)
+    translate = client.model_for(ModelRole.TRANSLATE)
     assert chat.model_name == "gpt-6-luna"
     assert chat.settings == CHAT_MODEL_SETTINGS
     assert chat.settings["openai_reasoning_effort"] == "none"
-    assert classify.model_name == "gpt-4o-mini"
-    assert classify.settings is None
+    assert classify.model_name == "gpt-6-luna"
+    assert classify.settings == CHAT_MODEL_SETTINGS
+    assert classify.settings["openai_reasoning_effort"] == "none"
+    assert translate.model_name == "gpt-6-luna"
+    assert translate.settings == CHAT_MODEL_SETTINGS
+    assert translate.settings["openai_reasoning_effort"] == "none"
     assert client.model_for(ModelRole.CHAT) is chat
+    assert classify is chat
+    assert translate is chat
     stronger = client.model_for(ModelRole.CHAT, "gpt-4.1")
     assert stronger.model_name == "gpt-4.1"
     assert stronger.settings == CHAT_MODEL_SETTINGS
