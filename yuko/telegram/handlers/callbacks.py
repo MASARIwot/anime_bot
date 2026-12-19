@@ -14,7 +14,16 @@ from yuko.telegram.context import BotIdentity, thread_id_of
 from yuko.telegram.handlers.staff import apply_staff_callback
 from yuko.telegram.presenters.escaping import prepared_text
 from yuko.telegram.presenters.keyboards import force_reply_for, markup_for
+from yuko.telegram.presenters.send import stored_message_id, try_ephemeral
+
 logger = logging.getLogger(__name__)
+
+
+def _ephemeral_message_id(message) -> int | None:
+    value = getattr(message, "ephemeral_message_id", None)
+    if value is None:
+        return None
+    return int(value)
 
 router = Router()
 
@@ -63,33 +72,56 @@ async def handle_callback(
     if outcome.edit is not None and query.message is not None:
         body = prepared_text(outcome.edit.text, already_html=outcome.edit.html)
         markup = markup_for(outcome.edit, bot_username=bot_identity.username)
-        edited_id = query.message.message_id
-        try:
-            if outcome.edit.rich is not None:
-                from yuko.telegram.presenters.rich import rich_message_for
-
-                edited = await query.message.edit_text(
-                    body, reply_markup=markup, rich_message=rich_message_for(outcome.edit.rich)
-                )
-            else:
-                edited = await query.message.edit_text(body, reply_markup=markup)
-            if edited is not None and getattr(edited, "message_id", None):
-                edited_id = edited.message_id
-        except Exception:
+        ephemeral_id = _ephemeral_message_id(query.message)
+        edited_id = ephemeral_id if ephemeral_id is not None else query.message.message_id
+        if ephemeral_id is not None:
+            edited_id = await _edit_ephemeral_screen(
+                bot,
+                query,
+                body=body,
+                markup=markup,
+                screen=outcome.edit,
+                ephemeral_id=ephemeral_id,
+            )
+        else:
             try:
-                answered = await query.message.answer(body, reply_markup=markup)
-                if answered is not None:
-                    edited_id = answered.message_id
+                if outcome.edit.rich is not None:
+                    from yuko.telegram.presenters.rich import rich_message_for
+
+                    edited = await query.message.edit_text(
+                        body, reply_markup=markup, rich_message=rich_message_for(outcome.edit.rich)
+                    )
+                else:
+                    edited = await query.message.edit_text(body, reply_markup=markup)
+                if edited is not None and getattr(edited, "message_id", None):
+                    edited_id = edited.message_id
             except Exception:
-                logger.warning("Callback edit failed")
+                try:
+                    answered = await query.message.answer(body, reply_markup=markup)
+                    if answered is not None:
+                        edited_id = answered.message_id
+                except Exception:
+                    logger.warning("Callback edit failed")
         reply_message_id = None
         if outcome.prompt is not None:
             try:
-                prompted = await query.message.answer(
-                    prepared_text(outcome.prompt.text, already_html=outcome.prompt.html),
-                    reply_markup=force_reply_for(outcome.prompt),
-                )
-                reply_message_id = prompted.message_id
+                if ephemeral_id is not None:
+                    prompted = await try_ephemeral(
+                        bot,
+                        chat_id=query.message.chat.id,
+                        user_id=query.from_user.id,
+                        text=prepared_text(outcome.prompt.text, already_html=outcome.prompt.html),
+                        markup=force_reply_for(outcome.prompt),
+                        thread_id=thread_id or None,
+                    )
+                    if prompted is not None:
+                        reply_message_id = stored_message_id(prompted)
+                else:
+                    prompted = await query.message.answer(
+                        prepared_text(outcome.prompt.text, already_html=outcome.prompt.html),
+                        reply_markup=force_reply_for(outcome.prompt),
+                    )
+                    reply_message_id = prompted.message_id
             except Exception:
                 logger.info("Watch force reply failed")
         if watch is not None and (outcome.prompt_ids or outcome.reply_prompt_id):
@@ -120,11 +152,61 @@ async def handle_callback(
             logger.info("Watch saved notice failed")
     if query.message is not None and (outcome.photo_url or outcome.photo_file_id or outcome.post is not None):
         await _post_detail(query, bot, outcome, ops)
+    source_ephemeral = query.message is not None and _ephemeral_message_id(query.message) is not None
     for copy in outcome.copies_to_delete:
         try:
-            await bot.delete_message(copy.chat_id, copy.message_id)
+            if source_ephemeral:
+                await bot.delete_ephemeral_message(
+                    copy.chat_id, query.from_user.id, copy.message_id
+                )
+            else:
+                await bot.delete_message(copy.chat_id, copy.message_id)
         except Exception:
             logger.info("Could not delete a stored Telegram copy")
+
+
+async def _edit_ephemeral_screen(
+    bot: Bot,
+    query: CallbackQuery,
+    *,
+    body: str,
+    markup,
+    screen,
+    ephemeral_id: int,
+) -> int:
+    """Keep a private group watch or /tasks screen visible only to the person."""
+    message = query.message
+    if message is None or query.from_user is None:
+        return ephemeral_id
+    kwargs: dict = {}
+    if screen.rich is not None:
+        from yuko.telegram.presenters.rich import rich_message_for
+
+        kwargs["rich_message"] = rich_message_for(screen.rich)
+    try:
+        await bot.edit_ephemeral_message_text(
+            chat_id=message.chat.id,
+            receiver_user_id=query.from_user.id,
+            ephemeral_message_id=ephemeral_id,
+            text=body,
+            reply_markup=markup,
+            **kwargs,
+        )
+        return ephemeral_id
+    except Exception:
+        logger.info("Ephemeral callback edit failed")
+    sent = await try_ephemeral(
+        bot,
+        chat_id=message.chat.id,
+        user_id=query.from_user.id,
+        text=body,
+        markup=markup,
+        thread_id=thread_id_of(message) or None,
+        document=screen.rich,
+    )
+    if sent is not None:
+        return stored_message_id(sent)
+    return ephemeral_id
 
 
 async def _post_detail(query: CallbackQuery, bot: Bot, outcome, ops: OpsRepository | None) -> None:

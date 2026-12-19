@@ -107,10 +107,22 @@ def _tokens(screen) -> list[tuple[str, str]]:
     return found
 
 
-async def _tap(callbacks: CallbackService, screen, verb: str, actor: int, chat_id: int):
+async def _tap(
+    callbacks: CallbackService,
+    screen,
+    verb: str,
+    actor: int,
+    chat_id: int,
+    language_code: str | None = None,
+):
     for token, found_verb in _tokens(screen):
         if found_verb == verb:
-            return await callbacks.handle(f"cb:{token}:{verb}", actor, chat_id=chat_id)
+            return await callbacks.handle(
+                f"cb:{token}:{verb}",
+                actor,
+                chat_id=chat_id,
+                language_code=language_code,
+            )
     raise AssertionError(f"no button for {verb}")
 
 
@@ -737,3 +749,191 @@ async def test_other_member_cannot_confirm_a_watch(sessions) -> None:
 
 def test_watch_task_type_is_available() -> None:
     assert WatchTask.__name__ == "WatchTask"
+
+
+def _callbacks(sessions, users, service) -> CallbackService:
+    pending = PostgresPendingActionRepository(sessions)
+    return CallbackService(
+        pending,
+        MemoryService(PostgresFactRepository(sessions), pending),
+        PrivacyService(users),
+        users,
+        watch=service,
+    )
+
+
+@pytest.mark.asyncio
+async def test_watch_callbacks_stay_ukrainian_when_telegram_language_is_en(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="en")
+    anime = FakeAnimeMany(
+        [
+            {"title": "Sousou no Frieren"},
+            {"title": "Frieren: Beyond Journey's End"},
+        ]
+    )
+    service, watches, _research, _sender = _service(sessions, anime=anime)
+    callbacks = _callbacks(sessions, users, service)
+    started = await service.start(
+        turn(
+            chat_type="supergroup",
+            chat_id=-5530821534,
+            user_id=7,
+            text="Юко, стеж за Frieren щотижня",
+            language_code="en",
+        ),
+        query="Frieren",
+        ambiguous=True,
+        language="uk",
+    )
+    assert started.watch_prompt is not None
+    assert "Назва неоднозначна" in started.watch_prompt.screen.text
+    picked = await _tap(
+        callbacks, started.watch_prompt.screen, "pick", 7, -5530821534, language_code="en"
+    )
+    assert picked.edit is not None
+    assert "Як часто перевіряти?" in picked.edit.text
+    assert "How often should I check?" not in picked.edit.text
+    weekly = await _tap(callbacks, picked.edit, "week", 7, -5530821534, language_code="en")
+    assert weekly.edit is not None
+    assert "Підтверди стеження." in weekly.edit.text
+    assert "Confirm this watch." not in weekly.edit.text
+    saved = await _tap(callbacks, weekly.edit, "yes", 7, -5530821534, language_code="en")
+    assert saved.edit is not None
+    assert "Стеження збережено." in saved.edit.text
+    assert "Watch saved." not in saved.edit.text
+    assert saved.toast == "Збережено"
+    task = (await watches.list_for_owner(7))[0]
+    assert task.status == "active"
+    screen = await service.tasks_screen(
+        user_id=7, chat_id=-5530821534, thread_id=0, language="uk"
+    )
+    paused = await _tap(callbacks, screen, "pause", 7, -5530821534, language_code="en")
+    assert paused.toast == "На паузі"
+    assert paused.edit is not None
+    assert "Твої завдання стеження" in paused.edit.text
+    asked = await _tap(callbacks, paused.edit, "ask", 7, -5530821534, language_code="en")
+    assert asked.edit is not None
+    assert "Скасувати стеження за" in asked.edit.text
+    assert "Cancel the watch" not in asked.edit.text
+
+
+@pytest.mark.asyncio
+async def test_watch_callbacks_use_saved_english(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="uk")
+    await users.set_preferred_language(7, "en")
+    service, _watches, _research, _sender = _service(sessions)
+    callbacks = _callbacks(sessions, users, service)
+    started = await service.start(
+        turn(chat_type="supergroup", chat_id=-100, user_id=7, text="watch Frieren weekly"),
+        query="Frieren",
+        ambiguous=False,
+        language="en",
+    )
+    weekly = await _tap(
+        callbacks, started.watch_prompt.screen, "week", 7, -100, language_code="uk"
+    )
+    assert weekly.edit is not None
+    assert "Confirm this watch." in weekly.edit.text
+    saved = await _tap(callbacks, weekly.edit, "yes", 7, -100, language_code="uk")
+    assert saved.edit is not None
+    assert "Watch saved." in saved.edit.text
+
+
+@pytest.mark.asyncio
+async def test_group_watch_reply_keeps_later_setup_private(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    service, watches, _research, _sender = _service(sessions)
+    started = await service.start(
+        turn(chat_type="supergroup", chat_id=-100, user_id=7, text="стеж за Frieren"),
+        query="Frieren",
+        ambiguous=False,
+        language="uk",
+    )
+    assert started.watch_prompt is not None
+    assert started.watch_prompt.private_in_group is True
+    task = (await watches.list_for_owner(7))[0]
+    pending = PostgresPendingActionRepository(sessions)
+    reply = await pending.add(
+        kind="watch_schedule",
+        chat_id=-100,
+        owner_user_id=7,
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        payload={"task_id": task.id, "language": "uk", "reply": True},
+        prompt_message_id=44,
+    )
+    answered = await service.handle_reply(
+        turn(
+            chat_type="supergroup",
+            chat_id=-100,
+            user_id=7,
+            text="щотижня",
+            reply_to_message_id=44,
+        ),
+        reply,
+        "uk",
+    )
+    assert answered.watch_prompt is not None
+    assert answered.watch_prompt.private_in_group is True
+    assert "Підтверди стеження." in answered.watch_prompt.screen.text
+
+
+@pytest.mark.asyncio
+async def test_stale_clarification_buttons_stop_after_subject_is_locked(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="en")
+    anime = FakeAnimeMany(
+        [
+            {"title": "Sousou no Frieren"},
+            {"title": "Frieren: Beyond Journey's End"},
+        ]
+    )
+    service, watches, _research, _sender = _service(sessions, anime=anime)
+    callbacks = _callbacks(sessions, users, service)
+    started = await service.start(
+        turn(
+            chat_type="supergroup",
+            chat_id=-100,
+            user_id=7,
+            text="Юко, стеж за Frieren",
+            language_code="en",
+        ),
+        query="Frieren",
+        ambiguous=True,
+        language="uk",
+    )
+    assert started.watch_prompt is not None
+    leftover = [
+        (token, verb)
+        for token, verb in _tokens(started.watch_prompt.screen)
+        if verb in {"pick", "type"}
+    ]
+    picked = await _tap(
+        callbacks, started.watch_prompt.screen, "pick", 7, -100, language_code="en"
+    )
+    assert picked.edit is not None
+    assert "Як часто перевіряти?" in picked.edit.text
+    task = (await watches.list_for_owner(7))[0]
+    locked = task.subject
+    assert task.status == "awaiting_schedule"
+    pending = PostgresPendingActionRepository(sessions)
+    for token, verb in leftover:
+        action = await pending.get(token)
+        assert action is not None
+        assert action.consumed_at is not None
+        stale = await callbacks.handle(
+            f"cb:{token}:{verb}", 7, chat_id=-100, language_code="en"
+        )
+        assert stale.alert is True
+        assert stale.edit is None
+        assert stale.prompt is None
+        assert "точну назву" not in (stale.toast or "")
+        assert "exact name" not in (stale.toast or "").lower()
+    stored = await watches.get(task.id)
+    assert stored is not None
+    assert stored.status == "awaiting_schedule"
+    assert stored.subject == locked
+    open_clarify = await pending.list_open_for_owner(7, kind="watch_candidate")
+    assert open_clarify == []

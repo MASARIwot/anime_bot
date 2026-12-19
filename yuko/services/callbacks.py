@@ -99,6 +99,12 @@ class CallbackService:
                     "poll_send",
                     "poll_fix",
                     "poll_cancel",
+                    "watch_candidate",
+                    "watch_schedule",
+                    "watch_confirm",
+                    "task_pause",
+                    "task_resume",
+                    "task_cancel",
                 },
             )
         strings = catalog(language)
