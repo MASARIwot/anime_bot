@@ -399,9 +399,11 @@ async def _send_poster(
     caption_bits = [str(title)]
     if score not in (None, "", "N/A"):
         caption_bits.append(str(score))
-    caption = prepared_text(" — ".join(caption_bits), already_html=False)
+    caption = prepared_text(" — ".join(caption_bits), already_html=False, autolink=False)
     if anime.get("trailer_url"):
-        caption += "\n" + prepared_text(str(anime["trailer_url"]), already_html=False)
+        caption += "\n" + prepared_text(
+            str(anime["trailer_url"]), already_html=False, autolink=False
+        )
     caption = caption[:1024]
     try:
         await bot.send_chat_action(message.chat.id, ChatAction.UPLOAD_PHOTO)

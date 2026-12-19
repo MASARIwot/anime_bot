@@ -151,3 +151,76 @@ def test_markdown_bold_inside_link_label() -> None:
     assert prepared_text("[**DxD**](https://example.com/)", already_html=False) == (
         '<a href="https://example.com/"><b>DxD</b></a>'
     )
+
+
+_FRIEREN_WIKI = "https://en.wikipedia.org/wiki/Frieren"
+_FRIEREN_MAL = "https://myanimelist.net/anime/52991/Sousou_no_Frieren"
+_FRIEREN_MANGADEX = (
+    "https://mangadex.org/title/b0b721ff-c388-4486-aa0f-c2b0bb321512/"
+    "sousou-no-frieren?order=asc"
+)
+
+
+def test_ua_frieren_source_bullets_become_telegram_anchors() -> None:
+    """HTML parse mode does not autolink bare URLs; café source lists must."""
+    raw = (
+        "Джерела про **Sousou no Frieren**:\n"
+        f"- {_FRIEREN_WIKI}\n"
+        f"- {_FRIEREN_MAL}\n"
+        f"- {_FRIEREN_MANGADEX}"
+    )
+    out = prepared_text(raw, already_html=False)
+    assert "<b>Sousou no Frieren</b>" in out
+    for url in (_FRIEREN_WIKI, _FRIEREN_MAL, _FRIEREN_MANGADEX):
+        assert f'<a href="{url}">{url}</a>' in out
+        assert f"- {url}" not in out
+    # The long MangaDex URL stays one href, so a visual wrap cannot split it.
+    mangadex_anchor = f'<a href="{_FRIEREN_MANGADEX}">{_FRIEREN_MANGADEX}</a>'
+    assert mangadex_anchor in out
+    assert "\n" not in mangadex_anchor
+
+
+def test_bare_url_query_ampersand_is_escaped_in_href_and_label() -> None:
+    raw = "Дивись https://example.com/a?x=1&y=2 будь ласка."
+    assert prepared_text(raw, already_html=False) == (
+        'Дивись <a href="https://example.com/a?x=1&amp;y=2">'
+        "https://example.com/a?x=1&amp;y=2</a> будь ласка."
+    )
+
+
+def test_bare_url_keeps_trailing_sentence_punct_outside_anchor() -> None:
+    raw = f"Читай {_FRIEREN_WIKI}."
+    assert prepared_text(raw, already_html=False) == (
+        f'Читай <a href="{_FRIEREN_WIKI}">{_FRIEREN_WIKI}</a>.'
+    )
+
+
+def test_underscore_inside_bare_url_is_not_italic() -> None:
+    raw = "https://example.com/foo_bar_baz"
+    assert prepared_text(raw, already_html=False) == (
+        '<a href="https://example.com/foo_bar_baz">https://example.com/foo_bar_baz</a>'
+    )
+
+
+def test_url_inside_code_and_markdown_link_stay_single_anchors() -> None:
+    assert prepared_text(f"`{_FRIEREN_WIKI}`", already_html=False) == (
+        f"<code>{_FRIEREN_WIKI}</code>"
+    )
+    assert prepared_text(f"[MAL]({_FRIEREN_MAL})", already_html=False) == (
+        f'<a href="{_FRIEREN_MAL}">MAL</a>'
+    )
+    already = f'<a href="{_FRIEREN_WIKI}">Вікі</a>'
+    assert prepared_text(already, already_html=False) == already
+
+
+def test_autolink_can_stay_off_for_photo_captions() -> None:
+    """Poster captions keep the previous plain trailer URL."""
+    trailer = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    assert prepared_text(trailer, already_html=False, autolink=False) == trailer
+
+
+def test_wikipedia_url_keeps_balanced_parentheses() -> None:
+    url = "https://en.wikipedia.org/wiki/Frieren_(character)"
+    assert prepared_text(f"({url})", already_html=False) == (
+        f'(<a href="{url}">{url}</a>)'
+    )
