@@ -19,6 +19,7 @@ intent is one of:
 - anime_search: asking about a specific anime; query is the English or romaji title
 - game_search: asking about a game franchise entity (character, unit, weapon, …) when the franchise is clear (e.g. Genshin Impact, Warhammer 40k, Honkai: Star Rail); query is the English entity name
 - steam_search: asking about a Steam / PC game title, price, platforms, or store page; query is the game name (English when you know it)
+- steam_news: asking for Steam news, what is new in games, or news about a named Steam game; query is the game name, or empty for the general Steam news board
 - entity_lookup: asking “tell me about X” / “розкажи про X” / “хто такий X” when it is unclear whether X is a game character, anime title, Steam game, or something else; query is the subject name
 - web_search: asking to search, find news, or get current info not about one anime title or game entity
 - watch_create: asking to watch, follow, or periodically check a subject later
@@ -36,6 +37,9 @@ Ukrainian examples:
 "розкажи про Hades у стімі" → steam_search, query Hades
 "скільки коштує Elden Ring в Steam?" → steam_search, query Elden Ring
 "що за гра Відьмак 3?" → steam_search, query The Witcher 3
+"новини Steam" → steam_news
+"що нового в іграх" → steam_news
+"новини Відьмак 3" → steam_news, query The Witcher 3
 "розкажи про Атаку Титанів" → anime_search, query Attack on Titan
 "скинь постер Frieren" → anime_search, query Frieren
 "покажи фото High School DxD" → anime_search, query High School DxD

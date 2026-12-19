@@ -32,6 +32,9 @@ DIRECTED_ASK_KEYWORDS = (
     "гугл",
     "пошукай",
     "новини",
+    "що нового",
+    "what's new",
+    "whats new",
 )
 
 # Kept for tests / callers that still import the old name.

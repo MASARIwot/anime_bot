@@ -14,6 +14,7 @@ from yuko.agents.deps import AgentDeps
 from yuko.agents.intent import IntentClassifier, IntentResult
 from yuko.agents.reply import ReplyGenerator
 from yuko.agents.vibe import VibeClassifier
+from yuko.domain.steam import SteamNewsAsk
 from yuko.domain.turn import OutgoingMessage, ReplyDraft, TurnRequest, TurnResult
 from yuko.domain.view import ConfirmationPrompt, Screen
 from yuko.i18n import catalog
@@ -55,6 +56,7 @@ from yuko.services.moderation import (
 from yuko.services.persona import PersonaBuilder
 from yuko.services.privacy import PrivacyService
 from yuko.services.recall import RecallService
+from yuko.services.steam_news import SteamNewsCaller, SteamNewsPickerService, steam_news_ask_from_text
 from yuko.services.stickers import StickerCatalog
 
 logger = logging.getLogger(__name__)
@@ -456,6 +458,8 @@ class TurnService:
         reply_clock: ReplyClock | None = None,
         locks: ChatTurnLock | None = None,
         picker: object | None = None,
+        steam_news: SteamNewsPickerService | None = None,
+        steam_news_tool: SteamNewsCaller | None = None,
         ops: object | None = None,
         watch: object | None = None,
         reports: object | None = None,
@@ -488,6 +492,8 @@ class TurnService:
         self._clock = reply_clock or ReplyClock()
         self._locks = locks or ChatTurnLock()
         self._picker = picker
+        self._steam_news = steam_news
+        self._steam_news_tool = steam_news_tool
         self._ops = ops
         self._watch = watch
         self._reports = reports
@@ -839,6 +845,9 @@ class TurnService:
             state.query = None
             if self._ops is not None:
                 await self._ops.publish(await self._ops.note_openai_error(exc))
+        steam_news = await self._maybe_steam_news_menu(state)
+        if steam_news is not None:
+            return steam_news
         if state.intent == "none" and any(word in state.text.lower() for word in WEB_FALLBACK):
             state.intent = "web_search"
             state.query = normalize_query(state.text) or state.text
@@ -927,6 +936,11 @@ class TurnService:
                         f"{poster_note}"
                     )
                     state.anime_context = state.tool_context
+            elif state.intent == "steam_news" and self._steam_news_tool is not None:
+                query = (state.query or "").strip() or None
+                state.tool_context = await self._steam_news_tool.as_text(
+                    query=query, language=state.language
+                )
             elif state.intent == "steam_search" and self._steam is not None:
                 await self._prefetch_steam(state, today=today)
             elif state.intent == "game_search":
@@ -1292,6 +1306,41 @@ class TurnService:
         state.tool_context = "\n\n".join(blocks)
         state.franchise_context = state.tool_context
 
+    async def _maybe_steam_news_menu(self, state: _TurnState) -> TurnResult | None:
+        """Show the Steam news board. Do not fall through to DuckDuckGo."""
+        if self._steam_news is None:
+            return None
+        ask = steam_news_ask_from_text(state.text)
+        if ask is None and state.intent == "steam_news":
+            needle = (state.query or "").strip() or None
+            ask = SteamNewsAsk(named=bool(needle), query=needle, steam_cued=True)
+        if ask is None:
+            return None
+        screen = await self._steam_news.screen_for_ask(
+            ask,
+            language=state.language,
+            chat_id=state.request.chat_id,
+            thread_id=state.request.thread_id,
+        )
+        if screen is None:
+            return None
+        state.intent = "steam_news"
+        self._clock.mark(state.request.chat_id)
+        if screen.text:
+            await self._messages.add(
+                chat_id=state.request.chat_id,
+                thread_id=state.request.thread_id,
+                user_id=state.request.user_id,
+                role="assistant",
+                content=plain_screen_text(screen.text),
+            )
+        return self._result(
+            state,
+            "reply",
+            (OutgoingMessage(text=screen.text, html=True),),
+            screen=screen,
+        )
+
     def _deps(self, state: _TurnState) -> AgentDeps:
         media: tuple[bytes, ...] = state.request.media_bytes_list
         if not media and state.request.media_bytes:
@@ -1303,7 +1352,13 @@ class TurnService:
             language=state.language,
             recalled_context=state.recalled_block,
             media=media,
+            steam_news=self._steam_news_tool,
         )
+
+
+def plain_screen_text(value: str) -> str:
+    text = re.sub(r"<[^>]+>", " ", value or "")
+    return " ".join(text.split()).strip()
 
 
 # Keep replace imported for callers that adjust requests in tests.

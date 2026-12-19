@@ -268,6 +268,114 @@ class FakeSteam:
         )
 
 
+class FakeSteamNewsSource:
+    """In-memory official Steam news. Tests never hit the store RSS."""
+
+    def __init__(
+        self,
+        feeds: dict[int, tuple] | None = None,
+        *,
+        empty: bool = False,
+        english_only: bool = False,
+    ) -> None:
+        from datetime import datetime, timezone
+
+        from yuko.domain.steam import SteamNewsItem
+
+        self.empty = empty
+        self.english_only = english_only
+        self.app_calls: list[tuple[int, str]] = []
+        self.seed_calls: list[str] = []
+        stamp = datetime(2026, 12, 15, 1, 6, 39, tzinfo=timezone.utc)
+        default_hades = (
+            SteamNewsItem(
+                app_id=1145360,
+                game_name="Hades",
+                title="See the Hades Art Exhibition!",
+                published_at=stamp,
+                date_label="15 December 2026",
+                blurb="Gallery Nucleus is showing Hades art.",
+                url="https://store.steampowered.com/news/app/1145360/view/1",
+            ),
+        )
+        default_witcher = (
+            SteamNewsItem(
+                app_id=292030,
+                game_name="Відьмак 3",
+                title="Патч 5.02 для «Відьмак 3» вже доступний!",
+                published_at=datetime(2026, 11, 26, 13, 5, 54, tzinfo=timezone.utc),
+                date_label="26 листопада 2026",
+                blurb="Оновлення вже доступне.",
+                url="https://store.steampowered.com/news/app/292030/view/2",
+            ),
+        )
+        self.feeds = feeds if feeds is not None else {1145360: default_hades, 292030: default_witcher}
+
+    async def news_for_app(
+        self,
+        app_id: int,
+        *,
+        language: str = "uk",
+        game_name: str = "",
+        limit: int = 5,
+    ):
+        from yuko.domain.steam import SteamNewsFeed, SteamNewsItem
+
+        self.app_calls.append((app_id, language))
+        if self.empty:
+            return SteamNewsFeed(items=(), language=language, app_id=app_id, game_name=game_name)
+        raw = self.feeds.get(app_id, ())
+        items = []
+        for item in raw[:limit]:
+            items.append(
+                SteamNewsItem(
+                    app_id=item.app_id,
+                    game_name=game_name or item.game_name,
+                    title=item.title,
+                    published_at=item.published_at,
+                    date_label=item.date_label,
+                    blurb=item.blurb,
+                    url=item.url,
+                )
+            )
+        packed = tuple(items)
+        english_only = self.english_only or (
+            language != "en" and packed and all("See the Hades" in item.title or item.title.isascii() for item in packed)
+        )
+        return SteamNewsFeed(
+            items=packed,
+            language=language,
+            app_id=app_id,
+            game_name=game_name,
+            english_only=bool(english_only and packed),
+        )
+
+    async def seed_board(self, *, language: str = "uk", limit: int = 5, seeds=None):
+        from yuko.domain.steam import STEAM_NEWS_SEEDS, SteamNewsFeed
+        from yuko.integrations.steam_news import merge_news_items
+
+        self.seed_calls.append(language)
+        chosen = seeds or STEAM_NEWS_SEEDS
+        groups = []
+        for seed in chosen:
+            feed = await self.news_for_app(
+                seed.app_id,
+                language=language,
+                game_name=seed.name_for(language),
+                limit=3,
+            )
+            groups.append(feed.items)
+        merged = merge_news_items(tuple(groups), limit=limit)
+        english_only = language != "en" and bool(merged) and all(
+            item.title.isascii() for item in merged
+        )
+        return SteamNewsFeed(
+            items=merged,
+            language=language,
+            english_only=english_only or self.english_only,
+        )
+
+
 class FakeWeb:
     def __init__(self, *, miss: bool = False) -> None:
         self.miss = miss

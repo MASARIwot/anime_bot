@@ -14,6 +14,7 @@ from yuko.integrations.anime import AnimeLookup
 from yuko.repositories.messages import MessageRepository
 from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.services.memory import callback_data
+from yuko.services.steam_news import SteamNewsPickerService
 
 PICK_TTL = timedelta(days=7)
 LONG_SYNOPSIS = 180
@@ -53,11 +54,13 @@ class AnimePickerService:
         anime: AnimeLookup,
         translator: Translator,
         messages: MessageRepository | None = None,
+        steam_news: SteamNewsPickerService | None = None,
     ) -> None:
         self._pending = pending
         self._anime = anime
         self._translator = translator
         self._messages = messages
+        self._steam_news = steam_news
 
     async def _nav_button(
         self,
@@ -107,16 +110,26 @@ class AnimePickerService:
     ) -> Screen:
         strings = catalog(language)
         shows = await self._anime.currently_airing(limit=limit)
+        steam_row: tuple[Button, ...] | None = None
+        if self._steam_news is not None:
+            steam_row = (
+                await self._steam_news.anime_board_button(
+                    chat_id=chat_id, thread_id=thread_id, language=language
+                ),
+            )
         if not shows:
-            return Screen(text=strings.NEWS_EMPTY, html=True)
-        rows = await self.buttons_for(shows, chat_id=chat_id, thread_id=thread_id, language=language)
+            rows = (steam_row,) if steam_row is not None else ()
+            return Screen(text=strings.NEWS_EMPTY, rows=rows, html=True)
+        rows = list(await self.buttons_for(shows, chat_id=chat_id, thread_id=thread_id, language=language))
+        if steam_row is not None:
+            rows.append(steam_row)
         items = tuple(
             f"{show.get('title') or '?'} — {show.get('score') if show.get('score') is not None else ''}".strip()
             for show in shows
         )
         return Screen(
             text=f"{strings.NEWS_TITLE}\n\n{strings.NEWS_PICK}",
-            rows=rows,
+            rows=tuple(rows),
             html=True,
             rich=RichDocument(
                 kind="anime",
