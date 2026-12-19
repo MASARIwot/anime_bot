@@ -1,4 +1,4 @@
-"""Flood and mention-tag → Support (MODERATION_CHAT_ID) Block/No (+ delete)."""
+"""Flood → Support automatically. Person-asked review uses /moderate or /report."""
 
 from __future__ import annotations
 
@@ -86,7 +86,8 @@ def test_flood_tracker_alerts_once_per_cooldown() -> None:
     assert hit.should_alert is True
 
 
-def test_is_moderation_tag_request_requires_reply_to_other_user() -> None:
+def test_ordinary_chat_does_not_auto_open_support() -> None:
+    """Name pings, replies, and tags stay café chat. Support is /report or /moderate."""
     assert (
         is_moderation_tag_request(
             turn(
@@ -96,7 +97,7 @@ def test_is_moderation_tag_request_requires_reply_to_other_user() -> None:
                 reply_to_user_id=8,
             )
         )
-        is True
+        is False
     )
     assert (
         is_moderation_tag_request(
@@ -104,32 +105,6 @@ def test_is_moderation_tag_request_requires_reply_to_other_user() -> None:
                 text="Юко, глянь",
                 reply_to_message_id=44,
                 reply_to_user_id=8,
-            )
-        )
-        is True
-    )
-    # Photo / identity asks stay on vision — not Support — unless clearly a report.
-    assert (
-        is_moderation_tag_request(
-            turn(
-                text="Юко це ти",
-                reply_to_message_id=44,
-                reply_to_user_id=8,
-                media_kind="photo",
-                media_bytes=b"img",
-                reply_text="[photo]",
-            )
-        )
-        is False
-    )
-    assert (
-        is_moderation_tag_request(
-            turn(
-                text="@yuko_bot глянь",
-                mentions=(Mention(username="yuko_bot"),),
-                reply_to_message_id=44,
-                reply_to_user_id=8,
-                reply_text="[photo] скрін",
             )
         )
         is False
@@ -145,22 +120,20 @@ def test_is_moderation_tag_request_requires_reply_to_other_user() -> None:
                 reply_text="[photo]",
             )
         )
-        is True
+        is False
     )
-    # Reply to the bot is ordinary conversation.
+    # Live café: bare «Юко» as a reply to the user's own poll correction.
     assert (
         is_moderation_tag_request(
             turn(
-                text="@yuko_bot привіт",
-                mentions=(Mention(username="yuko_bot"),),
-                reply_to_message_id=9,
-                reply_to_user_id=99,
-                bot_id=99,
+                text="Юко",
+                reply_to_message_id=77,
+                reply_to_user_id=7,
+                reply_text="Питання: Що дивимось сьогодні?\n1. Frieren\n2. Аптекарька",
             )
         )
         is False
     )
-    # Mention without reply is not a Support review.
     assert is_moderation_tag_request(turn(text="@yuko_bot", mentions=(Mention(username="yuko_bot"),))) is False
     assert is_moderation_tag_request(turn(text="просто чат", chat_type="private")) is False
 
@@ -403,7 +376,7 @@ def test_group_command_menu_includes_moderate() -> None:
 
 
 @pytest.mark.asyncio
-async def test_turn_mention_tag_opens_review_case(sessions, settings) -> None:
+async def test_turn_mention_tag_stays_cafe_chat(sessions, settings) -> None:
     chats = PostgresChatRepository(sessions)
     await chats.upsert(chat_id=-100, chat_type="supergroup", title="Кафе", bot_is_admin=True, can_delete_messages=True)
     users = PostgresUserRepository(sessions)
@@ -411,7 +384,9 @@ async def test_turn_mention_tag_opens_review_case(sessions, settings) -> None:
     await users.upsert(user_id=8, first_name="Ігор", username="ihor")
     triage = FakeTriage()
     reports = _reports(sessions, settings, triage)
-    turns, reply, _intent, _vibe = await build_turns(sessions, reply=FakeReply())
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions, reply=FakeReply(ReplyDraft(text="Дивлюсь, Ігор просто жартує ☕", language="uk"))
+    )
     turns._reports = reports
     result = await turns.handle(
         turn(
@@ -425,11 +400,48 @@ async def test_turn_mention_tag_opens_review_case(sessions, settings) -> None:
             reply_message_date=datetime.now(timezone.utc),
         )
     )
-    assert result.kind == "moderation_review"
-    assert result.staff_case is not None
-    assert result.messages and uk.REVIEW_ACK in result.messages[0].text
-    assert triage.calls == 1
-    assert reply.calls == 0
+    assert result.kind == "reply"
+    assert result.staff_case is None
+    assert triage.calls == 0
+    assert reply.calls == 1
+    assert uk.REVIEW_ACK not in (result.messages[0].text if result.messages else "")
+
+
+@pytest.mark.asyncio
+async def test_bare_yuko_reply_to_own_poll_correction_is_not_support(sessions, settings) -> None:
+    """Café 2026-12-19: «Юко» on the user's own poll draft must not page Support."""
+    chats = PostgresChatRepository(sessions)
+    await chats.upsert(
+        chat_id=-5530821534, chat_type="supergroup", title="Кафе", bot_is_admin=True, can_delete_messages=True
+    )
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=277742269, first_name="Oleksandr", language_code="uk")
+    triage = FakeTriage()
+    reports = _reports(sessions, settings, triage)
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions, reply=FakeReply(ReplyDraft(text="Так, я тут. Чернетка ще відкрита ☕", language="uk"))
+    )
+    turns._reports = reports
+    result = await turns.handle(
+        turn(
+            chat_id=-5530821534,
+            user_id=277742269,
+            display_name="Oleksandr",
+            text="Юко",
+            telegram_message_id=90,
+            reply_to_message_id=88,
+            reply_to_user_id=277742269,
+            reply_to_display_name="Oleksandr",
+            reply_text="Питання: Що дивимось сьогодні?\n1. Frieren\n2. Аптекарька",
+            reply_message_date=datetime.now(timezone.utc),
+        )
+    )
+    assert result.kind == "reply"
+    assert result.staff_case is None
+    assert triage.calls == 0
+    assert reply.calls == 1
+    assert result.messages
+    assert uk.REVIEW_ACK not in result.messages[0].text
 
 
 @pytest.mark.asyncio

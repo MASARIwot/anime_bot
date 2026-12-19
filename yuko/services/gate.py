@@ -43,8 +43,8 @@ DIRECTED_ASK_KEYWORDS = (
 # Kept for tests / callers that still import the old name.
 TRIGGER_KEYWORDS = DIRECTED_ASK_KEYWORDS
 
-# Tag-to-Support only when the reporter is clearly filing a report — not when they
-# ask about a photo ("це ти", "глянь") on reply_to / nearby media.
+# Hints that a person is asking for moderation help. Used by tests and copy;
+# Support itself opens only from /report or /moderate.
 CLEAR_REPORT_HINTS = (
     "спам",
     "spam",
@@ -154,23 +154,15 @@ def reply_has_visual_media(request: TurnRequest) -> bool:
 
 
 def is_moderation_tag_request(request: TurnRequest) -> bool:
-    """Reply to another person's message while tagging Yuko → Support review.
+    """Ordinary chat never auto-opens Support.
 
-    Replies to the bot itself stay ordinary conversation.
-    Photo/video asks (reply_to / prepared media) stay on the vision path unless
-    the user clearly reports (/moderate, spam, ban, …).
+    A bare name ping, a reply, or a poll correction is café conversation even
+    when the message quotes someone else. A person who wants staff review uses
+    ``/report`` or ``/moderate``. Flood, bots, and suspicious joins stay on
+    their own automatic detectors.
     """
-    if request.chat_type not in GROUP_TYPES:
-        return False
-    if request.reply_to_message_id is None or request.reply_to_user_id is None:
-        return False
-    if request.bot_id and request.reply_to_user_id == request.bot_id:
-        return False
-    if not addresses_bot(request):
-        return False
-    if reply_has_visual_media(request) and not looks_like_clear_report(request.text):
-        return False
-    return True
+    _ = request
+    return False
 
 
 def decide(

@@ -20,7 +20,14 @@ from yuko.services.ops import (
 from yuko.services.privacy import PrivacyService
 from yuko.services.reports import ReportService
 from yuko.settings import ConfigLoader
-from yuko.telegram.handlers.membership import on_my_chat_member
+from yuko.services.moderation import JOIN_BURST_THRESHOLD, JoinBurstTracker
+from yuko.telegram.context import BotIdentity
+from yuko.telegram.handlers.membership import (
+    on_chat_join_request,
+    on_chat_member,
+    on_my_chat_member,
+    on_new_chat_members,
+)
 from yuko.telegram.middleware import IdentityMiddleware
 
 
@@ -628,3 +635,127 @@ async def test_middleware_alarms_when_left_chat_receives_message(sessions, setti
     sent.clear()
     await middleware(handler, message, {"bot": RecordingBot()})
     assert sent == []
+
+
+def test_join_burst_alerts_once_and_dedupes_same_user() -> None:
+    tracker = JoinBurstTracker(threshold=3, window=timedelta(seconds=60), alert_cooldown=timedelta(minutes=10))
+    now = datetime(2026, 12, 19, 15, 41, 0, tzinfo=timezone.utc)
+    assert tracker.observe(-100, user_ids=(1,), now=now).should_alert is False
+    assert tracker.observe(-100, user_ids=(1,), now=now + timedelta(seconds=1)).should_alert is False
+    assert tracker.observe(-100, user_ids=(2,), now=now + timedelta(seconds=2)).should_alert is False
+    hit = tracker.observe(-100, user_ids=(3,), now=now + timedelta(seconds=3))
+    assert hit.should_alert is True
+    assert hit.count == 3
+    again = tracker.observe(-100, user_ids=(4,), now=now + timedelta(seconds=4))
+    assert again.should_alert is False
+    assert JOIN_BURST_THRESHOLD == 8
+
+
+@pytest.mark.asyncio
+async def test_foreign_bot_join_alarms_and_human_join_stays_quiet(sessions, settings) -> None:
+    from aiogram.types import Chat, Message, User
+
+    chats = PostgresChatRepository(sessions)
+    ops = OpsService(PostgresOpsRepository(sessions), settings, chats)
+    sent: list[tuple[int, str]] = []
+    declined: list[tuple[int, int]] = []
+
+    class RecordingBot:
+        async def send_message(self, chat_id, text, **kwargs):
+            sent.append((chat_id, text))
+            return None
+
+        async def decline_chat_join_request(self, chat_id, user_id):
+            declined.append((chat_id, user_id))
+            return True
+
+    identity = BotIdentity(id=99, username="yuko_bot")
+    human = Message(
+        message_id=11,
+        date=datetime(2026, 12, 19, 15, 41, 0),
+        chat=Chat(id=-5530821534, type="supergroup", title="Кафе"),
+        from_user=User(id=1, is_bot=False, first_name="Admin"),
+        new_chat_members=[User(id=7, is_bot=False, first_name="Оля")],
+    )
+    await on_new_chat_members(human, RecordingBot(), ops, identity)  # type: ignore[arg-type]
+    assert sent == []
+
+    bot_join = Message(
+        message_id=12,
+        date=datetime(2026, 12, 19, 15, 41, 5),
+        chat=Chat(id=-5530821534, type="supergroup", title="Кафе"),
+        from_user=User(id=1, is_bot=False, first_name="Admin"),
+        new_chat_members=[User(id=555, is_bot=True, first_name="SpamBot", username="spam_bot")],
+    )
+    await on_new_chat_members(bot_join, RecordingBot(), ops, identity)  # type: ignore[arg-type]
+    assert sent
+    assert sent[0][0] == settings.alarm_chat_id
+    assert "SpamBot" in sent[0][1]
+    assert "іншого бота" in sent[0][1]
+
+
+@pytest.mark.asyncio
+async def test_bot_join_request_is_declined_and_alarmed(sessions, settings) -> None:
+    from aiogram.types import Chat, ChatJoinRequest, User
+
+    chats = PostgresChatRepository(sessions)
+    ops = OpsService(PostgresOpsRepository(sessions), settings, chats)
+    sent: list[tuple[int, str]] = []
+    declined: list[tuple[int, int]] = []
+
+    class RecordingBot:
+        async def send_message(self, chat_id, text, **kwargs):
+            sent.append((chat_id, text))
+            return None
+
+        async def decline_chat_join_request(self, chat_id, user_id):
+            declined.append((chat_id, user_id))
+            return True
+
+    event = ChatJoinRequest(
+        chat=Chat(id=-800, type="supergroup", title="Кафе"),
+        from_user=User(id=777, is_bot=True, first_name="RaidBot"),
+        user_chat_id=777,
+        date=datetime(2026, 12, 19, 15, 42, 0),
+    )
+    await on_chat_join_request(event, RecordingBot(), ops, BotIdentity(id=99, username="yuko_bot"))  # type: ignore[arg-type]
+    assert declined == [(-800, 777)]
+    assert sent and sent[0][0] == settings.alarm_chat_id
+    assert "RaidBot" in sent[0][1]
+
+    sent.clear()
+    declined.clear()
+    human = ChatJoinRequest(
+        chat=Chat(id=-800, type="supergroup", title="Кафе"),
+        from_user=User(id=7, is_bot=False, first_name="Оля"),
+        user_chat_id=7,
+        date=datetime(2026, 12, 19, 15, 42, 1),
+    )
+    await on_chat_join_request(human, RecordingBot(), ops, BotIdentity(id=99, username="yuko_bot"))  # type: ignore[arg-type]
+    assert sent == []
+    assert declined == []
+
+
+@pytest.mark.asyncio
+async def test_chat_member_bot_join_alarms(sessions, settings) -> None:
+    from aiogram.types import Chat, ChatMemberLeft, ChatMemberMember, ChatMemberUpdated, User
+
+    chats = PostgresChatRepository(sessions)
+    ops = OpsService(PostgresOpsRepository(sessions), settings, chats)
+    sent: list[tuple[int, str]] = []
+
+    class RecordingBot:
+        async def send_message(self, chat_id, text, **kwargs):
+            sent.append((chat_id, text))
+            return None
+
+    event = ChatMemberUpdated(
+        chat=Chat(id=-801, type="supergroup", title="Кафе"),
+        from_user=User(id=1, is_bot=False, first_name="Admin"),
+        date=datetime(2026, 12, 19, 15, 43, 0),
+        old_chat_member=ChatMemberLeft(user=User(id=888, is_bot=True, first_name="OtherBot"), status="left"),
+        new_chat_member=ChatMemberMember(user=User(id=888, is_bot=True, first_name="OtherBot"), status="member"),
+    )
+    await on_chat_member(event, RecordingBot(), ops, BotIdentity(id=99, username="yuko_bot"))  # type: ignore[arg-type]
+    assert sent and "OtherBot" in sent[0][1]
+    assert sent[0][0] == settings.alarm_chat_id

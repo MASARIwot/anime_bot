@@ -82,14 +82,20 @@ Required env: `BOT_TOKEN`, `OPENAI_API_KEY`, `DATABASE_URL` (Compose-provided), 
 
 Alarm chat (`ALARM_CHAT_ID`) gets membership events (added/left/kicked/rights) and anomalous reappearance: a chat marked `left`/`kicked` that starts receiving messages again without a join update. Missing `chats` rows are bootstrapped silently on first message (cold DB is not a “bot detected” incident). Alarm text includes chat id, title, type, and a Telegram deep link (`t.me/c/…` for `-100…` chats, otherwise `tg://openmessage` with chat_id + message_id when known).
 
+Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`, admin `chat_member`, `chat_join_request`):
+- Another bot joining (`new_chat_members` or `chat_member`) → alarm. Yuko herself is skipped.
+- A bot `chat_join_request` → alarm, and decline when the bot has invite rights.
+- A burst of human joins (8 in 60s) → alarm. Ordinary one-off joins stay quiet.
+- A delivered message from another bot → ignored, alarm. Yuko does not chat with other bots.
+- `chat_member` needs the bot to be a group admin; service-message joins still cover the default case.
+
 ## Moderation → Support (`MODERATION_CHAT_ID`)
 
 - Hard blocklist hits (soft seed banter skipped) → public café nudge from `yuko/services/cafe_nudge.py` (varied copy; may lean on recent chat cues; sticker shy / warn-light / clown). Cooldown 30 minutes per user.
-- `/report` (reply) → triage + staff keyboard (dismiss / warn / keyword / delete).
-- `/moderate` (reply, and `/moderate@bot`) → same Support **Block / No** (+ **Delete**) path as flood/tag review after triage; anyone who can post may use it (same as tag-to-moderate). Needs a reply to a member's message, not the bot.
-- **Flood** (many messages in a short window, groups) → Support alert with deep link + quote, inline **Block / No** (+ **Delete** when rights allow). Block tries `banChatMember` and records a warn.
-- **Reply/tag Юко** on someone else's **text** → same Support Block/No (+ delete) path after triage; short ack in-chat. Replies to the bot stay ordinary conversation.
-- **Reply/tag on photo/video** (reply_to or nearby media) → ordinary **vision** path (`це ти` / `на фото ти` / `глянь`), not Support — unless `/moderate` or a clear report (spam / ban / скарг…). Explicit `/moderate` and `/report` still open Support.
+- `/report` (reply) → triage + staff keyboard (dismiss / warn / keyword / delete). This is the manual path when a person asks for help.
+- `/moderate` (reply, and `/moderate@bot`) → Support **Block / No** (+ **Delete**) after triage; anyone who can post may use it. Needs a reply to a member's message, not the bot.
+- **Flood** (many messages in a short window, groups) → automatic Support alert with deep link + quote, inline **Block / No** (+ **Delete** when rights allow). Block tries `banChatMember` and records a warn.
+- Ordinary café chat stays conversation: a bare «Юко», a reply, a poll correction, or a tag on someone else's text does **not** auto-forward to Support. Photo/video asks stay on the vision path. Staff review needs `/report` or `/moderate`.
 
 ## Live UX / ops debt (pointer)
 

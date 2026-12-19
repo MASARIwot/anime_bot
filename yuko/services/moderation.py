@@ -5,7 +5,8 @@ skipped so banter is not overwhelming; hard abuse / threats still nudge.
 Staff-added keywords always count for auto-nudge.
 
 Flood detection is process-local: many messages in a short window open a
-Support/moderation case (see ReportService.open_flood_case).
+Support/moderation case (see ReportService.open_flood_case). Join-burst
+detection is also process-local and alarms ops when many members join at once.
 """
 
 from __future__ import annotations
@@ -40,6 +41,11 @@ __all__ = (
     "FLOOD_WINDOW",
     "FloodHit",
     "FloodTracker",
+    "JOIN_BURST_ALERT_COOLDOWN",
+    "JOIN_BURST_THRESHOLD",
+    "JOIN_BURST_WINDOW",
+    "JoinBurstHit",
+    "JoinBurstTracker",
     "NUDGE_COOLDOWN",
     "NUDGE_STICKER_MOOD",
     "NudgeCooldown",
@@ -56,6 +62,10 @@ __all__ = (
 FLOOD_THRESHOLD = 5
 FLOOD_WINDOW = timedelta(seconds=10)
 FLOOD_ALERT_COOLDOWN = timedelta(minutes=5)
+# Raid-style joins: several new members in a short window.
+JOIN_BURST_THRESHOLD = 8
+JOIN_BURST_WINDOW = timedelta(seconds=60)
+JOIN_BURST_ALERT_COOLDOWN = timedelta(minutes=10)
 
 
 def _lemma(word: str) -> str:
@@ -210,3 +220,63 @@ class FloodTracker:
             flooding=flooding,
             should_alert=should_alert,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class JoinBurstHit:
+    """Outcome of observing newly joined members in one chat."""
+
+    count: int
+    should_alert: bool
+
+
+class JoinBurstTracker:
+    """Count recent joins per chat. Process-local, same shape as FloodTracker."""
+
+    def __init__(
+        self,
+        *,
+        threshold: int = JOIN_BURST_THRESHOLD,
+        window: timedelta = JOIN_BURST_WINDOW,
+        alert_cooldown: timedelta = JOIN_BURST_ALERT_COOLDOWN,
+    ) -> None:
+        self._threshold = max(2, int(threshold))
+        self._window = window
+        self._alert_cooldown = alert_cooldown
+        self._hits: dict[int, deque[tuple[datetime, int]]] = defaultdict(deque)
+        self._alerted_at: dict[int, datetime] = {}
+
+    def observe(
+        self,
+        chat_id: int,
+        joined: int = 1,
+        *,
+        user_ids: tuple[int, ...] = (),
+        now: datetime | None = None,
+    ) -> JoinBurstHit:
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        key = int(chat_id)
+        bucket = self._hits[key]
+        cutoff = current - self._window
+        while bucket and bucket[0][0] <= cutoff:
+            bucket.popleft()
+        seen = {user_id for _stamp, user_id in bucket if user_id}
+        newcomers = [int(user_id) for user_id in user_ids if int(user_id)]
+        if newcomers:
+            for user_id in newcomers:
+                if user_id in seen:
+                    continue
+                bucket.append((current, user_id))
+                seen.add(user_id)
+        else:
+            for index in range(max(0, int(joined))):
+                bucket.append((current, -(index + 1)))
+        count = len(bucket)
+        last_alert = self._alerted_at.get(key)
+        cooled = last_alert is None or current - last_alert >= self._alert_cooldown
+        should_alert = count >= self._threshold and cooled
+        if should_alert:
+            self._alerted_at[key] = current
+        return JoinBurstHit(count=count, should_alert=should_alert)

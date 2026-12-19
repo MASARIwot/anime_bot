@@ -48,6 +48,9 @@ _ALARM_LABELS = {
     "lost_delete_rights": "Yuko втратила право видаляти повідомлення",
     "detected": "повідомлення з чату, позначеного як покинутий, без події про вступ",
     "gone": "чат позначено як покинутий після помилки надсилання",
+    "foreign_bot": "до чату додано іншого бота",
+    "join_burst": "підозрілий сплеск вступів до чату",
+    "bot_join_request": "запит на вступ від бота",
 }
 
 
@@ -308,6 +311,39 @@ class OpsService:
             message_id=message_id,
         )
         text = f"<b>Подія в чаті</b>\n{location}\nПодія: {escape(label)}"
+        logger.info("Alarm %s for chat %s", kind, chat_id)
+        return OpsNotice(chat_id=self._config.alarm_chat_id, text=text)
+
+    async def suspicious_join(
+        self,
+        kind: str,
+        *,
+        chat_id: int,
+        title: str | None,
+        chat_type: str,
+        detail: str,
+        message_id: int | None = None,
+    ) -> OpsNotice | None:
+        """Alarm chat notice for a bot join, bot join request, or join burst."""
+        if kind not in {"foreign_bot", "join_burst", "bot_join_request"}:
+            return None
+        if chat_type not in {"group", "supergroup"}:
+            return None
+        if chat_id in self._operational_ids():
+            return None
+        if not await self._claim(f"alarm:{kind}", chat_id, detail or kind):
+            return None
+        label = _ALARM_LABELS[kind]
+        location = alarm_location_html(
+            chat_id=chat_id,
+            title=title,
+            chat_type=chat_type,
+            message_id=message_id,
+        )
+        extra = escape(detail) if detail else ""
+        text = f"<b>Подія в чаті</b>\n{location}\nПодія: {escape(label)}"
+        if extra:
+            text = f"{text}\nДеталі: {extra}"
         logger.info("Alarm %s for chat %s", kind, chat_id)
         return OpsNotice(chat_id=self._config.alarm_chat_id, text=text)
 

@@ -27,7 +27,8 @@ HELP_GROUP = (
     "<b>Group commands</b>\n\n"
     "/help, /menu, /news, /search, /report, /moderate, /privacy, /idea\n\n"
     "Personal commands, including /settings and /memory, are available in the direct chat.\n"
-    "Mention me, reply to my message, or say my name, and I will answer."
+    "Mention me, reply to my message, or say my name, and I will answer.\n"
+    "To send a message to Support, reply with /report or /moderate."
 )
 PRIVACY = (
     "<b>Privacy</b>\n\n"

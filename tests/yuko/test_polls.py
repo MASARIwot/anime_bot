@@ -117,6 +117,7 @@ async def test_correction_updates_the_draft(sessions) -> None:
     )
     assert corrected.kind == "poll"
     assert corrected.poll_prompt is not None
+    assert corrected.staff_case is None
     assert "Що беремо?" in corrected.poll_prompt.screen.text
     assert "лате" in corrected.poll_prompt.screen.text
     assert "какао" in corrected.poll_prompt.screen.text
