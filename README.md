@@ -74,6 +74,7 @@ Copy `.env.example` → `.env`. **Chat titles/names are free-form and ignored fo
 | `WARHAMMER40K_API_BASE` | Warhammer 40k catalog host (default `https://wahapedia.ru/wh40k11ed`; Wahapedia CSV export, no auth) |
 | `STARRAIL_API_BASE` | Honkai: Star Rail catalog host (default `https://sr.yatta.moe/api/v2/en`; Project Yatta, no auth) |
 | `STARRAIL_ASSET_BASE` | Star Rail character/light-cone image CDN (default `https://sr.yatta.moe/hsr/assets/UI`) |
+| `STEAM_STORE_BASE` | Steam store host for game lookup (default `https://store.steampowered.com`; public storesearch/appdetails, no API key) |
 | `ANILIST_API_URL` | AniList GraphQL endpoint used as Jikan fallback (default `https://graphql.anilist.co`) |
 
 `DATABASE_URL` is set by Compose to the in-stack Postgres. Set it yourself only for host-side rewrite runs, pytest, or the importer (example in `.env.example`).

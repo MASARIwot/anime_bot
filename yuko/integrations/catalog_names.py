@@ -648,3 +648,41 @@ STARRAIL_NAME_ALIASES: Final[dict[str, str]] = {
 
 def default_starrail_name_resolver() -> CatalogNameResolver:
     return CatalogNameResolver(STARRAIL_NAME_ALIASES)
+
+
+# Common UA (and mixed RU) café spellings → Steam English store titles.
+STEAM_NAME_ALIASES: Final[dict[str, str]] = {
+    "елден рінг": "Elden Ring",
+    "елден ринг": "Elden Ring",
+    "елденрінг": "Elden Ring",
+    "стардью веллі": "Stardew Valley",
+    "стардью валлі": "Stardew Valley",
+    "стардью": "Stardew Valley",
+    "стардьювеллі": "Stardew Valley",
+    "террарія": "Terraria",
+    "террария": "Terraria",
+    "терарія": "Terraria",
+    "кіберпанк": "Cyberpunk 2077",
+    "киберпанк": "Cyberpunk 2077",
+    "кіберпанк 2077": "Cyberpunk 2077",
+    "киберпанк 2077": "Cyberpunk 2077",
+    "відьмак 3": "The Witcher 3",
+    "ведьмак 3": "The Witcher 3",
+    "відьмак 3 дикий гін": "The Witcher 3",
+    "портал 2": "Portal 2",
+    "портал2": "Portal 2",
+    "дота 2": "Dota 2",
+    "дота2": "Dota 2",
+    "кс2": "Counter-Strike 2",
+    "кс 2": "Counter-Strike 2",
+    "cs2": "Counter-Strike 2",
+    "контр страйк 2": "Counter-Strike 2",
+    "каунтер страйк 2": "Counter-Strike 2",
+    "холлоу найт": "Hollow Knight",
+    "холлов найт": "Hollow Knight",
+    "хеллоу найт": "Hollow Knight",
+}
+
+
+def default_steam_name_resolver() -> CatalogNameResolver:
+    return CatalogNameResolver(STEAM_NAME_ALIASES)

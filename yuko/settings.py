@@ -92,6 +92,10 @@ class Settings(BaseSettings):
         alias="STARRAIL_ASSET_BASE",
     )
     anilist_api_url: str = Field(default="https://graphql.anilist.co", alias="ANILIST_API_URL")
+    steam_store_base: str = Field(
+        default="https://store.steampowered.com",
+        alias="STEAM_STORE_BASE",
+    )
 
     @field_validator("bot_token", "openai_api_key", mode="before")
     @classmethod
@@ -166,6 +170,13 @@ class Settings(BaseSettings):
     def _starrail_assets(cls, value: Any) -> str:
         if value is None or (isinstance(value, str) and not value.strip()):
             return "https://sr.yatta.moe/hsr/assets/UI"
+        return str(value).strip().rstrip("/")
+
+    @field_validator("steam_store_base", mode="before")
+    @classmethod
+    def _steam_store_base(cls, value: Any) -> str:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "https://store.steampowered.com"
         return str(value).strip().rstrip("/")
 
     @field_validator("anilist_api_url", mode="before")
@@ -316,3 +327,7 @@ class ConfigLoader:
     @property
     def anilist_api_url(self) -> str:
         return self._settings.anilist_api_url
+
+    @property
+    def steam_store_base(self) -> str:
+        return self._settings.steam_store_base

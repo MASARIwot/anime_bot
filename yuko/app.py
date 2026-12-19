@@ -24,6 +24,7 @@ from yuko.integrations.franchise import CatalogRegistry
 from yuko.integrations.genshin import GenshinCatalogClient
 from yuko.integrations.models import ModelClient
 from yuko.integrations.starrail import StarRailCatalogClient
+from yuko.integrations.steam import SteamStoreClient
 from yuko.integrations.warhammer40k import Warhammer40kCatalogClient
 from yuko.integrations.web_search import DuckDuckGoSearch
 from yuko.repositories.chats import PostgresChatRepository
@@ -77,6 +78,7 @@ class RewriteRuntime:
     sticker_cooldown: StickerCooldown
     anime: AnimeLookup
     catalogs: CatalogRegistry
+    steam: SteamStoreClient
     chats: PostgresChatRepository
     users: PostgresUserRepository
     identity: BotIdentity
@@ -137,6 +139,8 @@ async def build_runtime(
         asset_base=config.starrail_asset_base,
     )
     catalogs = CatalogRegistry((genshin, warhammer40k, starrail))
+    # One live public Steam host (store.steampowered.com). No API key; misses stay honest.
+    steam = SteamStoreClient(base_url=config.steam_store_base)
     web = DuckDuckGoSearch()
     watches = PostgresWatchTaskRepository(sessions)
     deletable = PostgresDeletableMessageRepository(sessions)
@@ -191,6 +195,7 @@ async def build_runtime(
         reply=PydanticReplyAgent(models),
         anime=anime,
         catalogs=catalogs,
+        steam=steam,
         web=web,
         embedder=_Embedder(models),
         picker=picker,
@@ -240,6 +245,7 @@ async def build_runtime(
         sticker_cooldown=StickerCooldown(),
         anime=anime,
         catalogs=catalogs,
+        steam=steam,
         chats=chats,
         users=users,
         identity=identity or BotIdentity(id=0, username=""),
@@ -267,6 +273,7 @@ def build_dispatcher(runtime: RewriteRuntime) -> Dispatcher:
     dispatcher["bot_identity"] = runtime.identity
     dispatcher["anime"] = runtime.anime
     dispatcher["catalogs"] = runtime.catalogs
+    dispatcher["steam"] = runtime.steam
     dispatcher["menu_board"] = runtime.menu_board
     dispatcher["picker"] = runtime.picker
     dispatcher["ops"] = runtime.ops
