@@ -12,7 +12,9 @@ from yuko.domain.turn import RememberCandidate, ReplyDraft
 from yuko.domain.view import ConfirmationPrompt
 from yuko.repositories.chats import PostgresChatRepository
 from yuko.repositories.deletable import PostgresDeletableMessageRepository
+from yuko.domain.gap import GapKind
 from yuko.repositories.facts import PostgresFactRepository
+from yuko.repositories.gaps import PostgresGapRepository
 from yuko.repositories.messages import PostgresMessageRepository
 from yuko.repositories.moderation import PostgresModerationRepository
 from yuko.repositories.ops import PostgresOpsRepository
@@ -51,6 +53,7 @@ def _privacy(sessions) -> PrivacyService:
         moderation=PostgresModerationRepository(sessions),
         chats=PostgresChatRepository(sessions),
         deletable=PostgresDeletableMessageRepository(sessions),
+        gaps=PostgresGapRepository(sessions),
     )
 
 
@@ -454,6 +457,9 @@ async def test_deletion_follows_accepted_rules(sessions) -> None:
     )
     await ops.add_feedback(user_id=7, chat_id=-100, body="моя ідея")
     await ops.add_feedback(user_id=8, chat_id=-100, body="чужа ідея")
+    gaps = PostgresGapRepository(sessions)
+    await gaps.add_signal(kind=GapKind.CATALOG_MISS, user_id=7, chat_id=-100)
+    await gaps.add_signal(kind=GapKind.CATALOG_MISS, user_id=8, chat_id=-100)
     report = await moderation.create_report(
         chat_id=-100,
         reporter_user_id=8,
@@ -499,6 +505,8 @@ async def test_deletion_follows_accepted_rules(sessions) -> None:
     async with sessions() as session:
         feedback = (await session.execute(text("SELECT user_id, body FROM feedback ORDER BY id"))).all()
         assert [(row[0], row[1]) for row in feedback] == [(8, "чужа ідея")]
+        gap_users = (await session.execute(text("SELECT user_id FROM gap_signals ORDER BY id"))).all()
+        assert [row[0] for row in gap_users] == [8]
         excerpt = await session.scalar(text("SELECT reported_excerpt FROM reports WHERE id = :id"), {"id": report.id})
         assert excerpt is None
         other_excerpt = await session.scalar(

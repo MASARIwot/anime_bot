@@ -15,6 +15,7 @@ from yuko.app import RewriteRuntime, build_dispatcher, build_runtime, make_bot, 
 from yuko.db.migrate import prepare_schema
 from yuko.db.pool import create_engine, create_session_factory, dispose_engine
 from yuko.integrations.models import ModelClient
+from yuko.domain.gap import FeedbackNote
 from yuko.services.ops import OpsNotice, OpsService
 from yuko.settings import ConfigLoader
 from yuko.telegram.context import BotIdentity
@@ -89,6 +90,11 @@ async def run() -> None:
             await send_notice(bot, notice)
 
         runtime.ops_service.set_sender(_send)
+
+        async def _send_gap(note: FeedbackNote) -> None:
+            await send_notice(bot, OpsNotice(chat_id=note.chat_id, text=note.text))
+
+        runtime.gaps.set_sender(_send_gap)
         runtime.watches.set_sender(TelegramWatchSender(bot))
         runtime.polls.set_client(TelegramPollClient(bot))
         bot.session.middleware(DepartureMiddleware(runtime.ops_service))

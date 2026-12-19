@@ -6,6 +6,7 @@ import logging
 from collections import defaultdict
 from dataclasses import dataclass
 
+from yuko.repositories.gaps import GapRepository
 from yuko.repositories.messages import MessageRepository
 from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.repositories.retention import PostgresRetentionRepository
@@ -19,6 +20,7 @@ SUMMARY_DAYS = 180
 REPORT_DAYS = 180
 WARN_DAYS = 180
 FEEDBACK_DAYS = 180
+GAP_SIGNAL_DAYS = 180
 WATCH_RUN_DAYS = 90
 BOT_SNIPPET_DAYS = 30
 OPS_EVENT_DAYS = 30
@@ -36,6 +38,7 @@ class RetentionResult:
     bot_messages: int = 0
     ops_events: int = 0
     pending_actions: int = 0
+    gap_signals: int = 0
 
 
 class RetentionService:
@@ -48,12 +51,14 @@ class RetentionService:
         pending: PendingActionRepository,
         retention: PostgresRetentionRepository,
         summary_service: SummaryService,
+        gaps: GapRepository | None = None,
     ) -> None:
         self._messages = messages
         self._summaries = summaries
         self._pending = pending
         self._retention = retention
         self._summary_service = summary_service
+        self._gaps = gaps
 
     async def run(self) -> RetentionResult:
         expired = await self._messages.older_than(days=RAW_MESSAGE_DAYS)
@@ -76,4 +81,7 @@ class RetentionService:
             bot_messages=await self._messages.delete_bot_messages_older_than(days=BOT_SNIPPET_DAYS),
             ops_events=await self._retention.delete_ops_events_older_than(days=OPS_EVENT_DAYS),
             pending_actions=await self._pending.delete_expired(grace_days=PENDING_GRACE_DAYS),
+            gap_signals=(
+                await self._gaps.delete_older_than(days=GAP_SIGNAL_DAYS) if self._gaps is not None else 0
+            ),
         )

@@ -12,6 +12,7 @@ from yuko.repositories.menu import MenuRepository
 from yuko.repositories.moderation import ModerationRepository
 from yuko.repositories.ops import OpsRepository
 from yuko.repositories.users import UserRepository
+from yuko.services.gap_notes import GapNoteService
 from yuko.services.language import choose_language
 from yuko.services.privacy import PrivacyService
 from yuko.settings import ConfigLoader
@@ -32,6 +33,7 @@ class CommandService:
         moderation_chat_id: int | None = None,
         privacy_service: PrivacyService | None = None,
         config: ConfigLoader | None = None,
+        gaps: GapNoteService | None = None,
     ) -> None:
         self._users = users
         self._privacy = privacy
@@ -52,6 +54,7 @@ class CommandService:
             self.feedback_chat_id = feedback_chat_id
             self.moderation_chat_id = moderation_chat_id
         self._privacy_service = privacy_service or privacy
+        self._gaps = gaps
 
     async def remember_staff_copy(self, *, chat_id: int, message_id: int, user_id: int, kind: str) -> None:
         await self._privacy_service.record_copy(
@@ -114,6 +117,11 @@ class CommandService:
         if not text:
             return strings.IDEA_PROMPT, None
         await self._ops.add_feedback(user_id=user_id, chat_id=chat_id, body=text)
+        if self._gaps is not None:
+            try:
+                await self._gaps.record_capability_ask(text, user_id=user_id, chat_id=chat_id)
+            except Exception:
+                pass
         return strings.IDEA_THANKS, text
 
     async def menu(self, language: str) -> str:

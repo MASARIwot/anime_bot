@@ -21,6 +21,7 @@ from yuko.integrations.steam import SteamLookup
 from yuko.integrations.steam_news import SteamNewsSource, parse_steam_news_ask
 from yuko.repositories.messages import MessageRepository
 from yuko.repositories.pending_actions import PendingActionRepository
+from yuko.services.gap_notes import GapNoteService
 from yuko.services.memory import callback_data
 from yuko.services.rich_docs import plain
 
@@ -162,10 +163,12 @@ class SteamNewsPickerService:
         pending: PendingActionRepository,
         tool: SteamNewsCaller,
         messages: MessageRepository | None = None,
+        gaps: GapNoteService | None = None,
     ) -> None:
         self._pending = pending
         self._tool = tool
         self._messages = messages
+        self._gaps = gaps
 
     async def anime_board_button(
         self,
@@ -196,11 +199,13 @@ class SteamNewsPickerService:
         language: str,
         chat_id: int,
         thread_id: int = 0,
+        user_id: int | None = None,
     ) -> Screen | None:
         if ask.named:
             feed = await self._tool.call(ask.query, language=language, limit=BOARD_LIMIT)
             if feed.missed and not ask.steam_cued:
                 return None
+            await self._note_feed(feed, language=language, user_id=user_id, chat_id=chat_id)
             return await self._board_screen(
                 feed,
                 language=language,
@@ -210,6 +215,7 @@ class SteamNewsPickerService:
                 query=ask.query,
             )
         feed = await self._tool.call(None, language=language, limit=BOARD_LIMIT)
+        await self._note_feed(feed, language=language, user_id=user_id, chat_id=chat_id)
         return await self._board_screen(
             feed,
             language=language,
@@ -226,6 +232,26 @@ class SteamNewsPickerService:
         )
         assert screen is not None
         return screen
+
+    async def _note_feed(
+        self,
+        feed: SteamNewsFeed,
+        *,
+        language: str,
+        user_id: int | None,
+        chat_id: int,
+    ) -> None:
+        if self._gaps is None or user_id is None:
+            return
+        try:
+            await self._gaps.record_steam_news(
+                feed,
+                language=language,
+                user_id=user_id,
+                chat_id=chat_id,
+            )
+        except Exception:
+            return
 
     async def open(
         self,

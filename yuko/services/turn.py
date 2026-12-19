@@ -14,7 +14,8 @@ from yuko.agents.deps import AgentDeps
 from yuko.agents.intent import IntentClassifier, IntentResult
 from yuko.agents.reply import ReplyGenerator
 from yuko.agents.vibe import VibeClassifier
-from yuko.domain.steam import SteamNewsAsk
+from yuko.domain.gap import GapKind
+from yuko.domain.steam import SteamNewsAsk, SteamNewsFeed
 from yuko.domain.turn import OutgoingMessage, ReplyDraft, TurnRequest, TurnResult
 from yuko.domain.view import ConfirmationPrompt, Screen
 from yuko.i18n import catalog
@@ -44,6 +45,7 @@ from yuko.services.entity_lookup import (
     extract_entity_query,
     looks_like_entity_ask,
 )
+from yuko.services.gap_notes import GapNoteService
 from yuko.services.gate import ReplyClock, decide
 from yuko.services.language import choose_language
 from yuko.services.memory import MemoryService
@@ -58,7 +60,12 @@ from yuko.services.persona import PersonaBuilder
 from yuko.services.privacy import PrivacyService
 from yuko.services.recall import RecallService
 from yuko.services.polls import PollService, looks_like_poll_ask
-from yuko.services.steam_news import SteamNewsCaller, SteamNewsPickerService, steam_news_ask_from_text
+from yuko.services.steam_news import (
+    SteamNewsCaller,
+    SteamNewsPickerService,
+    format_steam_news_context,
+    steam_news_ask_from_text,
+)
 from yuko.services.stickers import StickerCatalog
 
 logger = logging.getLogger(__name__)
@@ -466,6 +473,7 @@ class TurnService:
         watch: object | None = None,
         reports: object | None = None,
         polls: PollService | None = None,
+        gaps: GapNoteService | None = None,
     ) -> None:
         self._messages = messages
         self._users = users
@@ -501,6 +509,7 @@ class TurnService:
         self._watch = watch
         self._reports = reports
         self._polls = polls
+        self._gaps = gaps
         self._intent_ambiguous = False
 
     async def handle(self, request: TurnRequest) -> TurnResult:
@@ -546,6 +555,7 @@ class TurnService:
         early = await self.gate(state)
         if early is not None:
             return early
+        await self._note_capability_ask(state)
         await self.recall(state)
         await self.classify_vibe(state)
         early = await self.route_intent(state)
@@ -912,9 +922,9 @@ class TurnService:
                     state.anime_context = state.tool_context
             elif state.intent == "steam_news" and self._steam_news_tool is not None:
                 query = (state.query or "").strip() or None
-                state.tool_context = await self._steam_news_tool.as_text(
-                    query=query, language=state.language
-                )
+                feed = await self._steam_news_tool.call(query, language=state.language)
+                await self._note_steam_news(state, feed)
+                state.tool_context = format_steam_news_context(feed, language=state.language)
             elif state.intent == "steam_search" and self._steam is not None:
                 await self._prefetch_steam(state, today=today)
             elif state.intent == "game_search":
@@ -1193,6 +1203,7 @@ class TurnService:
             query, text_hint=state.text, today=today, language=state.language
         )
         if hit is None:
+            await self._note_entity_miss(state)
             state.tool_context = (
                 f"[Entity lookup for {query!r} found no solid franchise, Steam, anime, or web hit "
                 f"as of {today}. Say you could not confirm facts right now.]"
@@ -1221,6 +1232,7 @@ class TurnService:
             return
         game = await self._steam.search(query, language=state.language)
         if game is None:
+            await self._note_gap(state, GapKind.STEAM_MISS)
             state.tool_context = self._steam.miss_context(
                 query, as_of=today, language=state.language
             )
@@ -1239,6 +1251,7 @@ class TurnService:
         entry = await self._catalogs.search(query, text_hint=state.text)
         if entry is None:
             # Honest miss: tell the model the static lookup failed/missed.
+            await self._note_gap(state, GapKind.CATALOG_MISS)
             state.tool_context = (
                 f"[Franchise catalog lookup for {query!r} returned nothing as of {today}. "
                 "Say you could not confirm static game facts right now.]"
@@ -1287,6 +1300,7 @@ class TurnService:
                         format_entry_context(entry, source_label=entry.franchise_id, as_of=today)
                     )
             else:
+                await self._note_gap(state, GapKind.CATALOG_MISS)
                 blocks.append(
                     f"[Franchise catalog lookup for {query!r} returned nothing as of {today}.]"
                 )
@@ -1323,6 +1337,7 @@ class TurnService:
             language=state.language,
             chat_id=state.request.chat_id,
             thread_id=state.request.thread_id,
+            user_id=state.request.user_id,
         )
         if screen is None:
             return None
@@ -1342,6 +1357,50 @@ class TurnService:
             (OutgoingMessage(text=screen.text, html=True),),
             screen=screen,
         )
+
+    async def _note_capability_ask(self, state: _TurnState) -> None:
+        if self._gaps is None:
+            return
+        try:
+            await self._gaps.record_capability_ask(
+                state.text,
+                user_id=state.request.user_id,
+                chat_id=state.request.chat_id,
+            )
+        except Exception:
+            logger.warning("Gap note record failed for chat %s", state.request.chat_id)
+
+    async def _note_gap(self, state: _TurnState, kind: GapKind) -> None:
+        if self._gaps is None:
+            return
+        try:
+            await self._gaps.record(
+                kind,
+                user_id=state.request.user_id,
+                chat_id=state.request.chat_id,
+            )
+        except Exception:
+            logger.warning("Gap note record failed for chat %s", state.request.chat_id)
+
+    async def _note_entity_miss(self, state: _TurnState) -> None:
+        if self._catalogs and self._catalogs.matching(state.text):
+            await self._note_gap(state, GapKind.CATALOG_MISS)
+            return
+        if looks_like_steam_ask(state.text):
+            await self._note_gap(state, GapKind.STEAM_MISS)
+
+    async def _note_steam_news(self, state: _TurnState, feed: SteamNewsFeed) -> None:
+        if self._gaps is None:
+            return
+        try:
+            await self._gaps.record_steam_news(
+                feed,
+                language=state.language,
+                user_id=state.request.user_id,
+                chat_id=state.request.chat_id,
+            )
+        except Exception:
+            logger.warning("Gap note record failed for chat %s", state.request.chat_id)
 
     def _deps(self, state: _TurnState) -> AgentDeps:
         media: tuple[bytes, ...] = state.request.media_bytes_list

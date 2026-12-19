@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from yuko.services.gap_notes import GapNoteService
 from yuko.services.ops import OpsService
 from yuko.services.retention import RetentionService
 from yuko.services.summaries import SummaryService
@@ -26,12 +27,14 @@ class Scheduler:
         interval: float = WATCH_INTERVAL_SECONDS,
         summaries: SummaryService | None = None,
         retention: RetentionService | None = None,
+        gaps: GapNoteService | None = None,
     ) -> None:
         self._watches = watches
         self._ops = ops
         self._interval = interval
         self._summaries = summaries
         self._retention = retention
+        self._gaps = gaps
         self._ticks = 0
         self._stop = asyncio.Event()
 
@@ -61,6 +64,13 @@ class Scheduler:
                 logger.warning("Retention job failed: %s", type(exc).__name__)
                 if self._ops is not None:
                     await self._ops.publish(await self._ops.maintenance_error("retention", exc))
+        if self._gaps is not None:
+            try:
+                await self._gaps.publish_due()
+            except Exception as exc:
+                logger.warning("Gap note job failed: %s", type(exc).__name__)
+                if self._ops is not None:
+                    await self._ops.publish(await self._ops.maintenance_error("gap_notes", exc))
         return ran
 
     async def run(self) -> None:

@@ -10,6 +10,7 @@ from yuko.i18n import catalog
 from yuko.repositories.chats import ChatRepository
 from yuko.repositories.deletable import DeletableMessageRepository
 from yuko.repositories.facts import FactRepository
+from yuko.repositories.gaps import GapRepository
 from yuko.repositories.messages import MessageRepository
 from yuko.repositories.moderation import ModerationRepository
 from yuko.repositories.ops import OpsRepository
@@ -34,6 +35,7 @@ class PrivacyService:
         moderation: ModerationRepository | None = None,
         chats: ChatRepository | None = None,
         deletable: DeletableMessageRepository | None = None,
+        gaps: GapRepository | None = None,
     ) -> None:
         self._users = users
         self._facts = facts
@@ -45,6 +47,7 @@ class PrivacyService:
         self._moderation = moderation
         self._chats = chats
         self._deletable = deletable
+        self._gaps = gaps
 
     async def is_opted_out(self, user_id: int) -> bool:
         user = await self._users.get(user_id)
@@ -179,6 +182,8 @@ class PrivacyService:
             await self._pending.delete_for_owner(user_id)
         if self._ops is not None:
             await self._ops.delete_feedback_for_user(user_id)
+        if self._gaps is not None:
+            await self._gaps.delete_for_user(user_id)
         if self._moderation is not None:
             await self._moderation.blank_excerpts_for_user(user_id)
             await self._moderation.clear_warn_usernames(user_id)
