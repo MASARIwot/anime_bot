@@ -101,6 +101,42 @@ async def test_unknown_command_is_ignored(sessions) -> None:
 
 
 @pytest.mark.asyncio
+async def test_message_from_another_bot_is_ignored(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=55, first_name="SpamBot")
+    turns, reply, _intent, _vibe = await build_turns(sessions)
+    message = _message(
+        from_user=User(id=55, is_bot=True, first_name="SpamBot", username="spam_bot"),
+        text="Юко, привіт",
+    )
+
+    class Sink:
+        def __init__(self, inner: Message) -> None:
+            self._inner = inner
+            self.replies: list[str] = []
+
+        def __getattr__(self, name: str):
+            return getattr(self._inner, name)
+
+        async def reply(self, text: str, **kwargs):
+            self.replies.append(text)
+            return _message(message_id=99, text=text)
+
+    sink = Sink(message)
+    await handle_message(
+        sink,  # type: ignore[arg-type]
+        FakeBot(),  # type: ignore[arg-type]
+        BotIdentity(id=99, username="yuko_bot"),
+        turns,
+        StickerCatalog.load(),
+        StickerCooldown(),
+        FakeAnime(),
+    )
+    assert sink.replies == []
+    assert reply.calls == 0
+
+
+@pytest.mark.asyncio
 async def test_handler_escapes_model_text(sessions) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")

@@ -292,7 +292,7 @@ class ReportService:
         reported_username: str | None = None,
         chat_type: str = "supergroup",
     ) -> ReportCase:
-        """Tag/reply Юко on a message → triage + Support Block/No/Delete case."""
+        """Manual /moderate review → triage + Support Block/No/Delete case."""
         strings = catalog(language)
         reported = await self._users.get(reported_user_id)
         opted_out = bool(reported and reported.opted_out)

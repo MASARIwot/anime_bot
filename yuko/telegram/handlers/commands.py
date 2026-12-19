@@ -607,13 +607,13 @@ async def cmd_moderate(
     bot: Bot,
     reports: ReportService,
 ) -> None:
-    """Reply /moderate → same Support Block/No (+ delete) path as tag-to-moderate (#31)."""
+    """Reply /moderate → Support Block/No (+ delete). Ordinary tags stay café chat."""
     if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
         return
     language = await _language(commands, message)
     strings = catalog(language)
     replied = message.reply_to_message
-    # Same policy as tag-to-moderate: need a reply to a member (not the bot).
+    # Manual Support needs a reply to a member (not the bot).
     if (
         replied is None
         or replied.from_user is None

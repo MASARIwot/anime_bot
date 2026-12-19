@@ -12,6 +12,7 @@ from aiogram.types import Message
 
 from yuko.integrations.anime import AnimeLookup
 from yuko.services.memory import MemoryService
+from yuko.services.ops import OpsService
 from yuko.services.privacy import PrivacyService
 from yuko.services.reports import ReportService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
@@ -20,6 +21,7 @@ from yuko.telegram.context import BotIdentity, apply_prepared_media, command_tar
 from yuko.telegram.handlers.commands import _refresh_delete_rights
 from yuko.telegram.handlers.staff import post_staff_case
 from yuko.telegram.media import prepare_media, recent_media_cache
+from yuko.telegram.notices import send_notice
 from yuko.telegram.presenters.send import send_turn_result
 
 logger = logging.getLogger(__name__)
@@ -70,10 +72,28 @@ async def handle_message(
     reports: ReportService | None = None,
     watch=None,
     polls=None,
+    ops_service: OpsService | None = None,
 ) -> None:
     if message.from_user is None:
         return
     if str(message.chat.type) not in {"private", "group", "supergroup"}:
+        return
+    # Other bots are not café guests. Telegram usually hides their messages from
+    # bots; if one still arrives, skip the turn and page the alarm chat.
+    if message.from_user.is_bot and message.from_user.id != bot_identity.id:
+        if ops_service is not None and str(message.chat.type) in {"group", "supergroup"}:
+            notice = await ops_service.suspicious_join(
+                "foreign_bot",
+                chat_id=message.chat.id,
+                title=message.chat.title,
+                chat_type=str(message.chat.type),
+                detail=(
+                    f"{message.from_user.first_name or message.from_user.username or 'бот'}"
+                    f" ({message.from_user.id})"
+                ),
+                message_id=message.message_id,
+            )
+            await send_notice(bot, notice)
         return
     text = message.text or message.caption or ""
     if text.startswith("/"):
@@ -88,7 +108,7 @@ async def handle_message(
         from yuko.telegram.presenters.send import show_draft
 
         await show_draft(bot, message.chat.id, message.message_id or 1, "")
-    # Keep delete-rights fresh so flood / mention-review Support cases can offer Delete.
+    # Keep delete-rights fresh so flood /moderate Support cases can offer Delete.
     if reports is not None and not private:
         await _refresh_delete_rights(bot, message, reports, bot_identity)
     async with typing(bot, message.chat.id, None):

@@ -120,7 +120,7 @@ def test_photo_tag_skips_support_unless_clear_report() -> None:
                 reply_text="[photo]",
             )
         )
-        is True
+        is False
     )
 
 
