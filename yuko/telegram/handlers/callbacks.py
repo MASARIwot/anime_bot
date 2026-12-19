@@ -28,6 +28,7 @@ async def handle_callback(
     ops: OpsRepository | None = None,
     reports: ReportService | None = None,
     watch=None,
+    polls=None,
     privacy=None,
 ) -> None:
     if query.from_user is None:
@@ -93,6 +94,13 @@ async def handle_callback(
                 logger.info("Watch force reply failed")
         if watch is not None and (outcome.prompt_ids or outcome.reply_prompt_id):
             await watch.bind_prompts(
+                outcome.prompt_ids,
+                edited_id,
+                outcome.reply_prompt_id,
+                reply_message_id,
+            )
+        if polls is not None and (outcome.prompt_ids or outcome.reply_prompt_id):
+            await polls.bind_prompts(
                 outcome.prompt_ids,
                 edited_id,
                 outcome.reply_prompt_id,

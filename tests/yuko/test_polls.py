@@ -1,0 +1,205 @@
+"""Context poll drafts, corrections, confirm, cancel, and missing asks."""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.yuko.fakes import FakePollClient, FakePollDrafter
+from tests.yuko.helpers import build_turns, turn
+from yuko.domain.poll import PollDraft
+from yuko.repositories.facts import PostgresFactRepository
+from yuko.repositories.messages import PostgresMessageRepository
+from yuko.repositories.moderation import PostgresModerationRepository
+from yuko.repositories.pending_actions import PostgresPendingActionRepository
+from yuko.repositories.users import PostgresUserRepository
+from yuko.services.callbacks import CallbackService, parse_callback
+from yuko.services.memory import MemoryService
+from yuko.services.polls import PollService, looks_like_poll_ask, parse_exact_poll
+from yuko.services.privacy import PrivacyService
+
+
+def test_looks_like_poll_ask_and_exact_parse() -> None:
+    assert looks_like_poll_ask("Юко, зроби опитування")
+    assert looks_like_poll_ask("зроби опитування: Що дивимось?")
+    assert looks_like_poll_ask("проголосуємо, що дивимось")
+    assert not looks_like_poll_ask("опитування було цікаве")
+    assert not looks_like_poll_ask("Юко, привіт")
+    exact = parse_exact_poll(
+        "Юко, зроби опитування:\nЩо дивимось сьогодні?\n1. Frieren\n2. Аптекарка\n3. Dungeon Meshi"
+    )
+    assert exact is not None
+    assert exact.question == "Що дивимось сьогодні?"
+    assert exact.options == ("Frieren", "Аптекарка", "Dungeon Meshi")
+    labeled = parse_exact_poll("Опитування: Що беремо? Варіанти: лате, какао, матча")
+    assert labeled is not None
+    assert labeled.options == ("лате", "какао", "матча")
+    assert parse_exact_poll("Юко, зроби опитування") is None
+    corrected = parse_exact_poll("Питання: Що беремо?\n1. лате\n2. какао")
+    assert corrected is not None
+    assert corrected.options == ("лате", "какао")
+
+
+async def _wired(sessions, *, drafter: FakePollDrafter | None = None, client: FakePollClient | None = None):
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="uk")
+    pending = PostgresPendingActionRepository(sessions)
+    messages = PostgresMessageRepository(sessions)
+    moderation = PostgresModerationRepository(sessions)
+    await moderation.seed_defaults_if_empty()
+    fake_drafter = drafter or FakePollDrafter()
+    fake_client = client or FakePollClient()
+    polls = PollService(pending, messages, fake_drafter, client=fake_client)
+    turns, reply, intent, _vibe = await build_turns(sessions)
+    turns._polls = polls
+    callbacks = CallbackService(
+        pending,
+        MemoryService(PostgresFactRepository(sessions), pending),
+        PrivacyService(users),
+        users,
+        polls=polls,
+    )
+    return turns, polls, callbacks, fake_drafter, fake_client, reply, intent, pending
+
+
+def _tokens(screen) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    for row in screen.rows:
+        for button in row:
+            parsed = parse_callback(button.callback_data)
+            if parsed:
+                found.append(parsed)
+    return found
+
+
+async def _tap(callbacks: CallbackService, screen, verb: str, actor: int = 7, chat_id: int = -100):
+    for token, found_verb in _tokens(screen):
+        if found_verb == verb:
+            return await callbacks.handle(f"cb:{token}:{verb}", actor, chat_id=chat_id)
+    raise AssertionError(f"no button for {verb}")
+
+
+@pytest.mark.asyncio
+async def test_poll_ask_drafts_from_recent_chat(sessions) -> None:
+    turns, polls, _callbacks, drafter, client, reply, _intent, pending = await _wired(sessions)
+    messages = PostgresMessageRepository(sessions)
+    await messages.add(chat_id=-100, thread_id=0, user_id=8, role="user", content="Давай Frieren")
+    await messages.add(chat_id=-100, thread_id=0, user_id=9, role="user", content="Або Аптекарка")
+    await messages.add(chat_id=-100, thread_id=0, user_id=8, role="user", content="Ще Dungeon Meshi")
+    result = await turns.handle(turn(text="Юко, зроби опитування"))
+    assert result.kind == "poll"
+    assert result.poll_prompt is not None
+    assert "Чернетка опитування" in result.poll_prompt.screen.text
+    assert "Frieren" in result.poll_prompt.screen.text
+    assert "Аптекарка" in result.poll_prompt.screen.text
+    assert drafter.calls == 1
+    assert "Frieren" in drafter.last_context
+    assert client.sent == []
+    assert reply.calls == 0
+    verbs = {verb for _token, verb in _tokens(result.poll_prompt.screen)}
+    assert verbs == {"yes", "fix", "no"}
+    open_drafts = await pending.list_open_for_owner(7, kind="poll_draft")
+    assert open_drafts
+
+
+@pytest.mark.asyncio
+async def test_correction_updates_the_draft(sessions) -> None:
+    turns, polls, _callbacks, drafter, client, _reply, _intent, _pending = await _wired(sessions)
+    drafted = await turns.handle(turn(text="Юко, зроби опитування"))
+    assert drafted.poll_prompt is not None
+    await polls.bind_prompts(drafted.poll_prompt.prompt_ids, 50, drafted.poll_prompt.reply_id, 50)
+    corrected = await turns.handle(
+        turn(
+            text="Питання: Що беремо?\n1. лате\n2. какао",
+            telegram_message_id=11,
+            reply_to_message_id=50,
+            reply_to_user_id=99,
+        )
+    )
+    assert corrected.kind == "poll"
+    assert corrected.poll_prompt is not None
+    assert "Що беремо?" in corrected.poll_prompt.screen.text
+    assert "лате" in corrected.poll_prompt.screen.text
+    assert "какао" in corrected.poll_prompt.screen.text
+    assert client.sent == []
+    assert drafter.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_confirm_sends_native_non_anonymous_poll(sessions) -> None:
+    turns, polls, callbacks, _drafter, client, _reply, _intent, _pending = await _wired(
+        sessions,
+        drafter=FakePollDrafter(
+            PollDraft(question="Що дивимось сьогодні?", options=("Frieren", "Аптекарка"), language="uk")
+        ),
+    )
+    drafted = await turns.handle(turn(text="Юко, зроби опитування"))
+    assert drafted.poll_prompt is not None
+    outcome = await _tap(callbacks, drafted.poll_prompt.screen, "yes")
+    assert outcome.changed is True
+    assert client.sent
+    sent = client.sent[0]
+    assert sent["question"] == "Що дивимось сьогодні?"
+    assert sent["options"] == ("Frieren", "Аптекарка")
+    assert sent["is_anonymous"] is False
+    assert sent["chat_id"] == -100
+    assert "Надіслала опитування" in (outcome.edit.text if outcome.edit else "")
+
+
+@pytest.mark.asyncio
+async def test_cancel_does_not_send_poll(sessions) -> None:
+    turns, _polls, callbacks, _drafter, client, _reply, _intent, pending = await _wired(sessions)
+    drafted = await turns.handle(turn(text="Юко, зроби опитування"))
+    assert drafted.poll_prompt is not None
+    outcome = await _tap(callbacks, drafted.poll_prompt.screen, "no")
+    assert outcome.changed is True
+    assert "скасовано" in (outcome.edit.text if outcome.edit else "").casefold()
+    assert client.sent == []
+    assert await pending.list_open_for_owner(7, kind="poll_draft") == []
+
+
+@pytest.mark.asyncio
+async def test_missing_poll_ask_does_nothing(sessions) -> None:
+    turns, _polls, _callbacks, drafter, client, reply, _intent, pending = await _wired(sessions)
+    hello = await turns.handle(turn(text="Юко, привіт"))
+    assert hello.kind != "poll"
+    assert hello.poll_prompt is None
+    aside = await turns.handle(turn(text="Юко, опитування було цікаве", telegram_message_id=12))
+    assert aside.kind != "poll"
+    assert aside.poll_prompt is None
+    assert drafter.calls == 0
+    assert client.sent == []
+    assert reply.calls >= 1
+    assert await pending.list_open_for_owner(7, kind="poll_draft") == []
+
+
+@pytest.mark.asyncio
+async def test_exact_question_and_options_send_without_draft(sessions) -> None:
+    turns, _polls, _callbacks, drafter, client, reply, _intent, _pending = await _wired(sessions)
+    result = await turns.handle(
+        turn(
+            text=(
+                "Юко, зроби опитування:\n"
+                "Що дивимось сьогодні?\n"
+                "1. Frieren\n"
+                "2. Аптекарка"
+            )
+        )
+    )
+    assert result.kind == "poll_sent"
+    assert result.poll_prompt is None
+    assert drafter.calls == 0
+    assert reply.calls == 0
+    assert len(client.sent) == 1
+    assert client.sent[0]["is_anonymous"] is False
+    assert client.sent[0]["options"] == ("Frieren", "Аптекарка")
+
+
+@pytest.mark.asyncio
+async def test_second_poll_ask_while_draft_open_does_not_send(sessions) -> None:
+    turns, _polls, _callbacks, drafter, client, _reply, _intent, _pending = await _wired(sessions)
+    first = await turns.handle(turn(text="Юко, зроби опитування"))
+    second = await turns.handle(turn(text="Юко, зроби опитування ще раз", telegram_message_id=13))
+    assert first.poll_prompt is not None
+    assert second.poll_prompt is not None
+    assert client.sent == []
+    assert drafter.calls == 1

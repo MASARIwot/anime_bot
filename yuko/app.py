@@ -11,6 +11,7 @@ from yuko.telegram.command_scopes import register_command_scopes
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from yuko.agents.intent import PydanticIntentAgent
+from yuko.agents.poll import PydanticPollDrafter
 from yuko.agents.triage import PydanticTriageAgent
 from yuko.agents.research import PydanticResearchAgent
 from yuko.agents.reply import PydanticReplyAgent
@@ -48,6 +49,7 @@ from yuko.services.menu import MenuService
 from yuko.services.menu_seed import seed_menu_if_empty
 from yuko.services.ops import OpsService
 from yuko.services.picker import AnimePickerService
+from yuko.services.polls import PollService
 from yuko.services.steam_news import SteamNewsPickerService, SteamNewsTool
 from yuko.services.reports import ReportService
 from yuko.services.retention import RetentionService
@@ -92,6 +94,7 @@ class RewriteRuntime:
     ops_service: OpsService
     reports: ReportService
     watches: WatchService
+    polls: PollService
     scheduler: Scheduler
     summaries: SummaryService
     retention: RetentionService
@@ -175,6 +178,11 @@ async def build_runtime(
     )
     menu_board = MenuService(menu, pending, config)
     ops_service = OpsService(ops, config, chats)
+    poll_service = PollService(
+        pending,
+        messages_repo,
+        PydanticPollDrafter(models),
+    )
     watch_service = WatchService(
         watches,
         pending,
@@ -217,6 +225,7 @@ async def build_runtime(
         ops=ops_service,
         watch=watch_service,
         reports=reports,
+        polls=poll_service,
     )
     commands_service = CommandService(
         users=users,
@@ -238,6 +247,7 @@ async def build_runtime(
         picker=picker,
         steam_news=steam_news_board,
         watch=watch_service,
+        polls=poll_service,
     )
     summary_service = SummaryService(messages_repo, summaries, PydanticSummarizer(models), users)
     retention_service = RetentionService(
@@ -279,6 +289,7 @@ async def build_runtime(
         ops_service=ops_service,
         reports=reports,
         watches=watch_service,
+        polls=poll_service,
         scheduler=scheduler,
         summaries=summary_service,
         retention=retention_service,
@@ -304,6 +315,7 @@ def build_dispatcher(runtime: RewriteRuntime) -> Dispatcher:
     dispatcher["config"] = runtime.config
     dispatcher["reports"] = runtime.reports
     dispatcher["watch"] = runtime.watches
+    dispatcher["polls"] = runtime.polls
     dispatcher["privacy"] = runtime.privacy
     dispatcher["ops_service"] = runtime.ops_service
     dispatcher["chats"] = runtime.chats

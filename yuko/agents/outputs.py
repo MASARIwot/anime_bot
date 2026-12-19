@@ -23,6 +23,7 @@ class IntentOutput(BaseModel):
         "vision",
         "video",
         "watch_create",
+        "poll_create",
         "none",
     ] = "none"
     query: str | None = None
@@ -54,6 +55,11 @@ class ResearchOutput(BaseModel):
     sources: list[str] = Field(default_factory=list)
     language: Literal["uk", "en"] = "uk"
     changed: bool = True
+
+
+class PollDraftOutput(BaseModel):
+    question: str = ""
+    options: list[str] = Field(default_factory=list)
 
 
 class TriageOutput(BaseModel):

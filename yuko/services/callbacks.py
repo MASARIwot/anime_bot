@@ -39,6 +39,7 @@ class CallbackService:
         picker: AnimePickerService | None = None,
         steam_news: SteamNewsPickerService | None = None,
         watch: object | None = None,
+        polls: object | None = None,
     ) -> None:
         self._pending = pending
         self._memory = memory
@@ -48,6 +49,7 @@ class CallbackService:
         self._picker = picker
         self._steam_news = steam_news
         self._watch = watch
+        self._polls = polls
 
     async def _language(
         self,
@@ -111,6 +113,16 @@ class CallbackService:
             return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
 
         payload = consumed.payload
+        if consumed.kind in {"poll_send", "poll_fix", "poll_cancel"} and self._polls is not None:
+            return await self._polls.handle_callback(
+                kind=consumed.kind,
+                verb=verb,
+                payload=payload,
+                actor_id=actor_id,
+                language=language,
+                chat_id=chat_id if chat_id is not None else consumed.chat_id,
+                thread_id=thread_id,
+            )
         if consumed.kind in {
             "watch_candidate",
             "watch_schedule",

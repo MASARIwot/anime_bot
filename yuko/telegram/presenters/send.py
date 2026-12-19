@@ -22,6 +22,7 @@ from yuko.services.privacy import PrivacyService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
 from yuko.services.turn import TurnService
 from yuko.telegram.presenters.escaping import prepared_text
+from yuko.domain.poll import PollPrompt
 from yuko.domain.watch import WatchPrompt
 from yuko.telegram.presenters.keyboards import force_reply_for, markup_for
 
@@ -318,6 +319,41 @@ async def send_watch_prompt(
         )
 
 
+async def send_poll_prompt(
+    *,
+    bot: Bot,
+    message: Message,
+    prompt: PollPrompt,
+    polls,
+    user_id: int | None,
+    bot_username: str,
+    privacy: PrivacyService | None = None,
+) -> None:
+    screen = prompt.screen
+    sent = await send_screen(message, screen, bot_username=bot_username)
+    if sent is None:
+        return
+    reply_message_id = None
+    if prompt.force_reply is not None:
+        force_body = prepared_text(prompt.force_reply.text, already_html=prompt.force_reply.html)
+        force_markup = force_reply_for(prompt.force_reply)
+        try:
+            forced = await message.answer(force_body, reply_markup=force_markup)
+            if forced is not None:
+                reply_message_id = stored_message_id(forced)
+        except Exception:
+            logger.info("Poll force reply failed for chat %s", message.chat.id)
+    if polls is not None:
+        await polls.bind_prompts(prompt.prompt_ids, stored_message_id(sent), prompt.reply_id, reply_message_id)
+    if privacy is not None and user_id is not None:
+        await privacy.record_copy(
+            chat_id=message.chat.id,
+            message_id=stored_message_id(sent),
+            user_id=user_id,
+            kind="poll",
+        )
+
+
 def honest_poster_text(text: str, *, language: str) -> str:
     """Drop false 'here's the poster' claims and add a short unavailable notice."""
     notice = strings(language).POSTER_UNAVAILABLE
@@ -394,7 +430,19 @@ async def send_turn_result(
     privacy: PrivacyService | None = None,
     bot_username: str = "",
     watch=None,
+    polls=None,
 ) -> None:
+    if result.poll_prompt is not None:
+        await send_poll_prompt(
+            bot=bot,
+            message=message,
+            prompt=result.poll_prompt,
+            polls=polls,
+            user_id=result.user_id,
+            bot_username=bot_username,
+            privacy=privacy,
+        )
+        return
     if result.watch_prompt is not None:
         await send_watch_prompt(
             bot=bot,

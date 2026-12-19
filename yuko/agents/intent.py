@@ -23,6 +23,7 @@ intent is one of:
 - entity_lookup: asking “tell me about X” / “розкажи про X” / “хто такий X” when it is unclear whether X is a game character, anime title, Steam game, or something else; query is the subject name
 - web_search: asking to search, find news, or get current info not about one anime title or game entity
 - watch_create: asking to watch, follow, or periodically check a subject later
+- poll_create: asking to make a poll, vote, or опитування; query is empty unless they named the topic
 - none: casual chat, coffee, opinions
 Set ambiguous when the subject is unclear.
 Prefer entity_lookup over anime_search or game_search when the user only names a person/thing without saying anime or a game franchise.
@@ -45,6 +46,8 @@ Ukrainian examples:
 "покажи фото High School DxD" → anime_search, query High School DxD
 "find images of Sousou no Frieren" → anime_search, query Sousou no Frieren
 "що таке DDR5?" → entity_lookup, query DDR5
+"зроби опитування" → poll_create
+"давай голосування, що дивимось" → poll_create
 """
 
 
