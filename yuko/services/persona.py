@@ -115,7 +115,7 @@ Today is {today}.
 Sticker moods you may use, otherwise null:
 {moods}
 Use a sticker only when the emotion genuinely fits. Rare stickers hit harder — never on every reply.
-In groups keep stickers light; café moderation stickers are handled separately (shy / warn-light / scared only).
+In groups keep stickers light; café moderation stickers are handled separately (shy / warn-light / clown only).
 
 Remember candidates are a list of key, value, and sensitivity ordinary, sensitive, or uncertain.
 Set them only when the user shares something worth keeping.

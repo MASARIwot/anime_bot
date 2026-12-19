@@ -18,13 +18,39 @@ from datetime import datetime, timedelta, timezone
 import pymorphy3
 
 from yuko.db.blocklist_seed import SOFT_SEED_KEYWORDS
-from yuko.i18n import catalog
+from yuko.services.cafe_nudge import (
+    CAFE_NUDGE_MOODS,
+    DEFAULT_NUDGE_MOOD,
+    CafeNudge,
+    pick_cafe_nudge,
+)
 
 _morph = pymorphy3.MorphAnalyzer(lang="uk")
 _WORD_RE = re.compile(r"\b[а-яіїєґa-z]+\b", re.UNICODE)
 NUDGE_COOLDOWN = timedelta(minutes=30)
-# Playful scolding sticker for café nudges (must exist in stickers.json).
-NUDGE_STICKER_MOOD = "warn-light"
+# Default playful scolding sticker; pick_cafe_nudge may choose shy/clown too.
+NUDGE_STICKER_MOOD = DEFAULT_NUDGE_MOOD
+# Re-export for callers / tests.
+__all__ = (
+    "CAFE_NUDGE_MOODS",
+    "CafeNudge",
+    "DEFAULT_NUDGE_MOOD",
+    "FLOOD_ALERT_COOLDOWN",
+    "FLOOD_THRESHOLD",
+    "FLOOD_WINDOW",
+    "FloodHit",
+    "FloodTracker",
+    "NUDGE_COOLDOWN",
+    "NUDGE_STICKER_MOOD",
+    "NudgeCooldown",
+    "auto_nudge_keywords",
+    "matches_blocklist",
+    "normalize",
+    "nudge_text",
+    "pick_cafe_nudge",
+    "should_auto_nudge",
+    "split_keywords",
+)
 
 # Group flood → Support alert (process-local; same shape as nudge cooldown).
 FLOOD_THRESHOLD = 5
@@ -108,9 +134,22 @@ class NudgeCooldown:
         return False
 
 
-def nudge_text(language: str, name: str) -> str:
-    safe = name.strip() or ("you" if language == "en" else "ти")
-    return catalog(language).NUDGE.format(name=safe)
+def nudge_text(
+    language: str,
+    name: str,
+    *,
+    trigger_text: str = "",
+    recent_context: str = "",
+    seed: str | None = None,
+) -> str:
+    """Public café nudge line (varied; see ``pick_cafe_nudge``)."""
+    return pick_cafe_nudge(
+        language,
+        name,
+        trigger_text=trigger_text,
+        recent_context=recent_context,
+        seed=seed,
+    ).text
 
 
 @dataclass(frozen=True, slots=True)

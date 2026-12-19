@@ -54,12 +54,14 @@ def test_event_and_cafe_mod_selection() -> None:
     assert catalog.event_mood("start") == "greeting"
     assert catalog.event_mood("opt_in") == "soft-smile"
     assert catalog.event_mood("idea_win") == "celebrate"
-    assert set(catalog.cafe_mod_moods()) == {"shy", "warn-light", "scared"}
+    assert set(catalog.cafe_mod_moods()) == {"shy", "warn-light", "clown"}
     assert catalog.pick_cafe_mod_mood(NUDGE_STICKER_MOOD) == "warn-light"
-    assert catalog.pick_cafe_mod_mood("scared") == "scared"
+    assert catalog.pick_cafe_mod_mood("clown") == "clown"
+    assert catalog.pick_cafe_mod_mood("shy") == "shy"
     assert catalog.pick_cafe_mod_mood("kso") == "warn-light"
     assert NUDGE_STICKER_MOOD == "warn-light"
     assert NUDGE_STICKER_MOOD in catalog.cafe_mod_moods()
+    assert "scared" not in catalog.cafe_mod_moods()
 
 
 def test_mood_guides_cover_mapped_stickers() -> None:

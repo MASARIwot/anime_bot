@@ -75,6 +75,7 @@ REPORT_STAFF = (
     "<b>Причина:</b> {reason}\n\n"
     "<b>Повідомлення:</b>\n{excerpt}"
 )
+# Classic café nudge (kept for i18n/docs); live path rotates via cafe_nudge.py.
 NUDGE = "гей {name}, легше~ ми каву варимо, не отруту ☕"
 FALLBACK = "Хвилинку, думки розбіглися. Напиши ще раз?"
 POSTER_UNAVAILABLE = "Не вдалося підтягнути постер зараз."
