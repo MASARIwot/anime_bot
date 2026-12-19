@@ -11,7 +11,12 @@ from yuko.repositories.facts import PostgresFactRepository
 from yuko.repositories.messages import PostgresMessageRepository
 from yuko.repositories.pending_actions import PostgresPendingActionRepository
 from yuko.repositories.users import PostgresUserRepository
-from yuko.services.turn import looks_like_repeat_nudge, replies_are_near_duplicates
+from yuko.services.turn import (
+    looks_like_look_again,
+    looks_like_repeat_nudge,
+    replies_are_near_duplicates,
+    should_send_poster,
+)
 
 
 @pytest.mark.asyncio
@@ -162,14 +167,22 @@ async def test_watch_intent_leaves_the_chat_reply_path(sessions) -> None:
 
 def test_repeat_nudge_and_near_duplicate_helpers() -> None:
     assert looks_like_repeat_nudge("Так подивися")
+    assert looks_like_look_again("так подивися")
     assert looks_like_repeat_nudge("Юко так подивися")
     assert looks_like_repeat_nudge("look again")
     assert not looks_like_repeat_nudge("Юко яке аніме я просив?")
+    assert not looks_like_look_again("так")
     assert replies_are_near_duplicates(
         "Ти просив ARIA The ANIMATION — легке й затишне.",
         "Ти просив ARIA The ANIMATION — легке і затишне!",
     )
     assert not replies_are_near_duplicates("Матча?", "ARIA The ANIMATION")
+    # Live Café paraphrases sit well below the 0.82 collapse threshold.
+    assert not replies_are_near_duplicates(
+        "Ти просив ARIA The ANIMATION — своє улюблене аніме для батареї MB47 ☕",
+        "Ось, дивись — ARIA The ANIMATION, затишна прогулянка каналами Нео-Венеції ☕",
+    )
+    assert should_send_poster("так подивися", None, "ARIA The ANIMATION") is False
 
 
 @pytest.mark.asyncio
@@ -200,6 +213,89 @@ async def test_followup_nudge_does_not_resend_same_anime_answer(sessions) -> Non
     assert second.messages[0].text != aria
     assert "dedupe_reply" in second.steps
     assert "щойно" in second.messages[0].text.lower()
+
+
+@pytest.mark.asyncio
+async def test_cafe_look_again_paraphrase_acks_without_poster(sessions) -> None:
+    """Live Café path: reply «так подивися» after ARIA must not send a second full answer."""
+    users = PostgresUserRepository(sessions)
+    await users.upsert(
+        user_id=277742269,
+        first_name="Oleksandr",
+        language_code="en",
+    )
+    first_text = "Ти просив ARIA The ANIMATION — своє улюблене аніме для батареї MB47 ☕"
+    paraphrase = "Ось, дивись — ARIA The ANIMATION, затишна прогулянка каналами Нео-Венеції ☕"
+    reply = FakeReply(ReplyDraft(text=first_text, language="uk"))
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="anime_search", query="ARIA The ANIMATION"),
+        reply=reply,
+    )
+    cafe = dict(
+        chat_id=-5530821534,
+        chat_type="supergroup",
+        user_id=277742269,
+        language_code="en",
+        display_name="Oleksandr",
+        bot_id=99,
+        bot_username="melvoice_bot",
+    )
+    first = await turns.handle(
+        turn(
+            **cafe,
+            text="Юко яке аніме я просив?",
+            telegram_message_id=101,
+        )
+    )
+    assert first.kind == "reply"
+    assert first.messages[0].text == first_text
+    await turns.record_sent_reply(
+        chat_id=-5530821534,
+        message_id=202,
+        user_id=277742269,
+        snippet=first.messages[0].text,
+    )
+    reply.draft = ReplyDraft(
+        text=paraphrase,
+        anime_image="ARIA The ANIMATION",
+        language="uk",
+    )
+    second = await turns.handle(
+        turn(
+            **cafe,
+            text="так подивися",
+            telegram_message_id=103,
+            reply_to_message_id=202,
+            reply_to_user_id=99,
+            reply_text=first.messages[0].text,
+        )
+    )
+    assert second.kind == "reply"
+    assert second.messages[0].text == "Так, як уже казала щойно."
+    assert "ARIA" not in second.messages[0].text
+    assert second.poster_title is None
+    assert second.poster_url is None
+    assert "dedupe_reply" in second.steps
+    stored = await PostgresMessageRepository(sessions).recent_in_thread(-5530821534, 0)
+    assistant = [row.content for row in stored if row.role == "assistant"]
+    assert assistant[0] == "Так, як уже казала щойно."
+
+
+@pytest.mark.asyncio
+async def test_new_anime_ask_after_aria_is_not_collapsed(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    reply = FakeReply(ReplyDraft(text="Ти просив ARIA The ANIMATION.", language="uk"))
+    turns, reply, _intent, _vibe = await build_turns(sessions, reply=reply)
+    await turns.handle(turn(text="Юко яке аніме я просив?"))
+    reply.draft = ReplyDraft(text="Ось постер Mushishi.", anime_image="Mushishi", language="uk")
+    second = await turns.handle(
+        turn(text="Юко покажи постер Mushishi", telegram_message_id=12)
+    )
+    assert second.kind == "reply"
+    assert second.messages[0].text == "Ось постер Mushishi."
+    assert "dedupe_reply" not in second.steps
 
 
 @pytest.mark.asyncio
