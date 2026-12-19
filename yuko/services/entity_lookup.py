@@ -1,4 +1,4 @@
-"""Ambiguous-name lookup: franchise catalog → anime → web. Stop on first solid hit.
+"""Ambiguous-name lookup: franchise catalog → Steam → anime → web. Stop on first solid hit.
 
 Memory embeddings stay out of this path — they are for user prefs/facts only.
 """
@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Literal
 
 from yuko.domain.franchise import CatalogEntry
+from yuko.domain.steam import SteamGame
 from yuko.integrations.anime import AnimeLookup
 from yuko.integrations.franchise import (
     CatalogRegistry,
@@ -19,11 +20,12 @@ from yuko.integrations.franchise import (
     extract_catalog_query,
     format_entry_context,
 )
+from yuko.integrations.steam import SteamLookup
 from yuko.integrations.web_search import WebSearch, normalize_query
 
 logger = logging.getLogger(__name__)
 
-EntitySource = Literal["franchise", "anime", "web"]
+EntitySource = Literal["franchise", "steam", "anime", "web"]
 
 # UA-first ask cues for “tell me about X” / unclear entity names.
 ENTITY_ASK_HINTS: tuple[str, ...] = (
@@ -60,20 +62,23 @@ class EntityLookupHit:
     query: str
     context: str
     franchise_entry: CatalogEntry | None = None
+    steam_game: SteamGame | None = None
     anime_hit: dict | None = None
 
 
 class EntityLookupChain:
-    """Try franchise catalogs, then anime lookup, then web search."""
+    """Try franchise catalogs, then Steam, then anime lookup, then web search."""
 
     def __init__(
         self,
         *,
         catalogs: CatalogRegistry | None = None,
+        steam: SteamLookup | None = None,
         anime: AnimeLookup | None = None,
         web: WebSearch | None = None,
     ) -> None:
         self._catalogs = catalogs
+        self._steam = steam
         self._anime = anime
         self._web = web
 
@@ -83,6 +88,7 @@ class EntityLookupChain:
         *,
         text_hint: str = "",
         today: str | None = None,
+        language: str = "uk",
     ) -> EntityLookupHit | None:
         needle = (query or "").strip()
         if not needle:
@@ -92,6 +98,10 @@ class EntityLookupChain:
         franchise = await self._try_franchise(needle, text_hint=text_hint, today=stamp)
         if franchise is not None:
             return franchise
+
+        steam = await self._try_steam(needle, today=stamp, language=language)
+        if steam is not None:
+            return steam
 
         anime = await self._try_anime(needle, today=stamp)
         if anime is not None:
@@ -126,6 +136,30 @@ class EntityLookupChain:
             query=query,
             context=block,
             franchise_entry=entry,
+        )
+
+    async def _try_steam(
+        self,
+        query: str,
+        *,
+        today: str,
+        language: str,
+    ) -> EntityLookupHit | None:
+        if self._steam is None:
+            return None
+        try:
+            game = await self._steam.search(query, language=language)
+        except Exception:
+            logger.warning("Steam lookup step failed for %r", query)
+            return None
+        if game is None or not str(game.name or "").strip():
+            return None
+        block = self._steam.format_context(game, as_of=today, language=language)
+        return EntityLookupHit(
+            source="steam",
+            query=query,
+            context=block,
+            steam_game=game,
         )
 
     async def _try_anime(self, query: str, *, today: str) -> EntityLookupHit | None:

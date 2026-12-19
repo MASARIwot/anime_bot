@@ -18,18 +18,24 @@ intent is one of:
 - anime_airing: asking what is currently airing
 - anime_search: asking about a specific anime; query is the English or romaji title
 - game_search: asking about a game franchise entity (character, unit, weapon, …) when the franchise is clear (e.g. Genshin Impact, Warhammer 40k, Honkai: Star Rail); query is the English entity name
-- entity_lookup: asking “tell me about X” / “розкажи про X” / “хто такий X” when it is unclear whether X is a game character, anime title, or something else; query is the subject name
+- steam_search: asking about a Steam / PC game title, price, platforms, or store page; query is the game name (English when you know it)
+- entity_lookup: asking “tell me about X” / “розкажи про X” / “хто такий X” when it is unclear whether X is a game character, anime title, Steam game, or something else; query is the subject name
 - web_search: asking to search, find news, or get current info not about one anime title or game entity
 - watch_create: asking to watch, follow, or periodically check a subject later
 - none: casual chat, coffee, opinions
 Set ambiguous when the subject is unclear.
 Prefer entity_lookup over anime_search or game_search when the user only names a person/thing without saying anime or a game franchise.
+Use steam_search when the user names Steam, стім, or asks about a PC/Steam game title, price, or platforms.
 When the user asks for a poster, photo, image, or official art of an anime, use anime_search (not web_search).
+When the user asks for a Steam header, capsule, or cover of a game, use steam_search.
 Ukrainian examples:
 "розкажи про Альбедо" → entity_lookup, query Albedo (ambiguous)
 "хто така Райден у геншині?" → game_search, query Raiden
 "хто такий Гілліман у Warhammer 40k?" → game_search, query Guilliman
 "хто така Кафка у стар рейлі?" → game_search, query Kafka
+"розкажи про Hades у стімі" → steam_search, query Hades
+"скільки коштує Elden Ring в Steam?" → steam_search, query Elden Ring
+"що за гра Відьмак 3?" → steam_search, query The Witcher 3
 "розкажи про Атаку Титанів" → anime_search, query Attack on Titan
 "скинь постер Frieren" → anime_search, query Frieren
 "покажи фото High School DxD" → anime_search, query High School DxD

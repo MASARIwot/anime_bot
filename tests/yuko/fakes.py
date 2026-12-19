@@ -203,6 +203,71 @@ class FakeTranslator:
         return f"переклад: {text}"
 
 
+class FakeSteam:
+    def __init__(self, game=None, *, miss: bool = False, hits: dict | None = None) -> None:
+        from yuko.domain.steam import SteamGame
+
+        self.miss = miss
+        self.hits = hits or {}
+        self.calls: list[str] = []
+        self.game = game or SteamGame(
+            app_id=1145360,
+            name="Hades",
+            price="128₴",
+            platforms=("Windows", "Mac"),
+            summary="Defy the god of the dead.",
+            image_url="https://cdn.example.test/hades-header.jpg",
+            source_url="https://store.steampowered.com/app/1145360",
+        )
+
+    async def search(self, query: str, *, language: str = "uk"):
+        self.calls.append(query)
+        if self.miss:
+            return None
+        needle = (query or "").strip().lower()
+        if needle in self.hits:
+            return self.hits[needle]
+        name = (self.game.name or "").strip().lower()
+        aliases = {name, "hades", "хадес"} if name == "hades" else {name}
+        if needle and not any(
+            needle == alias or needle in alias or alias in needle for alias in aliases if alias
+        ):
+            return None
+        return self.game
+
+    def format_context(self, game, *, as_of: str | None = None, language: str = "uk") -> str:
+        stamp = f", {as_of}" if as_of else ""
+        platforms = ", ".join(game.platforms)
+        if language == "en":
+            return (
+                f"[Live Steam store data{stamp}]\n"
+                f"Name: {game.name}\n"
+                f"Price: {game.price}\n"
+                f"Platforms: {platforms}\n"
+                f"Description: {game.summary}\n"
+                f"Image: {game.image_url}"
+            )
+        return (
+            f"[Живі дані Steam{stamp}]\n"
+            f"Назва: {game.name}\n"
+            f"Ціна: {game.price}\n"
+            f"Платформи: {platforms}\n"
+            f"Опис: {game.summary}\n"
+            f"Зображення: {game.image_url}"
+        )
+
+    def miss_context(self, query: str, *, as_of: str | None = None, language: str = "uk") -> str:
+        if language == "en":
+            return (
+                f"[Steam store lookup for {query!r} returned nothing. "
+                "Say you could not find that game on Steam. Do not invent price or facts.]"
+            )
+        return (
+            f"[Пошук у Steam за {query!r} нічого не дав. "
+            "Скажи чесно, що такої гри в Steam не знайшла. Не вигадуй ціну чи факти.]"
+        )
+
+
 class FakeWeb:
     def __init__(self, *, miss: bool = False) -> None:
         self.miss = miss

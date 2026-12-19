@@ -25,6 +25,11 @@ from yuko.integrations.franchise import (
 )
 from yuko.integrations.genshin import MATCH_KEYWORDS as GENSHIN_KEYWORDS
 from yuko.integrations.starrail import MATCH_KEYWORDS as STARRAIL_KEYWORDS
+from yuko.integrations.steam import (
+    SteamLookup,
+    extract_steam_query,
+    looks_like_steam_ask,
+)
 from yuko.integrations.warhammer40k import MATCH_KEYWORDS as WARHAMMER40K_KEYWORDS
 from yuko.integrations.web_search import WebSearch, normalize_query
 from yuko.repositories.messages import MessageRepository
@@ -219,6 +224,7 @@ class _TurnState:
     airing_shows: list[dict] = field(default_factory=list)
     anime_hit: dict | None = None
     franchise_hit: object | None = None
+    steam_hit: object | None = None
     picker_screen: Screen | None = None
     staff_case: object | None = None
 
@@ -413,6 +419,17 @@ def resolve_franchise_poster(
     return str(name).strip() or None, str(image_url).strip() or None
 
 
+def resolve_steam_poster(steam_hit: object | None) -> tuple[str | None, str | None]:
+    """Attach the Steam header/capsule whenever a store hit has an image URL."""
+    if steam_hit is None:
+        return None, None
+    image_url = getattr(steam_hit, "image_url", None)
+    name = getattr(steam_hit, "name", None)
+    if not image_url or not name:
+        return None, None
+    return str(name).strip() or None, str(image_url).strip() or None
+
+
 class TurnService:
     def __init__(
         self,
@@ -431,6 +448,7 @@ class TurnService:
         reply: ReplyGenerator,
         anime: AnimeLookup | None = None,
         catalogs: CatalogRegistry | None = None,
+        steam: SteamLookup | None = None,
         web: WebSearch | None = None,
         embedder: Embedder | None = None,
         nudge_cooldown: NudgeCooldown | None = None,
@@ -456,9 +474,11 @@ class TurnService:
         self._reply = reply
         self._anime = anime
         self._catalogs = catalogs or CatalogRegistry()
+        self._steam = steam
         self._web = web
         self._entity_lookup = EntityLookupChain(
             catalogs=self._catalogs if self._catalogs else None,
+            steam=steam,
             anime=anime,
             web=web,
         )
@@ -828,9 +848,17 @@ class TurnService:
                 extract_catalog_query(state.text, franchise_keywords=FRANCHISE_KEYWORDS)
                 or state.query
             )
+        if (
+            state.intent in {"none", "web_search", "game_search"}
+            and self._steam is not None
+            and looks_like_steam_ask(state.text)
+            and not (self._catalogs and self._catalogs.matching(state.text))
+        ):
+            state.intent = "steam_search"
+            state.query = extract_steam_query(state.text) or state.query
         # Poster/photo asks must use anime lookup media, not web shopping links.
         self._prefer_anime_for_poster_ask(state)
-        # Ambiguous / “tell me about X”: franchise → anime → web (not memory embeddings).
+        # Ambiguous / “tell me about X”: franchise → Steam → anime → web.
         if self._should_entity_lookup(state):
             state.intent = "entity_lookup"
             state.query = (
@@ -899,8 +927,15 @@ class TurnService:
                         f"{poster_note}"
                     )
                     state.anime_context = state.tool_context
-            elif state.intent == "game_search" and self._catalogs:
-                await self._prefetch_franchise(state, today=today)
+            elif state.intent == "steam_search" and self._steam is not None:
+                await self._prefetch_steam(state, today=today)
+            elif state.intent == "game_search":
+                if self._catalogs and self._catalogs.matching(state.text):
+                    await self._prefetch_franchise(state, today=today)
+                elif self._steam is not None:
+                    await self._prefetch_steam(state, today=today)
+                elif self._catalogs:
+                    await self._prefetch_franchise(state, today=today)
             elif state.intent == "entity_lookup":
                 await self._prefetch_entity_lookup(state, today=today)
             elif state.intent in {"vision", "video"} and self._catalogs:
@@ -1042,6 +1077,11 @@ class TurnService:
             if franchise_url:
                 poster_title = franchise_title
                 poster_url = franchise_url
+        if not poster_url:
+            steam_title, steam_url = resolve_steam_poster(state.steam_hit)
+            if steam_url:
+                poster_title = steam_title
+                poster_url = steam_url
         if looks_like_look_again(state.text) or draft.text in _ALREADY_SAID.values():
             poster_title = None
             poster_url = None
@@ -1101,7 +1141,7 @@ class TurnService:
         """
         if not wants_poster_ask(state.text):
             return
-        if state.intent in {"entity_lookup", "game_search"}:
+        if state.intent in {"entity_lookup", "game_search", "steam_search"}:
             return
         if state.intent not in {"web_search", "none", "anime_search"}:
             return
@@ -1125,10 +1165,12 @@ class TurnService:
         if state.intent == "entity_lookup":
             return True
         # Classifier marked the subject unclear while picking anime/game — run the chain.
-        if self._intent_ambiguous and state.intent in {"anime_search", "game_search", "none"}:
+        if self._intent_ambiguous and state.intent in {"anime_search", "game_search", "steam_search", "none"}:
             if state.query or extract_entity_query(state.text, franchise_keywords=FRANCHISE_KEYWORDS):
                 # Keep clear franchise asks on the dedicated game path.
                 if state.intent == "game_search" and self._catalogs and self._catalogs.matching(state.text):
+                    return False
+                if state.intent == "steam_search" and looks_like_steam_ask(state.text):
                     return False
                 return True
         if state.intent != "none":
@@ -1146,10 +1188,12 @@ class TurnService:
             query = extract_entity_query(state.text, franchise_keywords=FRANCHISE_KEYWORDS) or ""
         if not query:
             return
-        hit = await self._entity_lookup.resolve(query, text_hint=state.text, today=today)
+        hit = await self._entity_lookup.resolve(
+            query, text_hint=state.text, today=today, language=state.language
+        )
         if hit is None:
             state.tool_context = (
-                f"[Entity lookup for {query!r} found no solid franchise, anime, or web hit "
+                f"[Entity lookup for {query!r} found no solid franchise, Steam, anime, or web hit "
                 f"as of {today}. Say you could not confirm facts right now.]"
             )
             return
@@ -1160,11 +1204,30 @@ class TurnService:
             )
             state.franchise_hit = hit.franchise_entry
             state.franchise_context = context
+        elif hit.source == "steam" and hit.steam_game is not None:
+            state.steam_hit = hit.steam_game
         elif hit.source == "anime":
             state.anime_hit = hit.anime_hit
             state.anime_context = context
         state.tool_context = context
         # web: tool_context only
+
+    async def _prefetch_steam(self, state: _TurnState, *, today: str) -> None:
+        query = (state.query or "").strip()
+        if not query:
+            query = extract_steam_query(state.text) or ""
+        if not query or self._steam is None:
+            return
+        game = await self._steam.search(query, language=state.language)
+        if game is None:
+            state.tool_context = self._steam.miss_context(
+                query, as_of=today, language=state.language
+            )
+            return
+        state.steam_hit = game
+        state.tool_context = self._steam.format_context(
+            game, as_of=today, language=state.language
+        )
 
     async def _prefetch_franchise(self, state: _TurnState, *, today: str) -> None:
         query = (state.query or "").strip()

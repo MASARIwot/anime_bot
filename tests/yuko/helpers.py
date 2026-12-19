@@ -21,6 +21,7 @@ from tests.yuko.fakes import (
     FakeEmbedder,
     FakeGenshinCatalog,
     FakeIntent,
+    FakeSteam,
     FakeReply,
     FakeSensitivity,
     FakeVibe,
@@ -36,6 +37,7 @@ async def build_turns(
     catalogs: CatalogRegistry | None = None,
     anime: FakeAnime | None = None,
     web: FakeWeb | None = None,
+    steam: FakeSteam | None = None,
 ) -> tuple[TurnService, FakeReply, FakeIntent, FakeVibe]:
     users = PostgresUserRepository(sessions)
     messages = PostgresMessageRepository(sessions)
@@ -62,6 +64,7 @@ async def build_turns(
         reply=reply_agent,
         anime=anime if anime is not None else FakeAnime(),
         catalogs=catalogs if catalogs is not None else CatalogRegistry((FakeGenshinCatalog(),)),
+        steam=steam,
         web=web if web is not None else FakeWeb(),
         embedder=FakeEmbedder(),
     )
