@@ -10,6 +10,7 @@ from tests.yuko.fakes import FakeAnime, FakeGenshinCatalog, FakeIntent, FakeRepl
 from tests.yuko.helpers import build_turns, turn
 from yuko.domain.franchise import CatalogEntry
 from yuko.domain.turn import ReplyDraft
+from yuko.integrations.catalog_names import default_genshin_name_resolver
 from yuko.integrations.franchise import CatalogRegistry, format_entry_context
 from yuko.integrations.genshin import GenshinCatalogClient, splash_url_for_icon
 from yuko.services.turn import extract_poster_query, resolve_franchise_poster, wants_poster_ask
@@ -19,6 +20,12 @@ def test_ua_albedo_photo_ask_extracts_clean_query() -> None:
     assert wants_poster_ask("Є фото Альбедо?")
     assert extract_poster_query("Є фото Альбедо?") == "Альбедо"
     assert extract_poster_query("Юко, закинь фото Альбедо сюди") == "Альбедо"
+
+
+def test_ua_furina_genitive_photo_ask_extracts_query() -> None:
+    assert wants_poster_ask("Є фото Фуріни?")
+    assert extract_poster_query("Є фото Фуріни?") == "Фуріни"
+    assert extract_poster_query("Юко, Є фото Фуріни?") == "Фуріни"
 
 
 def test_character_splash_url_from_catalog_icon() -> None:
@@ -205,3 +212,61 @@ async def test_genshin_keyword_photo_ask_stays_on_game_search(sessions) -> None:
     assert result.poster_title == "Albedo"
     assert result.poster_url == "https://example.test/albedo.png"
     assert "Albedo" in (reply.last_user_text or "")
+
+
+class _FurinaResolverCatalog(FakeGenshinCatalog):
+    """Catalog fake that resolves UA names the same way GenshinCatalogClient does."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            CatalogEntry(
+                franchise_id="genshin",
+                kind="character",
+                entity_id="10000089",
+                name="Furina",
+                summary="Focus of the stage of judgment.",
+                image_url="https://example.test/furina.png",
+                source_url="https://gi.yatta.moe/en/archive/avatar/10000089/Furina",
+                attributes={"Element": "Hydro", "Weapon": "Sword"},
+            )
+        )
+        self._resolver = default_genshin_name_resolver()
+
+    async def search(self, query: str, *, kinds=None):
+        self.calls.append(query)
+        latin = self._resolver.latin_query(query).strip().lower()
+        if latin == "furina":
+            return self.entry
+        return None
+
+
+@pytest.mark.asyncio
+async def test_ua_furina_genitive_photo_ask_attaches_franchise_image(sessions) -> None:
+    """Live MB-60 miss: «Є фото Фуріни?» kept the genitive and skipped catalog art."""
+    catalog = _FurinaResolverCatalog()
+    anime = FakeAnime(hits={})
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="none"),
+        reply=FakeReply(
+            ReplyDraft(
+                text="Так, ось Фуріна з Genshin Impact — гідро-зірка Фонтейну.",
+                anime_image=None,
+                language="uk",
+            )
+        ),
+        catalogs=CatalogRegistry((catalog,)),
+        anime=anime,
+        web=FakeWeb(),
+    )
+    result = await turns.handle(
+        turn(chat_type="group", chat_id=-5530821534, text="Юко, Є фото Фуріни?")
+    )
+    assert result.kind == "reply"
+    assert catalog.calls
+    assert catalog.calls[0] == "Фуріни"
+    assert anime.search_calls == []
+    assert result.poster_title == "Furina"
+    assert result.poster_url == "https://example.test/furina.png"
+    assert "Image:" in (reply.last_user_text or "")
+    assert "Telegram will attach" in (reply.last_user_text or "")

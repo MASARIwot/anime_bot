@@ -12,6 +12,7 @@ from yuko.integrations.catalog_names import (
     normalize_name_key,
     title_case_latin,
     transliterate_cyrillic,
+    uk_nominative_guesses,
 )
 from yuko.integrations.franchise import slugify_entity
 from yuko.integrations.genshin import GenshinCatalogClient
@@ -40,7 +41,29 @@ def test_genshin_aliases_ua_cafe_names() -> None:
     assert resolver.alias("ХуТао") == "Hu Tao"
     assert resolver.alias("Чжун Лі") == "Zhongli"
     assert resolver.alias("Фуріна") == "Furina"
+    assert resolver.alias("Фуріни") == "Furina"
     assert resolver.alias("nobody") is None
+
+
+def test_ua_genitive_and_cases_alias_to_nominative() -> None:
+    resolver = default_genshin_name_resolver()
+    assert uk_nominative_guesses("Фуріни") == ("Фуріна",)
+    assert resolver.alias("Фуріни") == "Furina"
+    assert resolver.alias("Фурины") == "Furina"
+    assert resolver.alias("Фуріну") == "Furina"
+    assert resolver.alias("Нахіди") == "Nahida"
+    assert resolver.alias("Аяки") == "Ayaka"
+    assert resolver.alias("Розарії") == "Rosaria"
+    assert resolver.alias("Навії") == "Navia"
+    assert resolver.alias("Клоринди") == "Clorinde"
+    assert resolver.alias("Ділюка") == "Diluc"
+    assert resolver.alias("Райдена") == "Raiden"
+    # Indeclinable / already-nominative forms stay on the exact alias.
+    assert resolver.alias("Альбедо") == "Albedo"
+    assert resolver.alias("Клі") == "Klee"
+    assert resolver.latin_query("Фуріни") == "Furina"
+    assert resolver.candidates("Фуріни")[0] == "Furina"
+    assert resolver.candidates("Фуріна")[0] == "Furina"
 
 
 def test_candidates_prefer_latin_alias_before_cyrillic() -> None:
@@ -227,7 +250,11 @@ async def test_genshin_search_cyrillic_raiden_and_furina() -> None:
     with patch("yuko.integrations.genshin.aiohttp.ClientSession", _ScriptedSession):
         raiden_hit = await client.search("Райден")
         furina_hit = await client.search("Фуріна")
+        furina_genitive = await client.search("Фуріни")
     assert raiden_hit is not None
     assert raiden_hit.name == "Raiden Shogun"
     assert furina_hit is not None
     assert furina_hit.name == "Furina"
+    assert furina_genitive is not None
+    assert furina_genitive.name == "Furina"
+    assert furina_genitive.image_url == "https://yatta.test/assets/UI/UI_Gacha_AvatarImg_Furina.png"

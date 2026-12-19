@@ -2,7 +2,9 @@
 
 The live Genshin catalog (Project Amber) is Latin-only. UA traffic often uses Cyrillic
 spellings (Альбедо, Ху Тао). Alias map covers common mismatches; transliteration
-covers phonetic UA/RU spellings that already match English names.
+covers phonetic UA/RU spellings that already match English names. Café asks also
+inflect names (фото Фуріни, про Фуріну); nominative guesses map those cases back
+onto the same alias / transliteration path.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from typing import Final
 
 _CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+_CYR_CONSONANTS = frozenset("бвгґджзйклмнпрстфхцчшщ")
 
 # Informal UA/RU → Latin for game names (х→h so «Ху»≈Hu; г→g so «геншин»≈genshin).
 _CYRILLIC_LATIN: Final[dict[str, str]] = {
@@ -79,6 +82,88 @@ def has_cyrillic(value: str) -> bool:
     return bool(_CYRILLIC_RE.search(value or ""))
 
 
+def _restore_token_case(original: str, lemma_lower: str) -> str:
+    if original[:1].isupper():
+        return lemma_lower[:1].upper() + lemma_lower[1:]
+    return lemma_lower
+
+
+def _uk_lemma_token(token: str) -> tuple[str, ...]:
+    """Cheap UA/RU case → nominative guesses for one name token.
+
+    Photo asks use genitive (Фуріни, Нахіди, Розарії, Ділюка). Other café cases
+    (Фуріну, Фуріні) follow the same endings. Exact alias hits stay first, so
+    indeclinable names such as Клі / Альбедо keep their nominative mapping.
+    """
+    raw = (token or "").strip()
+    if len(raw) < 3 or not has_cyrillic(raw):
+        return ()
+    lower = raw.lower()
+    lemmas: list[str] = []
+
+    def add(lemma_lower: str) -> None:
+        if lemma_lower and lemma_lower != lower and lemma_lower not in lemmas:
+            lemmas.append(lemma_lower)
+
+    if lower.endswith("ою") and len(lower) >= 4:
+        add(lower[:-2] + "а")
+    if (lower.endswith("ею") or lower.endswith("єю")) and len(lower) >= 4:
+        add(lower[:-2] + "я")
+
+    if lower.endswith("и") or lower.endswith("ы"):
+        add(lower[:-1] + "а")
+    if lower.endswith("ї"):
+        add(lower[:-1] + "я")
+    if lower.endswith("і"):
+        add(lower[:-1] + "а")
+        add(lower[:-1] + "я")
+
+    if lower.endswith("у"):
+        add(lower[:-1] + "а")
+        stem = lower[:-1]
+        if stem[-1:] in _CYR_CONSONANTS or stem.endswith("ь"):
+            add(stem)
+    if lower.endswith("ю"):
+        add(lower[:-1] + "я")
+        stem = lower[:-1]
+        if stem[-1:] in _CYR_CONSONANTS:
+            add(stem)
+            add(stem + "ь")
+
+    if lower.endswith("а") and len(lower) >= 4:
+        stem = lower[:-1]
+        if stem[-1:] in _CYR_CONSONANTS or stem.endswith("ь"):
+            add(stem)
+            if not stem.endswith("ь"):
+                add(stem + "ь")
+    if lower.endswith("я") and len(lower) >= 4:
+        stem = lower[:-1]
+        if stem[-1:] in _CYR_CONSONANTS:
+            add(stem)
+            add(stem + "ь")
+
+    return tuple(_restore_token_case(raw, item) for item in lemmas)
+
+
+def uk_nominative_guesses(query: str) -> tuple[str, ...]:
+    """Nominative guesses for an inflected UA/RU franchise query."""
+    raw = (query or "").strip()
+    if not raw or not has_cyrillic(raw):
+        return ()
+    parts = raw.split()
+    last = parts[-1]
+    prefix = parts[:-1]
+    guesses: list[str] = []
+    seen: set[str] = set()
+    for lemma in _uk_lemma_token(last):
+        text = " ".join([*prefix, lemma]) if prefix else lemma
+        key = normalize_name_key(text)
+        if key and key not in seen:
+            seen.add(key)
+            guesses.append(text)
+    return tuple(guesses)
+
+
 def transliterate_cyrillic(value: str) -> str | None:
     """Map Cyrillic letters to Latin; return None when there is nothing to convert."""
     raw = (value or "").strip()
@@ -118,10 +203,19 @@ class CatalogNameResolver:
         key = normalize_name_key(query)
         if not key:
             return None
-        return self._aliases.get(key)
+        hit = self._aliases.get(key)
+        if hit:
+            return hit
+        if not has_cyrillic(query):
+            return None
+        for guess in uk_nominative_guesses(query):
+            hit = self._aliases.get(normalize_name_key(guess))
+            if hit:
+                return hit
+        return None
 
     def candidates(self, query: str) -> tuple[str, ...]:
-        """Deduped search forms: alias → translit → original → title-case Latin variants."""
+        """Deduped search forms: alias → case-lemma → translit → original → Latin variants."""
         raw = (query or "").strip()
         if not raw:
             return ()
@@ -133,8 +227,13 @@ class CatalogNameResolver:
             if text and text not in ordered:
                 ordered.append(text)
 
-        aliased = self.alias(raw)
-        add(aliased)
+        exact = self._aliases.get(normalize_name_key(raw))
+        add(exact)
+        if not exact:
+            add(self.alias(raw))
+            for guess in uk_nominative_guesses(raw):
+                add(self._aliases.get(normalize_name_key(guess)))
+                add(transliterate_cyrillic(guess))
 
         translit = transliterate_cyrillic(raw)
         add(translit)
