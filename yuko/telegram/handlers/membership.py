@@ -7,11 +7,15 @@ import logging
 from aiogram import Bot, F, Router
 from aiogram.types import ChatJoinRequest, ChatMemberUpdated, Message
 
+from yuko.domain.cafe import JoinedPerson, JoinNote
 from yuko.repositories.chats import ChatRepository
-from yuko.services.moderation import JoinBurstTracker
+from yuko.services.cafe_quiet import JoinGreetingLog, humans_to_greet, is_cafe_group, is_staff_chat
+from yuko.services.moderation import JOIN_BURST_THRESHOLD, JoinBurstTracker
 from yuko.services.ops import OpsService, membership_events
-from yuko.telegram.context import BotIdentity
+from yuko.settings import ConfigLoader
+from yuko.telegram.context import BotIdentity, thread_id_of
 from yuko.telegram.notices import send_notice
+from yuko.telegram.presenters.join import send_join_greeting
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +24,7 @@ router = Router()
 _PRESENT = {"member", "administrator", "restricted", "creator"}
 _ABSENT = {"left", "kicked"}
 _JOIN_BURST = JoinBurstTracker()
+_JOIN_GREETS = JoinGreetingLog()
 
 
 def _flags(member: object) -> tuple[str, bool, bool]:
@@ -39,12 +44,31 @@ def _chat_status(member_status: str) -> str:
     return "active"
 
 
+def reset_join_watch() -> None:
+    """Clear process-local join burst and greeting memory. Tests only."""
+    global _JOIN_BURST, _JOIN_GREETS
+    _JOIN_BURST = JoinBurstTracker()
+    _JOIN_GREETS = JoinGreetingLog()
+
+
 def _bot_label(user: object) -> str:
     user_id = getattr(user, "id", None)
     name = getattr(user, "first_name", None) or getattr(user, "username", None) or "бот"
     username = getattr(user, "username", None)
     handle = f" @{username}" if username else ""
     return f"{name}{handle} ({user_id})"
+
+
+def _joined_person(user: object) -> JoinedPerson | None:
+    user_id = int(getattr(user, "id", 0) or 0)
+    if user_id <= 0:
+        return None
+    return JoinedPerson(
+        user_id=user_id,
+        first_name=str(getattr(user, "first_name", "") or ""),
+        is_bot=bool(getattr(user, "is_bot", False)),
+        username=getattr(user, "username", None),
+    )
 
 
 async def _note_joins(
@@ -57,15 +81,18 @@ async def _note_joins(
     joined_users: list[object],
     self_id: int,
     message_id: int | None = None,
-) -> None:
-    if chat_type not in {"group", "supergroup"}:
-        return
+) -> JoinNote:
+    if not is_cafe_group(chat_type):
+        return JoinNote(humans=(), burst=False, burst_count=0)
+    humans: list[JoinedPerson] = []
     human_ids: list[int] = []
     for user in joined_users:
-        user_id = int(getattr(user, "id", 0) or 0)
-        if user_id and user_id == self_id:
+        person = _joined_person(user)
+        if person is None:
             continue
-        if bool(getattr(user, "is_bot", False)):
+        if person.user_id == self_id:
+            continue
+        if person.is_bot:
             notice = await ops_service.suspicious_join(
                 "foreign_bot",
                 chat_id=chat_id,
@@ -76,10 +103,14 @@ async def _note_joins(
             )
             await send_notice(bot, notice)
             continue
-        if user_id:
-            human_ids.append(user_id)
+        humans.append(person)
+        human_ids.append(person.user_id)
+    burst = False
+    burst_count = 0
     if human_ids:
         hit = _JOIN_BURST.observe(chat_id, user_ids=tuple(human_ids))
+        burst_count = hit.count
+        burst = hit.should_alert or hit.count >= JOIN_BURST_THRESHOLD
         if hit.should_alert:
             notice = await ops_service.suspicious_join(
                 "join_burst",
@@ -90,6 +121,31 @@ async def _note_joins(
                 message_id=message_id,
             )
             await send_notice(bot, notice)
+    return JoinNote(humans=tuple(humans), burst=burst, burst_count=burst_count)
+
+
+async def _greet_human_joins(
+    *,
+    bot: Bot,
+    chat_id: int,
+    chat_type: str,
+    note: JoinNote,
+    self_id: int,
+    config: ConfigLoader | None,
+    thread_id: int | None = None,
+) -> None:
+    if not is_cafe_group(chat_type) or is_staff_chat(config, chat_id):
+        return
+    for person in humans_to_greet(note.humans, self_id=self_id, burst=note.burst):
+        if not _JOIN_GREETS.claim(chat_id, person.user_id):
+            continue
+        await send_join_greeting(
+            bot,
+            chat_id=chat_id,
+            person=person,
+            thread_id=thread_id,
+            language="uk",
+        )
 
 
 @router.my_chat_member()
@@ -160,9 +216,10 @@ async def on_new_chat_members(
     bot: Bot,
     ops_service: OpsService,
     bot_identity: BotIdentity,
+    config: ConfigLoader | None = None,
 ) -> None:
     members = list(message.new_chat_members or [])
-    await _note_joins(
+    note = await _note_joins(
         bot=bot,
         ops_service=ops_service,
         chat_id=message.chat.id,
@@ -172,6 +229,16 @@ async def on_new_chat_members(
         self_id=bot_identity.id,
         message_id=message.message_id,
     )
+    thread_id = thread_id_of(message) or None
+    await _greet_human_joins(
+        bot=bot,
+        chat_id=message.chat.id,
+        chat_type=str(message.chat.type),
+        note=note,
+        self_id=bot_identity.id,
+        config=config,
+        thread_id=thread_id,
+    )
 
 
 @router.chat_member()
@@ -180,6 +247,7 @@ async def on_chat_member(
     bot: Bot,
     ops_service: OpsService,
     bot_identity: BotIdentity,
+    config: ConfigLoader | None = None,
 ) -> None:
     """Other members' joins. Telegram delivers this only when the bot is admin."""
     chat = event.chat
@@ -193,7 +261,7 @@ async def on_chat_member(
     user = getattr(event.new_chat_member, "user", None)
     if user is None:
         return
-    await _note_joins(
+    note = await _note_joins(
         bot=bot,
         ops_service=ops_service,
         chat_id=chat.id,
@@ -201,6 +269,14 @@ async def on_chat_member(
         chat_type=chat_type,
         joined_users=[user],
         self_id=bot_identity.id,
+    )
+    await _greet_human_joins(
+        bot=bot,
+        chat_id=chat.id,
+        chat_type=chat_type,
+        note=note,
+        self_id=bot_identity.id,
+        config=config,
     )
 
 
