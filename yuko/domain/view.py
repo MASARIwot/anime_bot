@@ -88,6 +88,9 @@ class CallbackOutcome:
     photo_caption: str | None = None
     follow_up: str | None = None
     cache_key: str | None = None
+    # Prefer editing the callback message (editMessageMedia / edit text) and
+    # only send a new message when Telegram rejects the edit.
+    edit_in_place: bool = False
     prompt: Screen | None = None
     prompt_ids: tuple[str, ...] = ()
     reply_prompt_id: str | None = None

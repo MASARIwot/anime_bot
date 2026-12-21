@@ -84,24 +84,14 @@ async def handle_callback(
                 ephemeral_id=ephemeral_id,
             )
         else:
-            try:
-                if outcome.edit.rich is not None:
-                    from yuko.telegram.presenters.rich import rich_message_for
-
-                    edited = await query.message.edit_text(
-                        body, reply_markup=markup, rich_message=rich_message_for(outcome.edit.rich)
-                    )
-                else:
-                    edited = await query.message.edit_text(body, reply_markup=markup)
-                if edited is not None and getattr(edited, "message_id", None):
-                    edited_id = edited.message_id
-            except Exception:
-                try:
-                    answered = await query.message.answer(body, reply_markup=markup)
-                    if answered is not None:
-                        edited_id = answered.message_id
-                except Exception:
-                    logger.warning("Callback edit failed")
+            edited_id = await _edit_or_replace_text(
+                query.message,
+                body=body,
+                markup=markup,
+                screen=outcome.edit,
+                edit_in_place=outcome.edit_in_place,
+                fallback_id=edited_id,
+            )
         reply_message_id = None
         if outcome.prompt is not None:
             try:
@@ -209,6 +199,90 @@ async def _edit_ephemeral_screen(
     return ephemeral_id
 
 
+def _message_not_modified(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    return "message is not modified" in text
+
+
+async def _best_effort_delete(message) -> None:
+    try:
+        await message.delete()
+    except Exception:
+        logger.info("Could not delete prior callback message before replace")
+
+
+async def _edit_or_replace_text(
+    message,
+    *,
+    body: str,
+    markup,
+    screen,
+    edit_in_place: bool,
+    fallback_id: int,
+) -> int:
+    """editMessageText when possible; photo→text falls back to send (after delete)."""
+    # Text/keyboard-only updates on an existing text message.
+    if not getattr(message, "photo", None) and not getattr(message, "animation", None):
+        try:
+            if screen.rich is not None:
+                from yuko.telegram.presenters.rich import rich_message_for
+
+                edited = await message.edit_text(
+                    body, reply_markup=markup, rich_message=rich_message_for(screen.rich)
+                )
+            else:
+                edited = await message.edit_text(body, reply_markup=markup)
+            if edited is not None and getattr(edited, "message_id", None):
+                return edited.message_id
+            return fallback_id
+        except Exception as exc:
+            if _message_not_modified(exc):
+                return fallback_id
+            # Caption-only text message variants are rare; try markup if body unchanged path missed.
+            try:
+                await message.edit_reply_markup(reply_markup=markup)
+                return fallback_id
+            except Exception:
+                pass
+    # Photo → menu/text: Telegram rejects editMessageText; replace instead of
+    # stuffing menu copy into the old caption under the wrong portrait.
+    if edit_in_place:
+        await _best_effort_delete(message)
+    try:
+        answered = await message.answer(body, reply_markup=markup)
+        if answered is not None:
+            return answered.message_id
+    except Exception:
+        logger.warning("Callback edit failed")
+    return fallback_id
+
+
+async def _try_edit_photo_in_place(message, photo, caption: str, markup) -> bool:
+    """editMessageMedia for card→card. Text→photo returns False (send / replace).
+
+    On media failure do not edit_caption: that would keep the previous portrait
+    under the next card's text. Fall through to send instead.
+    """
+    from aiogram.enums import ParseMode
+    from aiogram.types import InputMediaPhoto
+
+    if not getattr(message, "photo", None):
+        return False
+    try:
+        media = InputMediaPhoto(
+            media=photo,
+            caption=caption,
+            parse_mode=ParseMode.HTML,
+        )
+        await message.edit_media(media=media, reply_markup=markup)
+        return True
+    except Exception as media_exc:
+        if _message_not_modified(media_exc):
+            return True
+        logger.info("In-place photo edit failed; will send a new message")
+        return False
+
+
 async def _post_detail(query: CallbackQuery, bot: Bot, outcome, ops: OpsRepository | None) -> None:
     message = query.message
     if message is None:
@@ -239,6 +313,15 @@ async def _post_detail(query: CallbackQuery, bot: Bot, outcome, ops: OpsReposito
                 await send_screen(message, outcome.post)
             except Exception:
                 logger.info("Rich anime detail fell back to the poster caption")
+        if outcome.edit_in_place and await _try_edit_photo_in_place(message, photo, caption, markup):
+            if outcome.follow_up:
+                try:
+                    await message.answer(outcome.follow_up, **kwargs)
+                except Exception:
+                    logger.warning("Anime detail overflow send failed")
+            return
+        if outcome.edit_in_place:
+            await _best_effort_delete(message)
         try:
             from aiogram.enums import ParseMode
 
