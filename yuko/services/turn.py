@@ -66,6 +66,8 @@ from yuko.services.steam_news import (
     format_steam_news_context,
     steam_news_ask_from_text,
 )
+from yuko.domain.metrics import MetricName
+from yuko.services.metrics import MetricsRecorder, span, timed
 from yuko.services.stickers import StickerCatalog
 
 logger = logging.getLogger(__name__)
@@ -475,6 +477,7 @@ class TurnService:
         reports: object | None = None,
         polls: PollService | None = None,
         gaps: GapNoteService | None = None,
+        metrics: MetricsRecorder | None = None,
     ) -> None:
         self._messages = messages
         self._users = users
@@ -512,13 +515,15 @@ class TurnService:
         self._reports = reports
         self._polls = polls
         self._gaps = gaps
+        self._metrics = metrics
         self._intent_ambiguous = False
 
     async def handle(self, request: TurnRequest) -> TurnResult:
         lock = await self._locks.lock_for(request.chat_id)
         async with lock:
             try:
-                return await self._handle_locked(request)
+                async with span(self._metrics, MetricName.HANDLER_TURN):
+                    return await self._handle_locked(request)
             except Exception as exc:
                 logger.exception("Turn failed for chat %s", request.chat_id)
                 if self._ops is not None:
@@ -796,7 +801,11 @@ class TurnService:
         state.steps.append("classify_vibe")
         deps = self._deps(state)
         try:
-            state.vibe = await self._vibe.classify(text=state.text, context=state.recalled_block, deps=deps)
+            state.vibe = await timed(
+                self._metrics,
+                MetricName.LLM_VIBE,
+                self._vibe.classify(text=state.text, context=state.recalled_block, deps=deps),
+            )
         except Exception as exc:
             logger.warning("Vibe classification failed for chat %s", state.request.chat_id)
             state.vibe = "chill"
@@ -816,8 +825,10 @@ class TurnService:
         deps = self._deps(state)
         self._intent_ambiguous = False
         try:
-            classified: IntentResult = await self._intent.classify(
-                text=state.text, context=state.recalled_block, deps=deps
+            classified: IntentResult = await timed(
+                self._metrics,
+                MetricName.LLM_INTENT,
+                self._intent.classify(text=state.text, context=state.recalled_block, deps=deps),
             )
             state.intent = classified.intent
             state.query = classified.query
@@ -886,7 +897,9 @@ class TurnService:
         today = datetime.now().strftime("%B %Y")
         try:
             if state.intent == "anime_airing" and self._anime is not None:
-                shows = await self._anime.currently_airing(limit=8)
+                shows = await timed(
+                    self._metrics, MetricName.TOOL_ANIME, self._anime.currently_airing(limit=8)
+                )
                 if shows:
                     state.airing_shows = list(shows)
                     source = str(shows[0].get("source") or "anime API")
@@ -903,7 +916,9 @@ class TurnService:
                             thread_id=state.request.thread_id,
                         )
             elif state.intent == "anime_search" and state.query and self._anime is not None:
-                anime = await self._anime.search(state.query)
+                anime = await timed(
+                    self._metrics, MetricName.TOOL_ANIME, self._anime.search(state.query)
+                )
                 if anime:
                     state.anime_hit = anime
                     source = str(anime.get("source") or "anime API")
@@ -927,24 +942,52 @@ class TurnService:
                     state.anime_context = state.tool_context
             elif state.intent == "steam_news" and self._steam_news_tool is not None:
                 query = (state.query or "").strip() or None
-                feed = await self._steam_news_tool.call(query, language=state.language)
+                feed = await timed(
+                    self._metrics,
+                    MetricName.TOOL_STEAM_NEWS,
+                    self._steam_news_tool.call(query, language=state.language),
+                )
                 await self._note_steam_news(state, feed)
                 state.tool_context = format_steam_news_context(feed, language=state.language)
             elif state.intent == "steam_search" and self._steam is not None:
-                await self._prefetch_steam(state, today=today)
+                await timed(
+                    self._metrics, MetricName.TOOL_STEAM, self._prefetch_steam(state, today=today)
+                )
             elif state.intent == "game_search":
                 if self._catalogs and self._catalogs.matching(state.text):
-                    await self._prefetch_franchise(state, today=today)
+                    await timed(
+                        self._metrics,
+                        MetricName.TOOL_FRANCHISE,
+                        self._prefetch_franchise(state, today=today),
+                    )
                 elif self._steam is not None:
-                    await self._prefetch_steam(state, today=today)
+                    await timed(
+                        self._metrics,
+                        MetricName.TOOL_STEAM,
+                        self._prefetch_steam(state, today=today),
+                    )
                 elif self._catalogs:
-                    await self._prefetch_franchise(state, today=today)
+                    await timed(
+                        self._metrics,
+                        MetricName.TOOL_FRANCHISE,
+                        self._prefetch_franchise(state, today=today),
+                    )
             elif state.intent == "entity_lookup":
-                await self._prefetch_entity_lookup(state, today=today)
+                await timed(
+                    self._metrics,
+                    MetricName.TOOL_ENTITY_LOOKUP,
+                    self._prefetch_entity_lookup(state, today=today),
+                )
             elif state.intent in {"vision", "video"} and self._catalogs:
-                await self._prefetch_franchise_for_vision(state, today=today)
+                await timed(
+                    self._metrics,
+                    MetricName.TOOL_FRANCHISE,
+                    self._prefetch_franchise_for_vision(state, today=today),
+                )
             elif state.intent == "web_search" and state.query and self._web is not None:
-                state.tool_context = await self._web.context(state.query)
+                state.tool_context = await timed(
+                    self._metrics, MetricName.TOOL_WEB, self._web.context(state.query)
+                )
         except Exception:
             logger.warning("Tool prefetch failed for chat %s", state.request.chat_id)
 
@@ -975,12 +1018,16 @@ class TurnService:
             # Mention/reply attached media even when the classifier picked another intent.
             user_text += "\n\n[User shared media with this message. Consider the image(s) when answering.]"
         try:
-            state.draft = await self._reply.generate(
-                system=system,
-                user_text=user_text,
-                deps=self._deps(state),
-                images=images,
-                image_mime=state.request.media_mime or "image/jpeg",
+            state.draft = await timed(
+                self._metrics,
+                MetricName.LLM_REPLY,
+                self._reply.generate(
+                    system=system,
+                    user_text=user_text,
+                    deps=self._deps(state),
+                    images=images,
+                    image_mime=state.request.media_mime or "image/jpeg",
+                ),
             )
         except Exception as exc:
             logger.warning("Reply model failed for chat %s", state.request.chat_id)

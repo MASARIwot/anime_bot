@@ -59,6 +59,7 @@ async def sessions(engine: AsyncEngine):
             text(
                 """
                 TRUNCATE TABLE
+                    metric_hourly, metric_minute, metric_samples,
                     gap_signals, media_files, prompt_rules, ops_events, feedback, menu_items,
                     moderation_actions, warns, reports, blocklist_keywords,
                     watch_runs, watch_tasks, pending_actions, summaries, facts,

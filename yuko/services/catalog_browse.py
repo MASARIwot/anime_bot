@@ -29,6 +29,8 @@ from yuko.integrations.franchise import CatalogRegistry
 from yuko.integrations.gallery40k import Gallery40kImageClient
 from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.services.memory import callback_data
+from yuko.domain.metrics import MetricName
+from yuko.services.metrics import MetricsRecorder, timed
 from yuko.services.rich_docs import plain
 
 PICK_TTL = timedelta(days=7)
@@ -100,6 +102,7 @@ class CatalogBrowseService:
         translator: Translator | None = None,
         # Legacy test hook — ignored for live Primarch art (Fandom CDN blocked).
         fandom_images: object | None = None,
+        metrics: MetricsRecorder | None = None,
     ) -> None:
         self._pending = pending
         self._catalogs = catalogs
@@ -110,9 +113,31 @@ class CatalogBrowseService:
         )
         self._translator: Translator = translator or PassthroughTranslator()
         self._names = default_cafe_display_names()
+        self._metrics = metrics
         _ = fandom_images  # kept so older call sites do not break mid-rollout
 
     async def screen_for_ask(
+        self,
+        ask: CatalogBrowseAsk | None = None,
+        *,
+        text: str = "",
+        language: str,
+        chat_id: int,
+        thread_id: int = 0,
+    ) -> Screen | None:
+        return await timed(
+            self._metrics,
+            MetricName.CATALOG_BROWSE_MENU,
+            self._screen_for_ask(
+                ask,
+                text=text,
+                language=language,
+                chat_id=chat_id,
+                thread_id=thread_id,
+            ),
+        )
+
+    async def _screen_for_ask(
         self,
         ask: CatalogBrowseAsk | None = None,
         *,
@@ -153,23 +178,31 @@ class CatalogBrowseService:
         if browse_set is None or not browse_set.cards:
             return CallbackOutcome(toast=strings.CATALOG_BROWSE_EMPTY, alert=True)
         if action == "menu":
-            screen = await self.menu_screen(
-                browse_set,
-                language=language,
-                chat_id=chat_id,
-                thread_id=thread_id,
+            screen = await timed(
+                self._metrics,
+                MetricName.CATALOG_BROWSE_MENU,
+                self.menu_screen(
+                    browse_set,
+                    language=language,
+                    chat_id=chat_id,
+                    thread_id=thread_id,
+                ),
             )
             return CallbackOutcome(edit=screen, changed=True)
         if action in {"show", "next", "pick"}:
             index = int(payload.get("index") or 0)
             if action == "next":
                 index = (index + 1) % len(browse_set.cards)
-            return await self.card_outcome(
-                browse_set,
-                index=index,
-                language=language,
-                chat_id=chat_id,
-                thread_id=thread_id,
+            return await timed(
+                self._metrics,
+                MetricName.CATALOG_BROWSE_CARD,
+                self.card_outcome(
+                    browse_set,
+                    index=index,
+                    language=language,
+                    chat_id=chat_id,
+                    thread_id=thread_id,
+                ),
             )
         return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
 

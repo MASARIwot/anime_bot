@@ -36,6 +36,7 @@ from yuko.repositories.facts import PostgresFactRepository
 from yuko.repositories.gaps import PostgresGapRepository
 from yuko.repositories.menu import PostgresMenuRepository
 from yuko.repositories.messages import PostgresMessageRepository
+from yuko.repositories.metrics import PostgresMetricsRepository
 from yuko.repositories.moderation import PostgresModerationRepository
 from yuko.repositories.ops import PostgresOpsRepository
 from yuko.repositories.pending_actions import PostgresPendingActionRepository
@@ -50,6 +51,7 @@ from yuko.services.gap_notes import GapNoteService
 from yuko.services.memory import MemoryService
 from yuko.services.menu import MenuService
 from yuko.services.menu_seed import seed_menu_if_empty
+from yuko.services.metrics import MetricsRecorder, MetricsRetentionService, StatsService
 from yuko.services.ops import OpsService
 from yuko.services.picker import AnimePickerService
 from yuko.services.polls import PollService
@@ -103,6 +105,9 @@ class RewriteRuntime:
     scheduler: Scheduler
     summaries: SummaryService
     retention: RetentionService
+    metrics_recorder: MetricsRecorder
+    metrics_retention: MetricsRetentionService
+    stats: StatsService
 
 
 class _Embedder:
@@ -180,12 +185,17 @@ async def build_runtime(
         pending, steam_news_tool, messages_repo, gaps=gap_notes
     )
     translator = PydanticTranslateAgent(models)
+    metrics_repo = PostgresMetricsRepository(sessions)
+    metrics_recorder = MetricsRecorder(metrics_repo)
+    metrics_retention = MetricsRetentionService(metrics_repo)
+    stats = StatsService(metrics_repo, config, recorder=metrics_recorder)
     catalog_browse = CatalogBrowseService(
         pending,
         catalogs,
         warhammer=warhammer40k,
         genshin=genshin,
         translator=translator,
+        metrics=metrics_recorder,
     )
     picker = AnimePickerService(
         pending,
@@ -246,6 +256,7 @@ async def build_runtime(
         reports=reports,
         polls=poll_service,
         gaps=gap_notes,
+        metrics=metrics_recorder,
     )
     commands_service = CommandService(
         users=users,
@@ -286,6 +297,7 @@ async def build_runtime(
         summaries=summary_service,
         retention=retention_service,
         gaps=gap_notes,
+        metrics_retention=metrics_retention,
     )
     return RewriteRuntime(
         config=config,
@@ -319,6 +331,9 @@ async def build_runtime(
         scheduler=scheduler,
         summaries=summary_service,
         retention=retention_service,
+        metrics_recorder=metrics_recorder,
+        metrics_retention=metrics_retention,
+        stats=stats,
     )
 
 
@@ -345,6 +360,7 @@ def build_dispatcher(runtime: RewriteRuntime) -> Dispatcher:
     dispatcher["privacy"] = runtime.privacy
     dispatcher["ops_service"] = runtime.ops_service
     dispatcher["chats"] = runtime.chats
+    dispatcher["stats"] = runtime.stats
     dispatcher.message.middleware(IdentityMiddleware(runtime.chats, runtime.users, runtime.ops_service))
     dispatcher.include_router(commands.router)
     dispatcher.include_router(admin.router)

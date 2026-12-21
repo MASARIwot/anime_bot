@@ -1,4 +1,4 @@
-"""Menu administration. Allowed only for configured admin ids."""
+"""Menu administration and Support /stats. Allowed only for configured admin ids."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from aiogram.types import Message
 
 from yuko.services.commands import CommandService
 from yuko.services.menu import MenuService
+from yuko.services.metrics import StatsService
 from yuko.telegram.context import BotIdentity, command_target
 
 router = Router()
@@ -95,3 +96,18 @@ async def menu_show_admin(
     if reply is None:
         return
     await message.reply(reply)
+
+
+@router.message(Command("stats"))
+async def stats_command(
+    message: Message,
+    bot_identity: BotIdentity,
+    stats: StatsService,
+) -> None:
+    """Latency/counters for Support chat only (ADMIN_IDS + MODERATION_CHAT_ID)."""
+    if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
+        return
+    if not stats.allowed(user_id=message.from_user.id, chat_id=message.chat.id):
+        return
+    text = await stats.render()
+    await message.reply(text, disable_web_page_preview=True)
