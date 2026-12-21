@@ -469,6 +469,7 @@ class TurnService:
         picker: object | None = None,
         steam_news: SteamNewsPickerService | None = None,
         steam_news_tool: SteamNewsCaller | None = None,
+        catalog_browse: object | None = None,
         ops: object | None = None,
         watch: object | None = None,
         reports: object | None = None,
@@ -505,6 +506,7 @@ class TurnService:
         self._picker = picker
         self._steam_news = steam_news
         self._steam_news_tool = steam_news_tool
+        self._catalog_browse = catalog_browse
         self._ops = ops
         self._watch = watch
         self._reports = reports
@@ -829,6 +831,9 @@ class TurnService:
         steam_news = await self._maybe_steam_news_menu(state)
         if steam_news is not None:
             return steam_news
+        catalog_browse = await self._maybe_catalog_browse(state)
+        if catalog_browse is not None:
+            return catalog_browse
         poll = await self._maybe_poll(state)
         if poll is not None:
             return poll
@@ -1342,6 +1347,40 @@ class TurnService:
         if screen is None:
             return None
         state.intent = "steam_news"
+        self._clock.mark(state.request.chat_id)
+        if screen.text:
+            await self._messages.add(
+                chat_id=state.request.chat_id,
+                thread_id=state.request.thread_id,
+                user_id=state.request.user_id,
+                role="assistant",
+                content=plain_screen_text(screen.text),
+            )
+        return self._result(
+            state,
+            "reply",
+            (OutgoingMessage(text=screen.text, html=True),),
+            screen=screen,
+        )
+
+    async def _maybe_catalog_browse(self, state: _TurnState) -> TurnResult | None:
+        """Named catalog set as menu → photo/blurb → next (Primarchs, Genshin, …)."""
+        if self._catalog_browse is None:
+            return None
+        from yuko.domain.catalog_browse import parse_catalog_browse_ask
+
+        ask = parse_catalog_browse_ask(state.text)
+        if ask is None:
+            return None
+        screen = await self._catalog_browse.screen_for_ask(
+            ask,
+            language=state.language,
+            chat_id=state.request.chat_id,
+            thread_id=state.request.thread_id,
+        )
+        if screen is None:
+            return None
+        state.intent = "catalog_browse"
         self._clock.mark(state.request.chat_id)
         if screen.text:
             await self._messages.add(

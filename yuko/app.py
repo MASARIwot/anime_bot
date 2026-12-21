@@ -44,6 +44,7 @@ from yuko.repositories.retention import PostgresRetentionRepository
 from yuko.repositories.summaries import PostgresSummaryRepository
 from yuko.repositories.users import PostgresUserRepository
 from yuko.services.callbacks import CallbackService
+from yuko.services.catalog_browse import CatalogBrowseService
 from yuko.services.commands import CommandService
 from yuko.services.gap_notes import GapNoteService
 from yuko.services.memory import MemoryService
@@ -92,6 +93,7 @@ class RewriteRuntime:
     menu_board: MenuService
     picker: AnimePickerService
     steam_news_board: SteamNewsPickerService
+    catalog_browse: CatalogBrowseService
     ops: PostgresOpsRepository
     ops_service: OpsService
     reports: ReportService
@@ -177,6 +179,12 @@ async def build_runtime(
     steam_news_board = SteamNewsPickerService(
         pending, steam_news_tool, messages_repo, gaps=gap_notes
     )
+    catalog_browse = CatalogBrowseService(
+        pending,
+        catalogs,
+        warhammer=warhammer40k,
+        genshin=genshin,
+    )
     picker = AnimePickerService(
         pending,
         anime,
@@ -230,6 +238,7 @@ async def build_runtime(
         picker=picker,
         steam_news=steam_news_board,
         steam_news_tool=steam_news_tool,
+        catalog_browse=catalog_browse,
         ops=ops_service,
         watch=watch_service,
         reports=reports,
@@ -256,6 +265,7 @@ async def build_runtime(
         menu=menu_board,
         picker=picker,
         steam_news=steam_news_board,
+        catalog_browse=catalog_browse,
         watch=watch_service,
         polls=poll_service,
     )
@@ -297,6 +307,7 @@ async def build_runtime(
         menu_board=menu_board,
         picker=picker,
         steam_news_board=steam_news_board,
+        catalog_browse=catalog_browse,
         ops=ops,
         ops_service=ops_service,
         reports=reports,
