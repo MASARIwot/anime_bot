@@ -194,9 +194,15 @@ class CommandService:
             return strings.SEARCH_EMPTY
         lines = [strings.SEARCH_TITLE.format(query=html.escape(query.strip()))]
         for index, item in enumerate(found, start=1):
+            url = str(item.get("url") or "").strip()
+            if url:
+                href = html.escape(url, quote=True)
+                url_line = f'<a href="{href}">{html.escape(url)}</a>'
+            else:
+                url_line = ""
             lines.append(
                 f"\n<b>{index}. {html.escape(item.get('title') or '')}</b>\n"
-                f"{html.escape(item.get('snippet') or '')}\n{html.escape(item.get('url') or '')}"
+                f"{html.escape(item.get('snippet') or '')}\n{url_line}"
             )
         return "\n".join(lines)
 

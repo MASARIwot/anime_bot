@@ -93,6 +93,44 @@ def test_rich_documents_build_blocks_for_structured_screens() -> None:
     assert any(getattr(block, "type", "") == "table" or block.__class__.__name__.endswith("Table") for block in blocks_for(menu))
 
 
+def test_rich_search_and_report_links_use_explicit_url_entities() -> None:
+    """skip_entity_detection would leave bare https text dead; use RichTextUrl."""
+    from aiogram.types import RichTextUrl
+
+    search = search_document(
+        "Результати",
+        ["1. Frieren wallpapers"],
+        [("Frieren Wallpapers", "https://wallpaperaccess.com/frieren")],
+    )
+    link_blocks = [
+        block
+        for block in blocks_for(search)
+        if getattr(block, "text", None) is not None and not isinstance(block.text, str)
+    ]
+    assert link_blocks
+    assert isinstance(link_blocks[0].text, RichTextUrl)
+    assert link_blocks[0].text.url == "https://wallpaperaccess.com/frieren"
+    assert link_blocks[0].text.text == "Frieren Wallpapers"
+
+    report = report_document(
+        ResearchReport(title="News", findings="Done", sources=("https://example.test/a?x=1&y=2",))
+    )
+    source_items = []
+    for block in blocks_for(report):
+        items = getattr(block, "items", None)
+        if not items:
+            continue
+        for item in items:
+            for inner in getattr(item, "blocks", ()) or ():
+                source_items.append(inner.text)
+    assert source_items
+    assert isinstance(source_items[0], RichTextUrl)
+    assert source_items[0].url == "https://example.test/a?x=1&y=2"
+
+    rich = rich_message_for(search)
+    assert rich.skip_entity_detection is True
+
+
 @pytest.mark.asyncio
 async def test_rich_screen_falls_back_to_escaped_html() -> None:
     document = RichDocument(kind="menu", title="Menu", sections=(RichSection(items=("Tea",)),))

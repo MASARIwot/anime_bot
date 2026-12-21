@@ -164,6 +164,8 @@ def test_report_escapes_html() -> None:
     assert "&lt;b&gt;Title&lt;/b&gt;" in body
     assert "A &amp; B &lt;script&gt;" in body
     assert "&amp;" in body
+    assert '<a href="https://example.test/?a=1&amp;b=2">' in body
+    assert "https://example.test/?a=1&amp;b=2</a>" in body
 
 
 @pytest.mark.asyncio

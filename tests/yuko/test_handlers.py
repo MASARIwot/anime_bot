@@ -212,6 +212,7 @@ async def test_commands_work_for_opted_out_user(sessions) -> None:
     assert "Frieren" in news
     search = await commands.search("matcha", "en")
     assert "example.test" in search
+    assert '<a href="https://example.test">' in search or '<a href="http://example.test">' in search
     start = await commands.start(chat_type="private", language="uk", payload="settings")
     assert "Юко" in start or "Yuko" in start
     help_group = await commands.help(chat_type="supergroup", language="uk")
