@@ -2,6 +2,10 @@
 
 Works for any named set (Primarchs, Genshin characters, …). Providers load
 cards from live catalogs; blurbs stay sourced; missing art stays honest.
+
+Primarch portraits: Wahapedia has none. Fandom ``pageimages`` CDN is
+Cloudflare-blocked from this egress and from Telegram ``sendPhoto``. Live
+attachable art comes from ``40k.gallery`` / ``artwork.40k.gallery`` instead.
 """
 
 from __future__ import annotations
@@ -10,6 +14,7 @@ import html
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
+from yuko.agents.translate import PassthroughTranslator, Translator
 from yuko.domain.catalog_browse import (
     CatalogBrowseAsk,
     CatalogBrowseSet,
@@ -20,8 +25,8 @@ from yuko.domain.franchise import CatalogEntry
 from yuko.domain.view import Button, CallbackOutcome, RichDocument, RichSection, Screen
 from yuko.i18n import catalog
 from yuko.integrations.catalog_names import default_cafe_display_names
-from yuko.integrations.fandom_images import FandomPageImageClient
 from yuko.integrations.franchise import CatalogRegistry
+from yuko.integrations.gallery40k import Gallery40kImageClient
 from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.services.memory import callback_data
 from yuko.services.rich_docs import plain
@@ -29,6 +34,15 @@ from yuko.services.rich_docs import plain
 PICK_TTL = timedelta(days=7)
 GENSHIN_MENU_LIMIT = 12
 MENU_COLUMNS = 2
+
+# Sourced faction labels for UA café cards (Wahapedia English → café UA).
+_FACTION_UA: dict[str, str] = {
+    "Space Marines": "Космодесант",
+    "Thousand Sons": "Тисяча Синів",
+    "World Eaters": "Ненажерливі",
+    "Death Guard": "Гвардія Смерті",
+    "Emperor's Children": "Діти Імператора",
+}
 
 
 def escape(value: object) -> str:
@@ -42,12 +56,25 @@ def truncate_blurb(text: str, limit: int = 320) -> str:
     return value[: limit - 3].rstrip() + "..."
 
 
+def localize_faction(name: str, *, language: str) -> str:
+    raw = (name or "").strip()
+    if not raw:
+        return raw
+    if language == "en":
+        return raw
+    return _FACTION_UA.get(raw, raw)
+
+
 class WarhammerPrimarchSource(Protocol):
     async def list_primarchs(self) -> list[CatalogEntry]: ...
 
 
 class GenshinCharacterSource(Protocol):
     async def list_characters(self, *, limit: int = 12, offset: int = 0) -> list[CatalogEntry]: ...
+
+
+class PrimarchImageSource(Protocol):
+    async def image_url(self, name: str) -> str | None: ...
 
 
 class CatalogBrowseService:
@@ -60,14 +87,21 @@ class CatalogBrowseService:
         *,
         warhammer: WarhammerPrimarchSource | None = None,
         genshin: GenshinCharacterSource | None = None,
-        fandom_images: FandomPageImageClient | None = None,
+        primarch_images: PrimarchImageSource | None = None,
+        translator: Translator | None = None,
+        # Legacy test hook — ignored for live Primarch art (Fandom CDN blocked).
+        fandom_images: object | None = None,
     ) -> None:
         self._pending = pending
         self._catalogs = catalogs
         self._warhammer = warhammer
         self._genshin = genshin
-        self._fandom = fandom_images if fandom_images is not None else FandomPageImageClient()
+        self._primarch_images: PrimarchImageSource | None = (
+            primarch_images if primarch_images is not None else Gallery40kImageClient()
+        )
+        self._translator: Translator = translator or PassthroughTranslator()
         self._names = default_cafe_display_names()
+        _ = fandom_images  # kept so older call sites do not break mid-rollout
 
     async def screen_for_ask(
         self,
@@ -183,6 +217,8 @@ class CatalogBrowseService:
             chat_id=chat_id,
             thread_id=thread_id,
         )
+        # Caption lives on the photo; post only carries the keyboard so a failed
+        # photo send still answers once (callbacks.py) without a second screen.
         post = Screen(text=caption, rows=nav, html=True)
         if card.image_url:
             return CallbackOutcome(
@@ -192,7 +228,7 @@ class CatalogBrowseService:
                 changed=True,
                 cache_key=f"catalog-browse:{browse_set.set_id}:{card.key}",
             )
-        # No portrait in catalog media — still show blurb + navigation.
+        # No portrait — edit the menu / prior text card in place.
         return CallbackOutcome(edit=post, changed=True)
 
     async def _load_primarchs(self, *, language: str) -> CatalogBrowseSet | None:
@@ -209,9 +245,11 @@ class CatalogBrowseService:
         cards: list[CatalogCard] = []
         for entry in entries:
             image = entry.image_url
-            if not image and self._fandom is not None:
-                image = await self._fandom.image_url(entry.name)
-            cards.append(self._card_from_entry(entry, language=language, image_url=image))
+            if not image and self._primarch_images is not None:
+                image = await self._primarch_images.image_url(entry.name)
+            cards.append(
+                await self._card_from_entry(entry, language=language, image_url=image)
+            )
         title = "Примархи" if language != "en" else "Primarchs"
         return CatalogBrowseSet(
             set_id="warhammer40k:primarchs",
@@ -231,16 +269,18 @@ class CatalogBrowseService:
         entries = await client.list_characters(limit=GENSHIN_MENU_LIMIT, offset=0)
         if not entries:
             return None
-        cards = tuple(self._card_from_entry(entry, language=language) for entry in entries)
+        cards = [
+            await self._card_from_entry(entry, language=language) for entry in entries
+        ]
         title = "Персонажі Genshin" if language != "en" else "Genshin characters"
         return CatalogBrowseSet(
             set_id="genshin:characters",
             title=title,
-            cards=cards,
+            cards=tuple(cards),
             franchise_id="genshin",
         )
 
-    def _card_from_entry(
+    async def _card_from_entry(
         self,
         entry: CatalogEntry,
         *,
@@ -252,14 +292,20 @@ class CatalogBrowseService:
             language=language,
             source=entry.franchise_id,
         )
-        bits = [truncate_blurb(entry.summary)]
+        # Character blurb only — never dump Role / Edition / Loadout datasheet spam.
+        summary = truncate_blurb(entry.summary)
+        if language != "en" and summary:
+            summary = truncate_blurb(await self._translator.translate(summary, language))
+        bits: list[str] = []
         faction = entry.attribute("Faction") or entry.attribute("Element") or entry.attribute("Nation")
         if faction:
             label = "Фракція" if language != "en" else "Faction"
             if entry.attribute("Element"):
                 label = "Елемент" if language != "en" else "Element"
-            bits.insert(0, f"{label}: {faction}")
-        blurb = "\n".join(part for part in bits if part)
+            bits.append(f"{label}: {localize_faction(str(faction), language=language)}")
+        if summary:
+            bits.append(summary)
+        blurb = "\n".join(bits)
         return CatalogCard(
             key=entry.entity_id or entry.name,
             title=title or entry.name,

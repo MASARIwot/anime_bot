@@ -179,16 +179,18 @@ async def build_runtime(
     steam_news_board = SteamNewsPickerService(
         pending, steam_news_tool, messages_repo, gaps=gap_notes
     )
+    translator = PydanticTranslateAgent(models)
     catalog_browse = CatalogBrowseService(
         pending,
         catalogs,
         warhammer=warhammer40k,
         genshin=genshin,
+        translator=translator,
     )
     picker = AnimePickerService(
         pending,
         anime,
-        PydanticTranslateAgent(models),
+        translator,
         messages_repo,
         steam_news=steam_news_board,
     )

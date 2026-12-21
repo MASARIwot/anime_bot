@@ -12,6 +12,7 @@ from yuko.domain.catalog_browse import (
 )
 from yuko.domain.franchise import CatalogEntry
 from yuko.integrations.fandom_images import FandomPageImageClient
+from yuko.integrations.gallery40k import Gallery40kImageClient
 from yuko.integrations.warhammer40k import (
     PRIMARCH_NAME_KEYS,
     Warhammer40kCatalogClient,
@@ -19,7 +20,7 @@ from yuko.integrations.warhammer40k import (
     parse_wahapedia_csv,
 )
 from yuko.repositories.pending_actions import PostgresPendingActionRepository
-from yuko.services.catalog_browse import CatalogBrowseService
+from yuko.services.catalog_browse import CatalogBrowseService, localize_faction
 from yuko.services.callbacks import CallbackService
 from yuko.services.memory import MemoryService
 from yuko.services.privacy import PrivacyService
@@ -109,7 +110,7 @@ class _FakeGenshin:
         return list(self.entries)[offset : offset + limit]
 
 
-class _FakeFandom:
+class _FakeImages:
     def __init__(self, urls: dict[str, str | None]) -> None:
         self.urls = urls
         self.calls: list[str] = []
@@ -117,6 +118,26 @@ class _FakeFandom:
     async def image_url(self, name: str) -> str | None:
         self.calls.append(name)
         return self.urls.get(name)
+
+
+class _UaTranslator:
+    """Deterministic UA blurbs for regression tests (no live LLM)."""
+
+    async def translate(self, text: str, language: str = "uk") -> str:
+        if language != "uk":
+            return text
+        mapping = {
+            "Strategic brilliance and the Emperor's Sword.": (
+                "Стратегічний геній і Меч Імператора."
+            ),
+            "Rage given immortal form.": "Лють у безсмертній подобі.",
+            "Rage.": "Лють.",
+            "Pride.": "Гординя.",
+            "Sword.": "Меч.",
+            "Furina summary.": "Фуріна — резюме.",
+            "Raiden summary.": "Райден — резюме.",
+        }
+        return mapping.get(text, f"UA:{text}")
 
 
 def _primarch_entry(
@@ -180,6 +201,12 @@ def test_primarch_name_keys_cover_wahapedia_spellings() -> None:
     assert "vulkan hestan" not in PRIMARCH_NAME_KEYS
 
 
+def test_localize_faction_ua() -> None:
+    assert localize_faction("Space Marines", language="uk") == "Космодесант"
+    assert localize_faction("World Eaters", language="uk") == "Ненажерливі"
+    assert localize_faction("Space Marines", language="en") == "Space Marines"
+
+
 @pytest.mark.asyncio
 async def test_warhammer_list_primarchs_filters_datasheets() -> None:
     _ScriptedSession.responses = {
@@ -207,15 +234,21 @@ async def test_warhammer_list_primarchs_filters_datasheets() -> None:
 
 
 @pytest.mark.asyncio
-async def test_browse_menu_and_card_with_photo(sessions) -> None:
+async def test_browse_menu_and_ua_card_with_photo(sessions) -> None:
     pending = PostgresPendingActionRepository(sessions)
+    images = _FakeImages(
+        {
+            "Roboute Guilliman": "https://artwork.40k.gallery/wp-content/uploads/Roboute-Guilliman.jpg",
+            "Angron": None,
+        }
+    )
     warhammer = _FakeWarhammer(
         [
             _primarch_entry(
                 "Roboute Guilliman",
                 "138",
                 summary="Strategic brilliance and the Emperor's Sword.",
-                image_url="https://example.test/guilliman.png",
+                image_url=None,
             ),
             _primarch_entry(
                 "Angron",
@@ -229,7 +262,8 @@ async def test_browse_menu_and_card_with_photo(sessions) -> None:
     service = CatalogBrowseService(
         pending,
         warhammer=warhammer,
-        fandom_images=_FakeFandom({}),  # type: ignore[arg-type]
+        primarch_images=images,  # type: ignore[arg-type]
+        translator=_UaTranslator(),  # type: ignore[arg-type]
     )
     screen = await service.screen_for_ask(
         CatalogBrowseAsk(set_id="warhammer40k:primarchs"),
@@ -239,28 +273,43 @@ async def test_browse_menu_and_card_with_photo(sessions) -> None:
     )
     assert screen is not None
     assert "Примархи" in screen.text
+    assert "Обери ім" in screen.text
     assert len(screen.rows) >= 1
     assert all(button.callback_data for row in screen.rows for button in row)
+    assert images.calls == ["Roboute Guilliman", "Angron"]
 
     browse_set = await service.load_set("warhammer40k:primarchs", language="uk")
     assert browse_set is not None
     photo = await service.card_outcome(
         browse_set, index=0, language="uk", chat_id=-100, thread_id=0
     )
-    assert photo.photo_url == "https://example.test/guilliman.png"
+    assert photo.photo_url and "artwork.40k.gallery" in photo.photo_url
     assert photo.photo_caption is not None
-    assert "Гілліман" in photo.photo_caption or "Guilliman" in photo.photo_caption
+    assert "Гілліман" in photo.photo_caption
+    assert "Фракція: Космодесант" in photo.photo_caption
+    assert "Стратегічний геній" in photo.photo_caption
+    assert "Monster Epic Hero" not in photo.photo_caption
+    assert "Role" not in photo.photo_caption
+    assert "Edition" not in photo.photo_caption
+    assert "Loadout" not in photo.photo_caption
+    assert "Emperor's Sword" not in photo.photo_caption
     assert photo.post is not None
     labels = [button.text for row in photo.post.rows for button in row]
     assert "Далі" in labels
     assert "Меню" in labels
+    # Photo path posts once — no separate edit that would duplicate the card.
+    assert photo.edit is None
 
     plain = await service.card_outcome(
         browse_set, index=1, language="uk", chat_id=-100, thread_id=0
     )
     assert plain.photo_url is None
     assert plain.edit is not None
+    assert "Анґрон" in plain.edit.text or "Ангрон" in plain.edit.text
+    assert "Фракція: Ненажерливі" in plain.edit.text
+    assert "Лють у безсмертній подобі" in plain.edit.text
     assert "Прямого зображення" in plain.edit.text
+    assert "Monster Epic Hero" not in plain.edit.text
 
 
 @pytest.mark.asyncio
@@ -277,7 +326,8 @@ async def test_browse_next_and_menu_callbacks(sessions) -> None:
     browse = CatalogBrowseService(
         pending,
         warhammer=warhammer,
-        fandom_images=_FakeFandom({}),  # type: ignore[arg-type]
+        primarch_images=_FakeImages({}),  # type: ignore[arg-type]
+        translator=_UaTranslator(),  # type: ignore[arg-type]
     )
     callbacks = CallbackService(
         pending,
@@ -296,6 +346,7 @@ async def test_browse_next_and_menu_callbacks(sessions) -> None:
     picked = await callbacks.handle(first.callback_data, actor_id=1, chat_id=-55)
     assert picked.photo_url == "https://example.test/a.png"
     assert picked.post is not None
+    assert picked.edit is None
     next_btn = picked.post.rows[0][0]
     nxt = await callbacks.handle(next_btn.callback_data, actor_id=1, chat_id=-55)
     assert nxt.photo_url == "https://example.test/f.png"
@@ -315,7 +366,12 @@ async def test_genshin_character_menu_has_photos(sessions) -> None:
             _genshin_entry("Raiden", "10000052", image="https://example.test/raiden.png"),
         ]
     )
-    service = CatalogBrowseService(pending, genshin=genshin, fandom_images=_FakeFandom({}))  # type: ignore[arg-type]
+    service = CatalogBrowseService(
+        pending,
+        genshin=genshin,
+        primarch_images=_FakeImages({}),  # type: ignore[arg-type]
+        translator=_UaTranslator(),  # type: ignore[arg-type]
+    )
     screen = await service.screen_for_ask(
         text="меню персонажів геншин",
         language="uk",
@@ -339,7 +395,8 @@ async def test_turn_routes_primarch_menu_without_llm_reply(sessions) -> None:
     browse = CatalogBrowseService(
         PostgresPendingActionRepository(sessions),
         warhammer=_FakeWarhammer(pending_entries),
-        fandom_images=_FakeFandom({}),  # type: ignore[arg-type]
+        primarch_images=_FakeImages({}),  # type: ignore[arg-type]
+        translator=_UaTranslator(),  # type: ignore[arg-type]
     )
     turns, reply, intent, _vibe = await build_turns(sessions)
     turns._catalog_browse = browse
@@ -351,7 +408,53 @@ async def test_turn_routes_primarch_menu_without_llm_reply(sessions) -> None:
     assert result.kind == "reply"
     assert result.screen is not None
     assert "Примархи" in result.messages[0].text
+    assert "Обери ім" in result.messages[0].text
+    # Menu-first: no English datasheet dump and no LLM reply.
+    assert "Monster Epic Hero" not in result.messages[0].text
+    assert "Emperor's Sword" not in result.messages[0].text
     assert reply.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_gallery40k_image_client_picks_exact_title() -> None:
+    class _Session:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        def get(self, url):
+            return _Resp()
+
+    class _Resp:
+        status = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def json(self, content_type=None):
+            return [
+                {
+                    "title": {"rendered": "Guilliman vs Angron"},
+                    "source_url": "https://artwork.40k.gallery/Guilliman-vs-Angron.jpg",
+                },
+                {
+                    "title": {"rendered": "Roboute Guilliman"},
+                    "source_url": "https://artwork.40k.gallery/Roboute-Guilliman.jpg",
+                },
+            ]
+
+    client = Gallery40kImageClient(api_base="https://40k.gallery/wp-json/wp/v2")
+    with patch("yuko.integrations.gallery40k.aiohttp.ClientSession", _Session):
+        url = await client.image_url("Roboute Guilliman")
+    assert url == "https://artwork.40k.gallery/Roboute-Guilliman.jpg"
 
 
 @pytest.mark.asyncio
