@@ -13,6 +13,7 @@ from aiogram.types import (
     InputRichBlockTable,
     InputRichMessage,
     RichBlockTableCell,
+    RichTextUrl,
 )
 
 from yuko.domain.view import RichDocument
@@ -20,6 +21,31 @@ from yuko.domain.view import RichDocument
 
 def _cell(value: str, *, header: bool = False) -> RichBlockTableCell:
     return RichBlockTableCell(text=value or "", align="left", valign="top", is_header=header or None)
+
+
+def _http_url(value: str) -> str | None:
+    text = (value or "").strip()
+    if text.startswith("http://") or text.startswith("https://"):
+        return text
+    for part in text.split():
+        cleaned = part.rstrip(".,);]")
+        if cleaned.startswith("http://") or cleaned.startswith("https://"):
+            return cleaned
+    return None
+
+
+def _link_paragraph(label: str, url: str) -> InputRichBlockParagraph:
+    """Explicit URL entity — skip_entity_detection would leave bare URLs dead."""
+    display = (label or url).strip() or url
+    return InputRichBlockParagraph(text=RichTextUrl(text=display, url=url))
+
+
+def _source_paragraph(source: str) -> InputRichBlockParagraph:
+    url = _http_url(source)
+    if not url:
+        return InputRichBlockParagraph(text=source)
+    display = source.strip() or url
+    return InputRichBlockParagraph(text=RichTextUrl(text=display, url=url))
 
 
 def blocks_for(document: RichDocument) -> list:
@@ -49,7 +75,8 @@ def blocks_for(document: RichDocument) -> list:
                 )
             )
         for label, url in section.links:
-            blocks.append(InputRichBlockParagraph(text=f"{label} {url}".strip()))
+            if url:
+                blocks.append(_link_paragraph(label, url))
     if document.details:
         if document.details_summary:
             blocks.append(
@@ -69,7 +96,7 @@ def blocks_for(document: RichDocument) -> list:
         blocks.append(
             InputRichBlockList(
                 items=[
-                    InputRichBlockListItem(blocks=[InputRichBlockParagraph(text=source)])
+                    InputRichBlockListItem(blocks=[_source_paragraph(source)])
                     for source in document.sources
                 ]
             )
@@ -82,4 +109,6 @@ def blocks_for(document: RichDocument) -> list:
 
 
 def rich_message_for(document: RichDocument) -> InputRichMessage:
+    # Keep skip_entity_detection so menu/copy does not pick up accidental @/#.
+    # Search/report URLs are explicit RichTextUrl entities instead.
     return InputRichMessage(blocks=blocks_for(document), skip_entity_detection=True)

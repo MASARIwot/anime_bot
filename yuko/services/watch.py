@@ -221,7 +221,12 @@ def format_report(report: ResearchReport, *, short: bool = False) -> str:
     lines = [f"<b>{title}</b>", escape(findings)]
     if not short:
         for source in report.sources[:6]:
-            lines.append(escape(source))
+            text = str(source or "").strip()
+            if text.startswith("http://") or text.startswith("https://"):
+                href = html.escape(text, quote=True)
+                lines.append(f'<a href="{href}">{escape(text)}</a>')
+            else:
+                lines.append(escape(text))
     body = "\n".join(line for line in lines if line)
     return body[:3900]
 
