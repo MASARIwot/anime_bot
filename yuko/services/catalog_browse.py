@@ -22,7 +22,7 @@ from yuko.domain.catalog_browse import (
     parse_catalog_browse_ask,
 )
 from yuko.domain.franchise import CatalogEntry
-from yuko.domain.view import Button, CallbackOutcome, RichDocument, RichSection, Screen
+from yuko.domain.view import Button, CallbackOutcome, PresentMode, RichDocument, Screen
 from yuko.i18n import catalog
 from yuko.integrations.catalog_names import default_cafe_display_names
 from yuko.integrations.franchise import CatalogRegistry
@@ -159,7 +159,7 @@ class CatalogBrowseService:
                 chat_id=chat_id,
                 thread_id=thread_id,
             )
-            return CallbackOutcome(edit=screen, changed=True)
+            return CallbackOutcome(edit=screen, changed=True, present=PresentMode.REPLACE)
         if action in {"show", "next", "pick"}:
             index = int(payload.get("index") or 0)
             if action == "next":
@@ -190,7 +190,7 @@ class CatalogBrowseService:
             chat_id=chat_id,
             thread_id=thread_id,
         )
-        items = tuple(card.title for card in browse_set.cards)
+        # Keyboard-first: names live on the buttons only — no bullet dump above.
         return Screen(
             text=f"<b>{title}</b>\n\n{intro}",
             rows=rows,
@@ -199,7 +199,6 @@ class CatalogBrowseService:
                 kind="catalog_browse",
                 title=plain(browse_set.title),
                 intro=intro,
-                sections=(RichSection(items=items),),
             ),
         )
 
@@ -226,8 +225,8 @@ class CatalogBrowseService:
             chat_id=chat_id,
             thread_id=thread_id,
         )
-        # Caption lives on the photo; post only carries the keyboard so a failed
-        # photo send still answers once (callbacks.py) without a second screen.
+        # Caption lives on the photo; post carries the keyboard. REPLACE prefers
+        # editMessageMedia / edit text; presenter falls back to delete+send.
         post = Screen(text=caption, rows=nav, html=True)
         if card.image_url:
             return CallbackOutcome(
@@ -235,10 +234,11 @@ class CatalogBrowseService:
                 photo_url=card.image_url,
                 photo_caption=caption,
                 changed=True,
+                present=PresentMode.REPLACE,
                 cache_key=f"catalog-browse:{browse_set.set_id}:{card.key}",
             )
-        # No portrait — edit the menu / prior text card in place.
-        return CallbackOutcome(edit=post, changed=True)
+        # No portrait — replace the menu / prior text card in place.
+        return CallbackOutcome(edit=post, changed=True, present=PresentMode.REPLACE)
 
     async def _load_primarchs(self, *, language: str) -> CatalogBrowseSet | None:
         client = self._warhammer
