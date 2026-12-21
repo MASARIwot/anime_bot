@@ -1,9 +1,10 @@
-"""Optional Fandom page-image enrichment for catalog browse cards.
+"""Optional Fandom page-image helper (not the live Primarch attach path).
 
 Wahapedia datasheets have no portraits. Fandom's MediaWiki ``pageimages`` API
-returns thumbnail URLs for character pages. Static CDN fetches from this egress
-often hit Cloudflare; Telegram's ``sendPhoto`` by URL may still succeed. A miss
-or blocked host stays a miss — never invent art.
+can return thumbnail URLs, but the ``static.wikia.nocookie.net`` CDN is
+Cloudflare-blocked from this egress and from Telegram ``sendPhoto`` — live café
+Primarch cards use ``Gallery40kImageClient`` (``artwork.40k.gallery``) instead.
+Kept for experiments / offline fixtures. A miss stays a miss — never invent art.
 """
 
 from __future__ import annotations
