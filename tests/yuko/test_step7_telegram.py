@@ -81,7 +81,10 @@ def test_rich_documents_build_blocks_for_structured_screens() -> None:
         "Обери",
         [RichSection(heading="Кава", columns=("Назва", "Ціна"), rows=(("Матча", "90"),))],
     )
-    search = search_document("Результати", ["1. Matcha"], [("Matcha", "https://example.test")])
+    search = search_document(
+        "Результати",
+        [("Matcha", "https://example.test", "Green tea")],
+    )
     anime = anime_document("Frieren", "9.1", "A long synopsis " * 20, "Більше", "Trailer: https://example.test")
     report = report_document(ResearchReport(title="News", findings="Something happened", sources=("https://example.test",)))
     for document in (menu, search, anime, report):
@@ -99,18 +102,34 @@ def test_rich_search_and_report_links_use_explicit_url_entities() -> None:
 
     search = search_document(
         "Результати",
-        ["1. Frieren wallpapers"],
-        [("Frieren Wallpapers", "https://wallpaperaccess.com/frieren")],
+        [
+            ("Frieren Wallpapers", "https://wallpaperaccess.com/frieren", "Explore 269 Frieren wallpapers"),
+            ("AlphaCoders", "https://wall.alphacoders.com/frieren", ""),
+        ],
     )
+    blocks = blocks_for(search)
     link_blocks = [
         block
-        for block in blocks_for(search)
+        for block in blocks
         if getattr(block, "text", None) is not None and not isinstance(block.text, str)
     ]
-    assert link_blocks
+    plain_blocks = [
+        block
+        for block in blocks
+        if isinstance(getattr(block, "text", None), str) and block.text not in {"Результати"}
+    ]
+    assert len(link_blocks) == 2
     assert isinstance(link_blocks[0].text, RichTextUrl)
     assert link_blocks[0].text.url == "https://wallpaperaccess.com/frieren"
-    assert link_blocks[0].text.text == "Frieren Wallpapers"
+    assert link_blocks[0].text.text == "1. Frieren Wallpapers"
+    assert link_blocks[1].text.text == "2. AlphaCoders"
+    # Snippet sits under the title; no duplicated bare-URL dump after the list.
+    assert [block.text for block in plain_blocks] == ["Explore 269 Frieren wallpapers"]
+    assert not any(
+        isinstance(getattr(block, "text", None), str)
+        and str(block.text).startswith("http")
+        for block in blocks
+    )
 
     report = report_document(
         ResearchReport(title="News", findings="Done", sources=("https://example.test/a?x=1&y=2",))
@@ -129,6 +148,36 @@ def test_rich_search_and_report_links_use_explicit_url_entities() -> None:
 
     rich = rich_message_for(search)
     assert rich.skip_entity_detection is True
+
+
+def test_rich_search_has_no_separate_url_dump() -> None:
+    """Plain title list + blue URL block was the messy layout; keep one line per hit."""
+    from aiogram.types import InputRichBlockList, RichTextUrl
+
+    search = search_document(
+        "Результати для: wallpaper Frieren",
+        [
+            ("Frieren Wallpapers", "https://wallpaperaccess.com/frieren", "HD pack"),
+            ("Wallpaper Cave", "https://wallpapercave.com/frieren", "Desktop backgrounds"),
+        ],
+    )
+    blocks = blocks_for(search)
+    assert not any(isinstance(block, InputRichBlockList) for block in blocks)
+    urls = [
+        block.text.url
+        for block in blocks
+        if isinstance(getattr(block, "text", None), RichTextUrl)
+    ]
+    assert urls == [
+        "https://wallpaperaccess.com/frieren",
+        "https://wallpapercave.com/frieren",
+    ]
+    labels = [
+        block.text.text
+        for block in blocks
+        if isinstance(getattr(block, "text", None), RichTextUrl)
+    ]
+    assert labels == ["1. Frieren Wallpapers", "2. Wallpaper Cave"]
 
 
 @pytest.mark.asyncio

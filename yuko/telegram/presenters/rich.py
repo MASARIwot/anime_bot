@@ -65,6 +65,15 @@ def blocks_for(document: RichDocument) -> list:
                 cells.append([_cell(value) for value in row])
             if cells:
                 blocks.append(InputRichBlockTable(cells=cells, is_bordered=True, is_striped=True))
+        if section.results:
+            for index, (title, url, snippet) in enumerate(section.results, start=1):
+                label = f"{index}. {title}".strip() if title else f"{index}."
+                if url:
+                    blocks.append(_link_paragraph(label, url))
+                else:
+                    blocks.append(InputRichBlockParagraph(text=label))
+                if snippet:
+                    blocks.append(InputRichBlockParagraph(text=snippet))
         if section.items:
             blocks.append(
                 InputRichBlockList(
