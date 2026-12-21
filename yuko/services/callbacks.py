@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from yuko.domain.view import CallbackOutcome
@@ -12,6 +13,11 @@ from yuko.services.language import choose_language
 from yuko.services.memory import MemoryService
 from yuko.services.menu import MenuService
 from yuko.services.catalog_browse import CatalogBrowseService
+from yuko.services.catalog_browse_busy import (
+    CatalogBrowseBusyHold,
+    CatalogBrowseBusyKey,
+    CatalogBrowseBusyLock,
+)
 from yuko.services.picker import AnimePickerService
 from yuko.services.privacy import PrivacyService
 from yuko.services.steam_news import SteamNewsPickerService
@@ -29,6 +35,13 @@ def parse_callback(data: str | None) -> tuple[str, str] | None:
     return token, verb
 
 
+@dataclass(frozen=True, slots=True)
+class CatalogBusyRejected:
+    """Second tap while a catalog callback is already in flight."""
+
+    toast: str
+
+
 class CallbackService:
     def __init__(
         self,
@@ -40,6 +53,7 @@ class CallbackService:
         picker: AnimePickerService | None = None,
         steam_news: SteamNewsPickerService | None = None,
         catalog_browse: CatalogBrowseService | None = None,
+        catalog_busy: CatalogBrowseBusyLock | None = None,
         watch: object | None = None,
         polls: object | None = None,
     ) -> None:
@@ -51,8 +65,53 @@ class CallbackService:
         self._picker = picker
         self._steam_news = steam_news
         self._catalog_browse = catalog_browse
+        self._catalog_busy = catalog_busy
         self._watch = watch
         self._polls = polls
+
+    async def begin_catalog_callback(
+        self,
+        data: str | None,
+        *,
+        chat_id: int | None,
+        thread_id: int = 0,
+        message_id: int | None = None,
+        language_code: str | None = None,
+        actor_id: int = 0,
+    ) -> CatalogBrowseBusyHold | CatalogBusyRejected | None:
+        """Gate catalog Далі/Меню/pick taps before handle + Telegram delivery.
+
+        Returns:
+            ``None`` when the callback is not catalog browse (no gate).
+            ``CatalogBusyRejected`` when another catalog tap is in flight.
+            ``CatalogBrowseBusyHold`` when acquired — release after delivery.
+        """
+        if self._catalog_busy is None or chat_id is None:
+            return None
+        parsed = parse_callback(data)
+        if parsed is None:
+            return None
+        token, verb = parsed
+        if verb != "open":
+            return None
+        action = await self._pending.get(token)
+        if action is None or action.kind != "catalog_browse":
+            return None
+        language = await self._language(
+            actor_id,
+            str(action.payload.get("language") or "") or None,
+            language_code,
+            prefer_payload=True,
+        )
+        key = CatalogBrowseBusyKey(
+            chat_id=chat_id,
+            thread_id=thread_id if thread_id else action.thread_id,
+            message_id=message_id,
+        )
+        hold = self._catalog_busy.hold(key)
+        if hold is None:
+            return CatalogBusyRejected(toast=catalog(language).CATALOG_BROWSE_WAIT)
+        return hold
 
     async def _language(
         self,

@@ -8,7 +8,8 @@ from aiogram import Bot, Router
 from aiogram.types import CallbackQuery
 
 from yuko.repositories.ops import OpsRepository
-from yuko.services.callbacks import CallbackService
+from yuko.services.callbacks import CallbackService, CatalogBusyRejected
+from yuko.services.catalog_browse_busy import CatalogBrowseBusyHold
 from yuko.services.reports import ReportService
 from yuko.telegram.context import BotIdentity, thread_id_of
 from yuko.telegram.handlers.staff import apply_staff_callback
@@ -46,116 +47,147 @@ async def handle_callback(
         return
     chat_id = query.message.chat.id if query.message is not None else None
     thread_id = 0
+    message_id = None
     if query.message is not None:
         thread_id = thread_id_of(query.message)
-    if reports is not None and await reports.is_report_action(query.data):
-        outcome = await apply_staff_callback(
-            reports,
-            bot,
+        message_id = query.message.message_id
+
+    is_staff = reports is not None and await reports.is_report_action(query.data)
+    catalog_hold: CatalogBrowseBusyHold | None = None
+    if not is_staff:
+        began = await callbacks.begin_catalog_callback(
             query.data,
-            actor_id=query.from_user.id,
-            actor_name=query.from_user.first_name or str(query.from_user.id),
-            chat_id=chat_id,
-            language_code=query.from_user.language_code,
-        )
-    else:
-        outcome = await callbacks.handle(
-            query.data,
-            query.from_user.id,
-            language_code=query.from_user.language_code,
             chat_id=chat_id,
             thread_id=thread_id,
+            message_id=message_id,
+            language_code=query.from_user.language_code,
+            actor_id=query.from_user.id,
         )
+        if isinstance(began, CatalogBusyRejected):
+            try:
+                await query.answer(began.toast)
+            except Exception:
+                logger.info("Catalog busy callback answer failed")
+            return
+        if isinstance(began, CatalogBrowseBusyHold):
+            catalog_hold = began
+
     try:
-        await query.answer(outcome.toast or None, show_alert=outcome.alert)
-    except Exception:
-        logger.info("Callback answer failed")
-    if outcome.edit is not None and query.message is not None:
-        markup = markup_for(outcome.edit, bot_username=bot_identity.username)
-        ephemeral_id = _ephemeral_message_id(query.message)
-        edited_id = ephemeral_id if ephemeral_id is not None else query.message.message_id
-        if ephemeral_id is not None:
-            edited_id = await _edit_ephemeral_screen(
+        if is_staff:
+            outcome = await apply_staff_callback(
+                reports,
                 bot,
-                query,
-                markup=markup,
-                screen=outcome.edit,
-                ephemeral_id=ephemeral_id,
+                query.data,
+                actor_id=query.from_user.id,
+                actor_name=query.from_user.first_name or str(query.from_user.id),
+                chat_id=chat_id,
+                language_code=query.from_user.language_code,
             )
         else:
-            edited_id = await edit_or_replace_text(
-                query.message,
-                screen=outcome.edit,
-                markup=markup,
-                mode=outcome.present,
-                fallback_id=edited_id,
+            outcome = await callbacks.handle(
+                query.data,
+                query.from_user.id,
+                language_code=query.from_user.language_code,
+                chat_id=chat_id,
+                thread_id=thread_id,
             )
-        reply_message_id = None
-        if outcome.prompt is not None:
-            try:
-                if ephemeral_id is not None:
-                    prompted = await try_ephemeral(
-                        bot,
-                        chat_id=query.message.chat.id,
-                        user_id=query.from_user.id,
-                        text=prepared_text(outcome.prompt.text, already_html=outcome.prompt.html),
-                        markup=force_reply_for(outcome.prompt),
-                        thread_id=thread_id or None,
-                    )
-                    if prompted is not None:
-                        reply_message_id = stored_message_id(prompted)
-                else:
-                    prompted = await query.message.answer(
-                        prepared_text(outcome.prompt.text, already_html=outcome.prompt.html),
-                        reply_markup=force_reply_for(outcome.prompt),
-                    )
-                    reply_message_id = prompted.message_id
-            except Exception:
-                logger.info("Watch force reply failed")
-        if watch is not None and (outcome.prompt_ids or outcome.reply_prompt_id):
-            await watch.bind_prompts(
-                outcome.prompt_ids,
-                edited_id,
-                outcome.reply_prompt_id,
-                reply_message_id,
-            )
-        if polls is not None and (outcome.prompt_ids or outcome.reply_prompt_id):
-            await polls.bind_prompts(
-                outcome.prompt_ids,
-                edited_id,
-                outcome.reply_prompt_id,
-                reply_message_id,
-            )
-    if outcome.notice_chat_id is not None and outcome.notice_text:
-        kwargs: dict = {}
-        if outcome.notice_thread_id:
-            kwargs["message_thread_id"] = outcome.notice_thread_id
         try:
-            await bot.send_message(
-                outcome.notice_chat_id,
-                prepared_text(outcome.notice_text, already_html=False),
-                **kwargs,
-            )
+            await query.answer(outcome.toast or None, show_alert=outcome.alert)
         except Exception:
-            logger.info("Watch saved notice failed")
-    if query.message is not None and (outcome.photo_url or outcome.photo_file_id or outcome.post is not None):
-        await deliver_media(
-            query.message,
-            outcome,
-            ops=ops,
-            thread_id=thread_id_of(query.message) or None,
-        )
-    source_ephemeral = query.message is not None and _ephemeral_message_id(query.message) is not None
-    for copy in outcome.copies_to_delete:
-        try:
-            if source_ephemeral:
-                await bot.delete_ephemeral_message(
-                    copy.chat_id, query.from_user.id, copy.message_id
+            logger.info("Callback answer failed")
+        if outcome.edit is not None and query.message is not None:
+            markup = markup_for(outcome.edit, bot_username=bot_identity.username)
+            ephemeral_id = _ephemeral_message_id(query.message)
+            edited_id = ephemeral_id if ephemeral_id is not None else query.message.message_id
+            if ephemeral_id is not None:
+                edited_id = await _edit_ephemeral_screen(
+                    bot,
+                    query,
+                    markup=markup,
+                    screen=outcome.edit,
+                    ephemeral_id=ephemeral_id,
                 )
             else:
-                await bot.delete_message(copy.chat_id, copy.message_id)
-        except Exception:
-            logger.info("Could not delete a stored Telegram copy")
+                edited_id = await edit_or_replace_text(
+                    query.message,
+                    screen=outcome.edit,
+                    markup=markup,
+                    mode=outcome.present,
+                    fallback_id=edited_id,
+                )
+            reply_message_id = None
+            if outcome.prompt is not None:
+                try:
+                    if ephemeral_id is not None:
+                        prompted = await try_ephemeral(
+                            bot,
+                            chat_id=query.message.chat.id,
+                            user_id=query.from_user.id,
+                            text=prepared_text(outcome.prompt.text, already_html=outcome.prompt.html),
+                            markup=force_reply_for(outcome.prompt),
+                            thread_id=thread_id or None,
+                        )
+                        if prompted is not None:
+                            reply_message_id = stored_message_id(prompted)
+                    else:
+                        prompted = await query.message.answer(
+                            prepared_text(outcome.prompt.text, already_html=outcome.prompt.html),
+                            reply_markup=force_reply_for(outcome.prompt),
+                        )
+                        reply_message_id = prompted.message_id
+                except Exception:
+                    logger.info("Watch force reply failed")
+            if watch is not None and (outcome.prompt_ids or outcome.reply_prompt_id):
+                await watch.bind_prompts(
+                    outcome.prompt_ids,
+                    edited_id,
+                    outcome.reply_prompt_id,
+                    reply_message_id,
+                )
+            if polls is not None and (outcome.prompt_ids or outcome.reply_prompt_id):
+                await polls.bind_prompts(
+                    outcome.prompt_ids,
+                    edited_id,
+                    outcome.reply_prompt_id,
+                    reply_message_id,
+                )
+        if outcome.notice_chat_id is not None and outcome.notice_text:
+            kwargs: dict = {}
+            if outcome.notice_thread_id:
+                kwargs["message_thread_id"] = outcome.notice_thread_id
+            try:
+                await bot.send_message(
+                    outcome.notice_chat_id,
+                    prepared_text(outcome.notice_text, already_html=False),
+                    **kwargs,
+                )
+            except Exception:
+                logger.info("Watch saved notice failed")
+        if query.message is not None and (
+            outcome.photo_url or outcome.photo_file_id or outcome.post is not None
+        ):
+            await deliver_media(
+                query.message,
+                outcome,
+                ops=ops,
+                thread_id=thread_id_of(query.message) or None,
+            )
+        source_ephemeral = (
+            query.message is not None and _ephemeral_message_id(query.message) is not None
+        )
+        for copy in outcome.copies_to_delete:
+            try:
+                if source_ephemeral:
+                    await bot.delete_ephemeral_message(
+                        copy.chat_id, query.from_user.id, copy.message_id
+                    )
+                else:
+                    await bot.delete_message(copy.chat_id, copy.message_id)
+            except Exception:
+                logger.info("Could not delete a stored Telegram copy")
+    finally:
+        if catalog_hold is not None:
+            catalog_hold.release()
 
 
 async def _edit_ephemeral_screen(
