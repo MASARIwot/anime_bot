@@ -1,0 +1,130 @@
+# Manual deploy of the Yuko rewrite stack to the OVH *test* VPS.
+#
+# Safety gates (no silent production deploy):
+#   1. workflow_dispatch only — never on push/PR.
+#   2. Repository variable ENABLE_OVH_DEPLOY must equal "true"
+#      (Settings → Secrets and variables → Actions → Variables).
+#   3. GitHub Environment "ovh-test" — add required reviewers / wait timer
+#      in Settings → Environments before first real use.
+#   4. Dispatch input confirm_target must be exactly "ovh-test".
+#
+# Target today: OVH VPS test bot at /home/ubuntu/anime_bot (docker compose).
+# DigitalOcean production is out of scope for this workflow.
+#
+# Deploy model: pull the published Docker Hub image and recreate the compose
+# service. The VPS keeps its own .env (never written by CI). A private-repo
+# git clone is not required for routine deploys; optionally sync
+# docker-compose.yml from this ref over SCP.
+#
+# Required secrets (prefer Environment "ovh-test" secrets):
+#   OVH_SSH_HOST          — VPS hostname or IPv4
+#   OVH_SSH_USER          — SSH user (ubuntu)
+#   OVH_SSH_PRIVATE_KEY   — deploy key (ed25519/RSA), no passphrase preferred
+#   OVH_SSH_KNOWN_HOSTS   — output of: ssh-keyscan -H <host>
+#
+# Optional repository variable:
+#   OVH_DEPLOY_PATH       — remote compose directory (default /home/ubuntu/anime_bot)
+#
+# Do not echo secrets. Do not store .env contents in GitHub.
+name: Deploy OVH (test)
+
+on:
+  workflow_dispatch:
+    inputs:
+      sync_compose:
+        description: "SCP docker-compose.yml from this ref before pull/up"
+        type: boolean
+        default: true
+      confirm_target:
+        description: 'Type "ovh-test" to confirm (guards misclicks)'
+        required: true
+        type: string
+
+concurrency:
+  group: deploy-ovh-test
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: check feature flag
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.flag.outputs.enabled }}
+    steps:
+      - name: Confirm target and feature flag
+        id: flag
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.confirm_target }}" != "ovh-test" ]; then
+            echo "Refusing deploy: confirm_target must be exactly ovh-test"
+            exit 1
+          fi
+          if [ "${{ vars.ENABLE_OVH_DEPLOY }}" = "true" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "ENABLE_OVH_DEPLOY is not true; deploy job will be skipped."
+            echo "Set repository variable ENABLE_OVH_DEPLOY=true after secrets and Environment ovh-test are ready."
+          fi
+
+  deploy:
+    name: pull image and restart compose
+    needs: guard
+    if: ${{ needs.guard.outputs.enabled == 'true' }}
+    runs-on: ubuntu-latest
+    environment: ovh-test
+    permissions:
+      contents: read
+
+    env:
+      DEPLOY_PATH: ${{ vars.OVH_DEPLOY_PATH || '/home/ubuntu/anime_bot' }}
+
+    steps:
+      - name: Checkout (for optional compose sync)
+        if: ${{ inputs.sync_compose }}
+        uses: actions/checkout@v4
+
+      - name: Start ssh-agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+
+      - name: Trust host key
+        env:
+          KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          # Write known_hosts without printing the value.
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          test -s ~/.ssh/known_hosts
+
+      - name: Sync docker-compose.yml
+        if: ${{ inputs.sync_compose }}
+        env:
+          SSH_HOST: ${{ secrets.OVH_SSH_HOST }}
+          SSH_USER: ${{ secrets.OVH_SSH_USER }}
+        run: |
+          set -euo pipefail
+          scp -o IdentitiesOnly=yes \
+            docker-compose.yml \
+            "${SSH_USER}@${SSH_HOST}:${DEPLOY_PATH}/docker-compose.yml"
+
+      - name: Pull image and recreate stack
+        env:
+          SSH_HOST: ${{ secrets.OVH_SSH_HOST }}
+          SSH_USER: ${{ secrets.OVH_SSH_USER }}
+        run: |
+          set -euo pipefail
+          # Remote commands only. Do not print env files or secret values.
+          ssh -o IdentitiesOnly=yes "${SSH_USER}@${SSH_HOST}" \
+            "set -euo pipefail
+             cd '${DEPLOY_PATH}'
+             test -f docker-compose.yml
+             test -f .env
+             docker compose pull yuko
+             docker compose up -d
+             docker compose ps
+             docker compose logs --tail=40 yuko"

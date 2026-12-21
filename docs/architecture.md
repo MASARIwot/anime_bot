@@ -156,6 +156,8 @@ Required env: `BOT_TOKEN`, `OPENAI_API_KEY`, `DATABASE_URL` (Compose-provided), 
 - `tests/yuko/` — rewrite (needs Postgres `DATABASE_URL`).
 - `tests/test_*.py` — legacy bot.
 - CI: `.github/workflows/ci.yml` (Python 3.13 + Postgres 16 + `requirements.txt`).
+- Image publish: `.github/workflows/docker-publish.yml` → Docker Hub `oleksandrtretiak/anime-bot`.
+- OVH test deploy (manual only): `.github/workflows/deploy-ovh.yml` — `workflow_dispatch` + `ENABLE_OVH_DEPLOY` + Environment `ovh-test`; not auto-deploy, not DigitalOcean production.
 - Local/VPS stack: `docker-compose.yml` (service `yuko` + `postgres`).
 
 ## Chat-lifecycle alarms (rewrite)
