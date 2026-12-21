@@ -17,6 +17,11 @@ _BOT_NOISE = re.compile(
 _POLL_NOISE = re.compile(r"\b(?:опитування|голосування|polls?)\b", re.IGNORECASE)
 
 # Named sets the café already asks for. Primarchs are the first live example.
+_GENSHIN = r"(?:геншин|геншін|genshin)(?:\s*impact|\s*імпакт\w*)?"
+_CHAR_WORD = r"(?:персонаж\w*|character\w*)"
+_MENU_WORD = r"(?:меню|список|каталог|menu|list|board)"
+_SAME_WORD = r"(?:те\s+сам\w*|так\s+сам\w*|аналогічн\w*|same(?:\s+thing)?)"
+
 _SET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "warhammer40k:primarchs",
@@ -24,9 +29,16 @@ _SET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     (
         "genshin:characters",
+        # Menu / «те саме для genshin» / character roster — not a lone named-photo ask.
         re.compile(
-            r"(?:персонаж\w*.{0,24}(?:геншин|геншін|genshin)|"
-            r"(?:геншин|геншін|genshin).{0,24}персонаж\w*)",
+            rf"(?:"
+            rf"{_CHAR_WORD}.{{0,32}}{_GENSHIN}|"
+            rf"{_GENSHIN}.{{0,32}}{_CHAR_WORD}|"
+            rf"{_MENU_WORD}.{{0,32}}{_GENSHIN}|"
+            rf"{_GENSHIN}.{{0,32}}{_MENU_WORD}|"
+            rf"{_SAME_WORD}.{{0,48}}{_GENSHIN}|"
+            rf"{_GENSHIN}.{{0,48}}{_SAME_WORD}"
+            rf")",
             re.IGNORECASE | re.DOTALL,
         ),
     ),
@@ -37,7 +49,8 @@ _BROWSE_CUE = re.compile(
     r"меню|як\s+меню|список|каталог|"
     r"фото|фотк\w*|картинк\w*|зображен\w*|"
     r"покажи|дай|опиши|характер\w*|"
-    r"menu|photos?|pictures?|images?|list|show|give"
+    r"те\s+сам\w*|так\s+сам\w*|аналогічн\w*|"
+    r"menu|photos?|pictures?|images?|list|show|give|same(?:\s+thing)?"
     r")",
     re.IGNORECASE,
 )

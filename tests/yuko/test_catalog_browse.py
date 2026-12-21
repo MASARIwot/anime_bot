@@ -183,6 +183,16 @@ def test_parse_catalog_browse_ask_primarchs_and_genshin() -> None:
     assert looks_like_catalog_browse("меню персонажів геншин")
     genshin = parse_catalog_browse_ask("Юко, меню персонажів Genshin")
     assert genshin is not None and genshin.set_id == "genshin:characters"
+    # Live café: «те саме для геншин» after Primarch menu (no «персонаж» word).
+    same = parse_catalog_browse_ask("Юко зроби те саме тільки для геншин імпакту")
+    assert same is not None and same.set_id == "genshin:characters"
+    assert parse_catalog_browse_ask("те саме для genshin") is not None
+    assert parse_catalog_browse_ask("меню genshin") is not None
+    assert parse_catalog_browse_ask("геншин меню") is not None
+    assert parse_catalog_browse_ask("genshin character menu") is not None
+    # Named photo asks must stay on franchise attach, not the roster keyboard.
+    assert parse_catalog_browse_ask("Yuko send Albedo photo from genshin") is None
+    assert parse_catalog_browse_ask("Є фото Фуріни з геншин?") is None
     assert parse_catalog_browse_ask("опитування хто з Примархів краще") is None
     assert parse_catalog_browse_ask("розкажи про Гіллімана") is None
     assert parse_catalog_browse_ask("новини Steam") is None
@@ -205,6 +215,9 @@ def test_localize_faction_ua() -> None:
     assert localize_faction("Space Marines", language="uk") == "Космодесант"
     assert localize_faction("World Eaters", language="uk") == "Ненажерливі"
     assert localize_faction("Space Marines", language="en") == "Space Marines"
+    # Wahapedia / live cards may use a curly apostrophe.
+    assert localize_faction("Emperor's Children", language="uk") == "Діти Імператора"
+    assert localize_faction("Emperor’s Children", language="uk") == "Діти Імператора"
 
 
 @pytest.mark.asyncio
@@ -413,6 +426,47 @@ async def test_turn_routes_primarch_menu_without_llm_reply(sessions) -> None:
     assert "Monster Epic Hero" not in result.messages[0].text
     assert "Emperor's Sword" not in result.messages[0].text
     assert reply.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_turn_routes_genshin_same_as_menu_without_llm_reply(sessions) -> None:
+    genshin = _FakeGenshin(
+        [
+            _genshin_entry("Furina", "10000089", image="https://example.test/furina.png"),
+            _genshin_entry("Raiden", "10000052", image="https://example.test/raiden.png"),
+        ]
+    )
+    browse = CatalogBrowseService(
+        PostgresPendingActionRepository(sessions),
+        genshin=genshin,
+        primarch_images=_FakeImages({}),  # type: ignore[arg-type]
+        translator=_UaTranslator(),  # type: ignore[arg-type]
+    )
+    turns, reply, intent, _vibe = await build_turns(sessions)
+    turns._catalog_browse = browse
+    intent.intent = "game_search"
+    intent.query = "genshin"
+    result = await turns.handle(
+        turn(
+            text="Юко зроби те саме тільки для геншин імпакту",
+            language_code="uk",
+        )
+    )
+    assert result.kind == "reply"
+    assert result.screen is not None
+    assert "Genshin" in result.messages[0].text
+    assert "Обери ім" in result.messages[0].text
+    assert reply.calls == 0
+    # Pick → photo card with Далі/Меню, still no freeform LLM list.
+    browse_set = await browse.load_set("genshin:characters", language="uk")
+    assert browse_set is not None
+    card = await browse.card_outcome(
+        browse_set, index=0, language="uk", chat_id=-1, thread_id=0
+    )
+    assert card.photo_url and "furina" in card.photo_url
+    labels = [button.text for row in (card.post.rows if card.post else ()) for button in row]
+    assert "Далі" in labels
+    assert "Меню" in labels
 
 
 @pytest.mark.asyncio
