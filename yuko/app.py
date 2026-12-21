@@ -46,6 +46,7 @@ from yuko.repositories.summaries import PostgresSummaryRepository
 from yuko.repositories.users import PostgresUserRepository
 from yuko.services.callbacks import CallbackService
 from yuko.services.catalog_browse import CatalogBrowseService
+from yuko.services.catalog_browse_busy import CatalogBrowseBusyLock
 from yuko.services.catalog_browse_cache import CatalogBrowseCache
 from yuko.services.commands import CommandService
 from yuko.services.gap_notes import GapNoteService
@@ -281,6 +282,7 @@ async def build_runtime(
         picker=picker,
         steam_news=steam_news_board,
         catalog_browse=catalog_browse,
+        catalog_busy=CatalogBrowseBusyLock(),
         watch=watch_service,
         polls=poll_service,
     )
