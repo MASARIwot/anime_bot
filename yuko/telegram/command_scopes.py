@@ -93,12 +93,14 @@ _ADMIN_EXTRA = {
         ("menu_remove", "Прибрати позицію меню"),
         ("menu_price", "Змінити ціну"),
         ("menu_show_admin", "Показати меню для адміна"),
+        ("stats", "Статистика (Support)"),
     ),
     "en": (
         ("menu_add", "Add a menu item"),
         ("menu_remove", "Remove a menu item"),
         ("menu_price", "Change a price"),
         ("menu_show_admin", "Show the admin menu"),
+        ("stats", "Stats (Support)"),
     ),
 }
 

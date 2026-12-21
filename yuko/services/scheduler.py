@@ -6,6 +6,7 @@ import asyncio
 import logging
 
 from yuko.services.gap_notes import GapNoteService
+from yuko.services.metrics import MetricsRetentionService
 from yuko.services.ops import OpsService
 from yuko.services.retention import RetentionService
 from yuko.services.summaries import SummaryService
@@ -28,6 +29,7 @@ class Scheduler:
         summaries: SummaryService | None = None,
         retention: RetentionService | None = None,
         gaps: GapNoteService | None = None,
+        metrics_retention: MetricsRetentionService | None = None,
     ) -> None:
         self._watches = watches
         self._ops = ops
@@ -35,6 +37,7 @@ class Scheduler:
         self._summaries = summaries
         self._retention = retention
         self._gaps = gaps
+        self._metrics_retention = metrics_retention
         self._ticks = 0
         self._stop = asyncio.Event()
 
@@ -64,6 +67,14 @@ class Scheduler:
                 logger.warning("Retention job failed: %s", type(exc).__name__)
                 if self._ops is not None:
                     await self._ops.publish(await self._ops.maintenance_error("retention", exc))
+        # Metrics rollup every minute tick — keeps raw short and /stats on aggregates.
+        if self._metrics_retention is not None:
+            try:
+                await self._metrics_retention.run()
+            except Exception as exc:
+                logger.warning("Metrics retention failed: %s", type(exc).__name__)
+                if self._ops is not None:
+                    await self._ops.publish(await self._ops.maintenance_error("metrics", exc))
         if self._gaps is not None:
             try:
                 await self._gaps.publish_due()

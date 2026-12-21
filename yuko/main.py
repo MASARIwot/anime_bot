@@ -102,6 +102,7 @@ async def run() -> None:
         dispatcher["bot_identity"] = identity
         await register_command_scopes(bot)
         logger.info("Yuko rewrite is online as @%s", identity.username)
+        runtime.metrics_recorder.start()
         scheduler_task = asyncio.create_task(runtime.scheduler.run())
         try:
             await dispatcher.start_polling(bot)
@@ -112,6 +113,7 @@ async def run() -> None:
                 await scheduler_task
             except asyncio.CancelledError:
                 pass
+            await runtime.metrics_recorder.stop()
     except Exception as exc:
         logger.warning("Startup failed: %s", type(exc).__name__)
         if not migration_failed:
