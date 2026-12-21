@@ -46,6 +46,7 @@ from yuko.repositories.summaries import PostgresSummaryRepository
 from yuko.repositories.users import PostgresUserRepository
 from yuko.services.callbacks import CallbackService
 from yuko.services.catalog_browse import CatalogBrowseService
+from yuko.services.catalog_browse_cache import CatalogBrowseCache
 from yuko.services.commands import CommandService
 from yuko.services.gap_notes import GapNoteService
 from yuko.services.memory import MemoryService
@@ -196,6 +197,7 @@ async def build_runtime(
         genshin=genshin,
         translator=translator,
         metrics=metrics_recorder,
+        cache=CatalogBrowseCache(),
     )
     picker = AnimePickerService(
         pending,
