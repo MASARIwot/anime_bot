@@ -1,4 +1,4 @@
-"""Catalog browse Telegram delivery: edit-in-place vs send fallback."""
+"""Catalog browse Telegram delivery: REPLACE edit path vs STACK / send fallback."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from yuko.domain.view import Button, CallbackOutcome, Screen
-from yuko.telegram.handlers import callbacks as cb
+from yuko.domain.view import Button, CallbackOutcome, PresentMode, Screen
+from yuko.telegram.presenters import callback_delivery as delivery
 
 
 class _Sink:
@@ -67,7 +67,7 @@ def _card_outcome(*, photo_url: str = "https://example.test/next.png") -> Callba
         photo_url=photo_url,
         photo_caption="<b>Фульгрим</b>",
         changed=True,
-        edit_in_place=True,
+        present=PresentMode.REPLACE,
         cache_key="catalog-browse:test:fulgrim",
     )
 
@@ -81,9 +81,9 @@ def _menu_screen() -> Screen:
 
 
 @pytest.mark.asyncio
-async def test_try_edit_photo_in_place_uses_edit_media() -> None:
+async def test_try_edit_photo_uses_edit_media() -> None:
     sink = _Sink(has_photo=True)
-    ok = await cb._try_edit_photo_in_place(
+    ok = await delivery.try_edit_photo(
         sink, "https://example.test/next.png", "<b>Фульгрим</b>", markup=None
     )
     assert ok is True
@@ -92,9 +92,9 @@ async def test_try_edit_photo_in_place_uses_edit_media() -> None:
 
 
 @pytest.mark.asyncio
-async def test_try_edit_photo_in_place_false_on_text_message() -> None:
+async def test_try_edit_photo_false_on_text_message() -> None:
     sink = _Sink(has_photo=False)
-    ok = await cb._try_edit_photo_in_place(
+    ok = await delivery.try_edit_photo(
         sink, "https://example.test/next.png", "<b>Фульгрим</b>", markup=None
     )
     assert ok is False
@@ -102,9 +102,9 @@ async def test_try_edit_photo_in_place_false_on_text_message() -> None:
 
 
 @pytest.mark.asyncio
-async def test_try_edit_photo_in_place_false_when_telegram_rejects() -> None:
+async def test_try_edit_photo_false_when_telegram_rejects() -> None:
     sink = _Sink(has_photo=True, edit_media_ok=False)
-    ok = await cb._try_edit_photo_in_place(
+    ok = await delivery.try_edit_photo(
         sink, "https://example.test/fail.png", "<b>X</b>", markup=None
     )
     assert ok is False
@@ -112,22 +112,19 @@ async def test_try_edit_photo_in_place_false_when_telegram_rejects() -> None:
 
 
 @pytest.mark.asyncio
-async def test_post_detail_edits_media_when_edit_in_place() -> None:
+async def test_deliver_media_edits_when_replace() -> None:
     sink = _Sink(has_photo=True)
-    query = SimpleNamespace(message=sink)
-    await cb._post_detail(query, bot=SimpleNamespace(), outcome=_card_outcome(), ops=None)
+    await delivery.deliver_media(sink, _card_outcome(), ops=None)
     assert [c[0] for c in sink.calls] == ["edit_media"]
     assert "answer_photo" not in [c[0] for c in sink.calls]
 
 
 @pytest.mark.asyncio
-async def test_post_detail_falls_back_to_send_when_edit_fails() -> None:
+async def test_deliver_media_falls_back_to_send_when_edit_fails() -> None:
     sink = _Sink(has_photo=True, edit_media_ok=False)
-    query = SimpleNamespace(message=sink)
-    await cb._post_detail(
-        query,
-        bot=SimpleNamespace(),
-        outcome=_card_outcome(photo_url="https://example.test/fail.png"),
+    await delivery.deliver_media(
+        sink,
+        _card_outcome(photo_url="https://example.test/fail.png"),
         ops=None,
     )
     kinds = [c[0] for c in sink.calls]
@@ -138,15 +135,14 @@ async def test_post_detail_falls_back_to_send_when_edit_fails() -> None:
 
 
 @pytest.mark.asyncio
-async def test_post_detail_text_menu_to_photo_deletes_then_sends() -> None:
+async def test_deliver_media_text_to_photo_deletes_then_sends() -> None:
     sink = _Sink(has_photo=False)
-    query = SimpleNamespace(message=sink)
-    await cb._post_detail(query, bot=SimpleNamespace(), outcome=_card_outcome(), ops=None)
+    await delivery.deliver_media(sink, _card_outcome(), ops=None)
     assert [c[0] for c in sink.calls] == ["delete", "answer_photo"]
 
 
 @pytest.mark.asyncio
-async def test_post_detail_without_edit_in_place_sends_only() -> None:
+async def test_deliver_media_stack_sends_without_edit() -> None:
     sink = _Sink(has_photo=True)
     rows = ((Button(text="Back", callback_data="cb:b:open"),),)
     outcome = CallbackOutcome(
@@ -154,37 +150,35 @@ async def test_post_detail_without_edit_in_place_sends_only() -> None:
         photo_url="https://example.test/anime.png",
         photo_caption="Anime",
         changed=True,
-        edit_in_place=False,
+        present=PresentMode.STACK,
     )
-    query = SimpleNamespace(message=sink)
-    await cb._post_detail(query, bot=SimpleNamespace(), outcome=outcome, ops=None)
+    await delivery.deliver_media(sink, outcome, ops=None)
     assert [c[0] for c in sink.calls] == ["answer_photo"]
 
 
 @pytest.mark.asyncio
 async def test_edit_or_replace_text_edits_text_message() -> None:
     sink = _Sink(has_photo=False)
-    edited_id = await cb._edit_or_replace_text(
+    edited_id = await delivery.edit_or_replace_text(
         sink,
-        body="<b>Примархи</b>",
-        markup=None,
         screen=_menu_screen(),
-        edit_in_place=True,
+        markup=None,
+        mode=PresentMode.REPLACE,
         fallback_id=40,
     )
     assert edited_id == 40
     assert [c[0] for c in sink.calls] == ["edit_text"]
+    assert "Примархи" in sink.calls[0][1]
 
 
 @pytest.mark.asyncio
 async def test_edit_or_replace_text_photo_to_menu_deletes_and_sends() -> None:
     sink = _Sink(has_photo=True)
-    edited_id = await cb._edit_or_replace_text(
+    edited_id = await delivery.edit_or_replace_text(
         sink,
-        body="<b>Примархи</b>\n\nОбери",
-        markup=None,
         screen=_menu_screen(),
-        edit_in_place=True,
+        markup=None,
+        mode=PresentMode.REPLACE,
         fallback_id=40,
     )
     assert edited_id == 91

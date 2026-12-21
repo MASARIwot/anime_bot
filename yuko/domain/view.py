@@ -3,6 +3,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import Enum
+
+
+class PresentMode(str, Enum):
+    """How to deliver a callback outcome relative to the tapped message.
+
+    STACK — always send a new message (default; e.g. one-off anime posters).
+    REPLACE — edit the source message when Telegram allows; otherwise delete it
+    and send a replacement (catalog browse Далі / Меню / pick).
+    """
+
+    STACK = "stack"
+    REPLACE = "replace"
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,9 +101,7 @@ class CallbackOutcome:
     photo_caption: str | None = None
     follow_up: str | None = None
     cache_key: str | None = None
-    # Prefer editing the callback message (editMessageMedia / edit text) and
-    # only send a new message when Telegram rejects the edit.
-    edit_in_place: bool = False
+    present: PresentMode = PresentMode.STACK
     prompt: Screen | None = None
     prompt_ids: tuple[str, ...] = ()
     reply_prompt_id: str | None = None

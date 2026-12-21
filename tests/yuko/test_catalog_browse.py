@@ -314,16 +314,16 @@ async def test_browse_menu_and_ua_card_with_photo(sessions) -> None:
     labels = [button.text for row in photo.post.rows for button in row]
     assert "Далі" in labels
     assert "Меню" in labels
-    # Photo card prefers in-place editMessageMedia — no duplicate edit screen.
+    # Photo card prefers REPLACE editMessageMedia — no duplicate edit screen.
     assert photo.edit is None
-    assert photo.edit_in_place is True
+    assert photo.present.value == "replace"
 
     plain = await service.card_outcome(
         browse_set, index=1, language="uk", chat_id=-100, thread_id=0
     )
     assert plain.photo_url is None
     assert plain.edit is not None
-    assert plain.edit_in_place is True
+    assert plain.present.value == "replace"
     assert "Анґрон" in plain.edit.text or "Ангрон" in plain.edit.text
     assert "Фракція: Ненажерливі" in plain.edit.text
     assert "Лють у безсмертній подобі" in plain.edit.text
@@ -366,16 +366,16 @@ async def test_browse_next_and_menu_callbacks(sessions) -> None:
     assert picked.photo_url == "https://example.test/a.png"
     assert picked.post is not None
     assert picked.edit is None
-    assert picked.edit_in_place is True
+    assert picked.present.value == "replace"
     next_btn = picked.post.rows[0][0]
     nxt = await callbacks.handle(next_btn.callback_data, actor_id=1, chat_id=-55)
     assert nxt.photo_url == "https://example.test/f.png"
-    assert nxt.edit_in_place is True
+    assert nxt.present.value == "replace"
     menu_btn = nxt.post.rows[0][1] if nxt.post else None
     assert menu_btn is not None
     menu = await callbacks.handle(menu_btn.callback_data, actor_id=1, chat_id=-55)
     assert menu.edit is not None
-    assert menu.edit_in_place is True
+    assert menu.present.value == "replace"
     assert "Примархи" in menu.edit.text
     assert menu.edit.rich is not None
     assert menu.edit.rich.sections == ()
