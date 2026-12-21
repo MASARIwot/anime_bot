@@ -56,13 +56,22 @@ def truncate_blurb(text: str, limit: int = 320) -> str:
     return value[: limit - 3].rstrip() + "..."
 
 
+def _normalize_faction_key(name: str) -> str:
+    """Fold curly/straight apostrophes so Wahapedia labels hit the UA map."""
+    text = (name or "").strip()
+    for mark in ("\u2019", "\u2018", "\u02bc", "`"):
+        text = text.replace(mark, "'")
+    return text
+
+
 def localize_faction(name: str, *, language: str) -> str:
     raw = (name or "").strip()
     if not raw:
         return raw
     if language == "en":
         return raw
-    return _FACTION_UA.get(raw, raw)
+    key = _normalize_faction_key(raw)
+    return _FACTION_UA.get(key, _FACTION_UA.get(raw, raw))
 
 
 class WarhammerPrimarchSource(Protocol):
