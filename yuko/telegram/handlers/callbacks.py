@@ -217,6 +217,13 @@ async def _post_detail(query: CallbackQuery, bot: Bot, outcome, ops: OpsReposito
     kwargs: dict = {}
     if thread_id:
         kwargs["message_thread_id"] = thread_id
+    markup = None
+    if outcome.post is not None:
+        from yuko.telegram.context import BotIdentity
+
+        identity = BotIdentity(id=0, username="")
+        # Bot username only needed for deep links; browse cards use callbacks.
+        markup = markup_for(outcome.post, bot_username=identity.username)
     if outcome.photo_url or outcome.photo_file_id:
         photo = outcome.photo_file_id or outcome.photo_url
         if outcome.photo_file_id is None and outcome.cache_key and ops is not None:
@@ -224,7 +231,8 @@ async def _post_detail(query: CallbackQuery, bot: Bot, outcome, ops: OpsReposito
             if cached is not None:
                 photo = cached.file_id
         caption = (outcome.photo_caption or "")[:1024]
-        if outcome.post is not None and outcome.post.rich is not None:
+        # Rich text detail without attaching the same keyboard twice on the photo.
+        if outcome.post is not None and outcome.post.rich is not None and markup is None:
             from yuko.telegram.presenters.send import send_screen
 
             try:
@@ -232,7 +240,15 @@ async def _post_detail(query: CallbackQuery, bot: Bot, outcome, ops: OpsReposito
             except Exception:
                 logger.info("Rich anime detail fell back to the poster caption")
         try:
-            sent = await message.answer_photo(photo, caption=caption, **kwargs)
+            from aiogram.enums import ParseMode
+
+            sent = await message.answer_photo(
+                photo,
+                caption=caption,
+                reply_markup=markup,
+                parse_mode=ParseMode.HTML,
+                **kwargs,
+            )
             if (
                 ops is not None
                 and outcome.cache_key
@@ -241,11 +257,18 @@ async def _post_detail(query: CallbackQuery, bot: Bot, outcome, ops: OpsReposito
             ):
                 await ops.put_media(outcome.cache_key, sent.photo[-1].file_id)
         except Exception:
-            logger.warning("Anime poster send failed")
+            logger.warning("Catalog/anime poster send failed")
             try:
-                await message.answer(caption or "", **kwargs)
+                from aiogram.enums import ParseMode
+
+                await message.answer(
+                    caption or "",
+                    reply_markup=markup,
+                    parse_mode=ParseMode.HTML,
+                    **kwargs,
+                )
             except Exception:
-                logger.warning("Anime detail send failed")
+                logger.warning("Catalog/anime detail send failed")
         if outcome.follow_up:
             try:
                 await message.answer(outcome.follow_up, **kwargs)

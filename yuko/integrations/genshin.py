@@ -278,6 +278,27 @@ class GenshinCatalogClient:
     def format_context(self, entry: CatalogEntry, *, as_of: str | None = None) -> str:
         return format_entry_context(entry, source_label=f"{self.display_name} ({entry.kind})", as_of=as_of)
 
+    async def list_characters(self, *, limit: int = 12, offset: int = 0) -> list[CatalogEntry]:
+        """Browseable character cards with splash art when available."""
+        index = await self._list_kind("characters")
+        if not index:
+            return []
+        ordered = sorted(
+            index,
+            key=lambda row: str(row.get("name") or row.get("id") or "").casefold(),
+        )
+        start = max(0, offset)
+        end = start + max(1, limit)
+        entries: list[CatalogEntry] = []
+        for row in ordered[start:end]:
+            entity_id = str(row.get("id") or "").strip()
+            if not entity_id:
+                continue
+            entry = await self.get("characters", entity_id)
+            if entry is not None:
+                entries.append(entry)
+        return entries
+
     def vision_hint(self, *, as_of: str | None = None) -> str:
         stamp = f", {as_of}" if as_of else ""
         return (

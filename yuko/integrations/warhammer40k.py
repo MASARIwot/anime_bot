@@ -50,6 +50,19 @@ _ENTRY_CACHE_TTL_SECONDS = 900
 
 _DEFAULT_KINDS: tuple[str, ...] = ("units", "characters")
 
+# Current 11e Epic Hero datasheets that are Primarchs (not successors / tanks).
+# Names match Wahapedia CSV after fold_catalog_name; curly apostrophe normalized.
+PRIMARCH_NAME_KEYS: frozenset[str] = frozenset(
+    {
+        "roboute guilliman",
+        "lion eljonson",
+        "magnus the red",
+        "angron",
+        "mortarion",
+        "fulgrim",
+    }
+)
+
 MATCH_KEYWORDS: tuple[str, ...] = (
     "warhammer 40,000",
     "warhammer 40k",
@@ -102,6 +115,14 @@ def fold_catalog_name(value: str) -> str:
     text = unicodedata.normalize("NFKD", value or "")
     text = "".join(ch for ch in text if not unicodedata.combining(ch))
     return " ".join(text.casefold().split())
+
+
+def _primarch_name_key(value: str) -> str:
+    """Fold a datasheet name into PRIMARCH_NAME_KEYS form (apostrophes dropped)."""
+    text = fold_catalog_name(value)
+    # ASCII, curly, and modifier apostrophes used in Wahapedia CSV names.
+    text = re.sub(r"['’‘`´]", "", text)
+    return " ".join(text.split())
 
 
 def compact_catalog_name(value: str) -> str:
@@ -229,6 +250,26 @@ class Warhammer40kCatalogClient:
         entry = self._entry_from_row(row)
         self._entry_cache[cache_key] = (datetime.now(), entry)
         return entry
+
+    async def list_primarchs(self) -> list[CatalogEntry]:
+        """Wahapedia Primarch Epic Heroes only. Blurbs from datasheet legend; no portraits."""
+        index = await self._list_datasheets()
+        if not index:
+            return []
+        entries: list[CatalogEntry] = []
+        seen: set[str] = set()
+        for row in index:
+            name = str(row.get("name") or "").strip()
+            key = _primarch_name_key(name)
+            if key not in PRIMARCH_NAME_KEYS:
+                continue
+            entity_id = str(row.get("id") or "").strip()
+            if not entity_id or entity_id in seen:
+                continue
+            seen.add(entity_id)
+            entries.append(self._entry_from_row(row))
+        entries.sort(key=lambda item: fold_catalog_name(item.name))
+        return entries
 
     def format_context(self, entry: CatalogEntry, *, as_of: str | None = None) -> str:
         return format_entry_context(

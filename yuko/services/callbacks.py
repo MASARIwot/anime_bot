@@ -11,6 +11,7 @@ from yuko.repositories.users import UserRepository
 from yuko.services.language import choose_language
 from yuko.services.memory import MemoryService
 from yuko.services.menu import MenuService
+from yuko.services.catalog_browse import CatalogBrowseService
 from yuko.services.picker import AnimePickerService
 from yuko.services.privacy import PrivacyService
 from yuko.services.steam_news import SteamNewsPickerService
@@ -38,6 +39,7 @@ class CallbackService:
         menu: MenuService | None = None,
         picker: AnimePickerService | None = None,
         steam_news: SteamNewsPickerService | None = None,
+        catalog_browse: CatalogBrowseService | None = None,
         watch: object | None = None,
         polls: object | None = None,
     ) -> None:
@@ -48,6 +50,7 @@ class CallbackService:
         self._menu = menu
         self._picker = picker
         self._steam_news = steam_news
+        self._catalog_browse = catalog_browse
         self._watch = watch
         self._polls = polls
 
@@ -96,6 +99,7 @@ class CallbackService:
                     "news_action",
                     "steam_pick",
                     "steam_news_action",
+                    "catalog_browse",
                     "poll_send",
                     "poll_fix",
                     "poll_cancel",
@@ -224,6 +228,11 @@ class CallbackService:
         if action.kind == "menu_action" and verb == "open" and self._menu is not None:
             menu_language = str(action.payload.get("language") or language)
             return await self._menu.open(action.payload | {"language": menu_language}, where_chat, where_thread)
+        if action.kind == "catalog_browse" and verb == "open" and self._catalog_browse is not None:
+            browse_language = str(action.payload.get("language") or language)
+            payload = dict(action.payload)
+            payload["language"] = browse_language
+            return await self._catalog_browse.open(payload, where_chat, where_thread)
         return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
 
     async def _settings(self, payload: dict, actor_id: int, language: str, verb: str) -> CallbackOutcome:
