@@ -167,20 +167,17 @@ class CommandService:
         text = await self.search(query, language)
         if not found:
             return Screen(text=text, html=True, disable_preview=True)
-        items = []
-        links = []
-        for index, item in enumerate(found, start=1):
+        results = []
+        for item in found:
             title = str(item.get("title") or "")
             snippet = str(item.get("snippet") or "")
             url = str(item.get("url") or "")
-            items.append(f"{index}. {title}. {snippet}".strip())
-            if url:
-                links.append((title or url, url))
+            results.append((title or url, url, snippet))
         return Screen(
             text=text,
             html=True,
             disable_preview=True,
-            rich=search_document(strings.SEARCH_TITLE.format(query=query.strip()), items, links),
+            rich=search_document(strings.SEARCH_TITLE.format(query=query.strip()), results),
         )
 
     async def search(self, query: str, language: str) -> str:
@@ -194,16 +191,17 @@ class CommandService:
             return strings.SEARCH_EMPTY
         lines = [strings.SEARCH_TITLE.format(query=html.escape(query.strip()))]
         for index, item in enumerate(found, start=1):
+            title = html.escape(str(item.get("title") or ""))
+            snippet = html.escape(str(item.get("snippet") or ""))
             url = str(item.get("url") or "").strip()
+            label = f"{index}. {title}".strip() if title else f"{index}."
             if url:
                 href = html.escape(url, quote=True)
-                url_line = f'<a href="{href}">{html.escape(url)}</a>'
+                lines.append(f'\n<a href="{href}"><b>{label}</b></a>')
             else:
-                url_line = ""
-            lines.append(
-                f"\n<b>{index}. {html.escape(item.get('title') or '')}</b>\n"
-                f"{html.escape(item.get('snippet') or '')}\n{url_line}"
-            )
+                lines.append(f"\n<b>{label}</b>")
+            if snippet:
+                lines.append(snippet)
         return "\n".join(lines)
 
     async def report(

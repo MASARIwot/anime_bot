@@ -22,6 +22,8 @@ class RichSection:
     rows: tuple[tuple[str, ...], ...] = ()
     items: tuple[str, ...] = ()
     links: tuple[tuple[str, str], ...] = ()
+    # Search hits: (title, url, snippet). Rendered as one clickable numbered line each.
+    results: tuple[tuple[str, str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

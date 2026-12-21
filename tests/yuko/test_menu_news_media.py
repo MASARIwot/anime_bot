@@ -276,6 +276,8 @@ async def test_search_escapes_result_html(sessions) -> None:
     assert "a &amp; b" in text
     assert "<script>" not in text
     assert "<b>Hit</b>" not in text
+    assert '<a href="https://example.test/?q=1&amp;x=2"><b>1. &lt;b&gt;Hit&lt;/b&gt;</b></a>' in text
+    assert text.count("https://example.test") == 1
 
 
 def test_video_limits_and_keyframe_count() -> None:

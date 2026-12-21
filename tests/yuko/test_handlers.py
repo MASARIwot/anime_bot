@@ -211,8 +211,17 @@ async def test_commands_work_for_opted_out_user(sessions) -> None:
     news = await commands.news("en")
     assert "Frieren" in news
     search = await commands.search("matcha", "en")
-    assert "example.test" in search
     assert '<a href="https://example.test">' in search or '<a href="http://example.test">' in search
+    assert ">1. Result</b></a>" in search or ">1. Result</a>" in search
+    # Title is the clickable text; do not dump a bare URL line under each hit.
+    assert search.count("https://example.test") == 1
+    assert "\nhttps://example.test" not in search
+    screen = await commands.search_screen("matcha", "en")
+    assert screen.rich is not None
+    assert screen.rich.kind == "search"
+    assert screen.rich.sections[0].results == (("Result", "https://example.test", "matcha"),)
+    assert screen.rich.sections[0].items == ()
+    assert screen.rich.sections[0].links == ()
     start = await commands.start(chat_type="private", language="uk", payload="settings")
     assert "Юко" in start or "Yuko" in start
     help_group = await commands.help(chat_type="supergroup", language="uk")
