@@ -28,6 +28,10 @@ from yuko.integrations.catalog_names import default_cafe_display_names
 from yuko.integrations.franchise import CatalogRegistry
 from yuko.integrations.gallery40k import Gallery40kImageClient
 from yuko.repositories.pending_actions import PendingActionRepository
+from yuko.services.catalog_browse_cache import (
+    CatalogBrowseCache,
+    CatalogBrowseCacheKey,
+)
 from yuko.services.memory import callback_data
 from yuko.domain.metrics import MetricName
 from yuko.services.metrics import MetricsRecorder, timed
@@ -103,6 +107,7 @@ class CatalogBrowseService:
         # Legacy test hook — ignored for live Primarch art (Fandom CDN blocked).
         fandom_images: object | None = None,
         metrics: MetricsRecorder | None = None,
+        cache: CatalogBrowseCache | None = None,
     ) -> None:
         self._pending = pending
         self._catalogs = catalogs
@@ -114,6 +119,9 @@ class CatalogBrowseService:
         self._translator: Translator = translator or PassthroughTranslator()
         self._names = default_cafe_display_names()
         self._metrics = metrics
+        # Injected in-process TTL cache (chat + set scoped). Default on so live
+        # Меню / Далі reuse; tests may pass a custom cache or CatalogBrowseCache().
+        self._cache = cache if cache is not None else CatalogBrowseCache()
         _ = fandom_images  # kept so older call sites do not break mid-rollout
 
     async def screen_for_ask(
@@ -149,7 +157,12 @@ class CatalogBrowseService:
         parsed = ask or parse_catalog_browse_ask(text)
         if parsed is None:
             return None
-        browse_set = await self.load_set(parsed.set_id, language=language)
+        browse_set = await self.load_set(
+            parsed.set_id,
+            language=language,
+            chat_id=chat_id,
+            thread_id=thread_id,
+        )
         if browse_set is None or not browse_set.cards:
             strings = catalog(language)
             return Screen(text=strings.CATALOG_BROWSE_EMPTY, html=True)
@@ -160,7 +173,54 @@ class CatalogBrowseService:
             thread_id=thread_id,
         )
 
-    async def load_set(self, set_id: str, *, language: str = "uk") -> CatalogBrowseSet | None:
+    def _cache_key(
+        self,
+        *,
+        chat_id: int,
+        set_id: str,
+        language: str,
+        thread_id: int = 0,
+    ) -> CatalogBrowseCacheKey:
+        return CatalogBrowseCacheKey(
+            chat_id=chat_id,
+            set_id=set_id,
+            language=language,
+            thread_id=thread_id,
+        )
+
+    async def load_set(
+        self,
+        set_id: str,
+        *,
+        language: str = "uk",
+        chat_id: int | None = None,
+        thread_id: int = 0,
+    ) -> CatalogBrowseSet | None:
+        key = (
+            self._cache_key(
+                chat_id=chat_id,
+                set_id=set_id,
+                language=language,
+                thread_id=thread_id,
+            )
+            if chat_id is not None
+            else None
+        )
+        if key is not None:
+            cached = self._cache.get_set(key)
+            if cached is not None:
+                return cached
+
+        browse_set = await self._fetch_set(set_id, language=language)
+        if browse_set is None or not browse_set.cards:
+            if key is not None:
+                self._cache.invalidate(key)
+            return None
+        if key is not None:
+            self._cache.put_set(key, browse_set)
+        return browse_set
+
+    async def _fetch_set(self, set_id: str, *, language: str) -> CatalogBrowseSet | None:
         if set_id == "warhammer40k:primarchs":
             return await self._load_primarchs(language=language)
         if set_id == "genshin:characters":
@@ -174,7 +234,12 @@ class CatalogBrowseService:
         strings = catalog(language)
         action = str(payload.get("action") or "")
         set_id = str(payload.get("set_id") or "")
-        browse_set = await self.load_set(set_id, language=language)
+        browse_set = await self.load_set(
+            set_id,
+            language=language,
+            chat_id=chat_id,
+            thread_id=thread_id,
+        )
         if browse_set is None or not browse_set.cards:
             return CallbackOutcome(toast=strings.CATALOG_BROWSE_EMPTY, alert=True)
         if action == "menu":
@@ -214,6 +279,16 @@ class CatalogBrowseService:
         chat_id: int,
         thread_id: int,
     ) -> Screen:
+        key = self._cache_key(
+            chat_id=chat_id,
+            set_id=browse_set.set_id,
+            language=language,
+            thread_id=thread_id,
+        )
+        cached_menu = self._cache.get_menu(key)
+        if cached_menu is not None:
+            return cached_menu
+
         strings = catalog(language)
         title = escape(browse_set.title)
         intro = strings.CATALOG_BROWSE_PICK
@@ -224,7 +299,7 @@ class CatalogBrowseService:
             thread_id=thread_id,
         )
         # Keyboard-first: names live on the buttons only — no bullet dump above.
-        return Screen(
+        screen = Screen(
             text=f"<b>{title}</b>\n\n{intro}",
             rows=rows,
             html=True,
@@ -234,6 +309,8 @@ class CatalogBrowseService:
                 intro=intro,
             ),
         )
+        self._cache.put_menu(key, screen, browse_set=browse_set)
+        return screen
 
     async def card_outcome(
         self,
