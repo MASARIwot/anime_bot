@@ -204,7 +204,7 @@ Admin menu CRUD (`/menu_add`, `/menu_remove`, `/menu_price`, …) is limited to 
 
 ## Deeper docs
 
-- [`docs/architecture.md`](docs/architecture.md) — rewrite intent, stack defaults, module boundaries
+- [`docs/architecture.md`](docs/architecture.md) — rewrite intent, stack defaults, module boundaries. Support `/docs` publishes this file to Telegraph; Mermaid fences become Instant View images.
 - [`AGENTS.md`](AGENTS.md) — short pointer for coding agents
 - `.env.example` — full env template with comments
 - `yuko/settings.py` — validated settings and `ConfigLoader`

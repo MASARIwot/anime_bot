@@ -1,13 +1,18 @@
 """Convert repo Markdown into Telegraph Node arrays (no third-party Markdown lib).
 
 Telegraph allows only a small tag set (h3/h4, not h1/h2; no tables). Tables become
-``pre`` blocks so architecture.md stays readable.
+``pre`` blocks so architecture.md stays readable. Mermaid fences become
+``figure``/``img`` nodes when a public PNG URL is supplied; otherwise they stay
+``pre`` so the source is still visible.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Any
+
+from yuko.services.docs_mermaid import mermaid_digest
 
 TelegraphNode = str | dict[str, Any]
 
@@ -27,7 +32,12 @@ _INLINE = re.compile(
 )
 
 
-def markdown_title_and_nodes(markdown: str, *, fallback_title: str = "Docs") -> tuple[str, list[TelegraphNode]]:
+def markdown_title_and_nodes(
+    markdown: str,
+    *,
+    fallback_title: str = "Docs",
+    diagram_urls: Mapping[str, str] | None = None,
+) -> tuple[str, list[TelegraphNode]]:
     """Return (page title, Telegraph content nodes) for ``createPage`` / ``editPage``."""
     lines = markdown.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     title = fallback_title
@@ -39,14 +49,18 @@ def markdown_title_and_nodes(markdown: str, *, fallback_title: str = "Docs") -> 
             body_start = index + 1
             break
 
-    nodes = _parse_blocks(lines[body_start:])
+    nodes = _parse_blocks(lines[body_start:], diagram_urls=diagram_urls or {})
     if not nodes:
         nodes = [{"tag": "p", "children": ["(empty document)"]}]
     # Telegraph content limit ~64KB; keep a safety trim on node count via JSON size later.
     return title[:256], nodes
 
 
-def _parse_blocks(lines: list[str]) -> list[TelegraphNode]:
+def _parse_blocks(
+    lines: list[str],
+    *,
+    diagram_urls: Mapping[str, str],
+) -> list[TelegraphNode]:
     nodes: list[TelegraphNode] = []
     index = 0
     while index < len(lines):
@@ -58,6 +72,7 @@ def _parse_blocks(lines: list[str]) -> list[TelegraphNode]:
 
         fence = _FENCE.match(stripped)
         if fence:
+            language = (fence.group(1) or "").lower()
             code_lines: list[str] = []
             index += 1
             while index < len(lines) and not _FENCE.match(lines[index].strip()):
@@ -65,7 +80,14 @@ def _parse_blocks(lines: list[str]) -> list[TelegraphNode]:
                 index += 1
             if index < len(lines):
                 index += 1
-            nodes.append({"tag": "pre", "children": ["\n".join(code_lines) or " "]})
+            source = "\n".join(code_lines)
+            image_url = ""
+            if language == "mermaid":
+                image_url = (diagram_urls.get(mermaid_digest(source)) or "").strip()
+            if image_url.startswith("https://"):
+                nodes.append(_diagram_figure(image_url))
+            else:
+                nodes.append({"tag": "pre", "children": [source or " "]})
             continue
 
         if _HR.match(stripped):
@@ -164,6 +186,13 @@ def _collect_list(
             break
         items.append({"tag": "li", "children": _inline(text)})
     return items, index
+
+
+def _diagram_figure(image_url: str) -> TelegraphNode:
+    return {
+        "tag": "figure",
+        "children": [{"tag": "img", "attrs": {"src": image_url}}],
+    }
 
 
 def _table_as_pre(table_lines: list[str]) -> TelegraphNode:

@@ -28,6 +28,7 @@ from yuko.integrations.genshin import GenshinCatalogClient
 from yuko.integrations.http_metrics import OutboundHttpSession
 from yuko.integrations.http_session import create_outbound_session
 from yuko.integrations.image_disk_cache import ImageDiskCache
+from yuko.integrations.mermaid_images import MermaidImageClient
 from yuko.integrations.models import ModelClient
 from yuko.integrations.starrail import StarRailCatalogClient
 from yuko.integrations.steam import SteamStoreClient
@@ -60,6 +61,7 @@ from yuko.services.gap_notes import GapNoteService
 from yuko.services.memory import MemoryService
 from yuko.services.menu import MenuService
 from yuko.services.menu_seed import seed_menu_if_empty
+from yuko.services.docs_diagrams import DocsDiagramService
 from yuko.services.docs_publish import DocsPublishService
 from yuko.services.metrics import MetricsRecorder, MetricsRetentionService, StatsService
 from yuko.services.ops import OpsService
@@ -215,6 +217,7 @@ async def build_runtime(
     docs = DocsPublishService(
         config,
         TelegraphClient(api_base=config.telegraph_api_base, session=http_session),
+        diagrams=DocsDiagramService(MermaidImageClient(session=http_session)),
     )
     # Size-capped disk cache for catalog/poster bytes (Telegram file_id is primary).
     image_cache = ImageDiskCache(Path("data/image_cache"), session=http_session)
