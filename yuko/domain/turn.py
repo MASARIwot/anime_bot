@@ -57,6 +57,7 @@ class OutgoingMessage:
     sticker_file_id: str | None = None
     photo_file_id: str | None = None
     photo_url: str | None = None
+    photo_path: str | None = None
     sticker_mood: str | None = None
     html: bool = False
     disable_preview: bool = False

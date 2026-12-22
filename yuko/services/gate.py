@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from yuko.domain.catalog_browse import looks_like_catalog_browse
+from yuko.domain.tarot import looks_like_tarot_spread
 from yuko.domain.turn import TurnRequest
 from yuko.services.cafe_aside import classify_group_aside
 from yuko.services.cafe_flirt import decide_group_flirt_reply, looks_like_addressed_flirt
@@ -268,6 +269,11 @@ def decide(
     # menus in a row still open.
     if looks_like_catalog_browse(request.text or ""):
         return GateDecision(True, "catalog")
+
+    # A tarot spread / deal is a directed café ask, including unnamed
+    # «розклади карти таро». Skip the keyword cooldown like catalog menus.
+    if looks_like_tarot_spread(request.text or ""):
+        return GateDecision(True, "tarot")
 
     # Poll and button-menu asks are directed café requests, including unnamed
     # «зроби опитування хто з них краще» and «зроби меню з кнопочками».

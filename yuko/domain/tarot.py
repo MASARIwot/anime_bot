@@ -1,0 +1,113 @@
+"""Tarot spread asks, seeds, and deterministic deals. No I/O."""
+
+from __future__ import annotations
+
+import hashlib
+import random
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+_BOT_NOISE = re.compile(
+    r"@?\b(?:yuko|юко|yoko|youko|юка|йоко)(?:_bot)?\b",
+    re.IGNORECASE,
+)
+_POLL_NOISE = re.compile(r"\b(?:опитування|голосування|polls?)\b", re.IGNORECASE)
+_MENU_NOISE = re.compile(r"\b(?:меню|каталог|список|menu|list|board)\b", re.IGNORECASE)
+
+_SPREAD_CUE = re.compile(
+    r"(?:"
+    r"розклад\w*|розклади|розкласти|"
+    r"витягн\w*|тягн\w*|"
+    r"погада\w*|ворож\w*|"
+    r"spread|reading|\bdeal\b|\bdraw\b"
+    r")",
+    re.IGNORECASE,
+)
+_TAROT_OR_CARDS = re.compile(r"(?:таро|tarot|карт\w*|cards?)", re.IGNORECASE)
+_ONE_CARD = re.compile(
+    r"(?:"
+    r"одн\w*\s+карт\w*|"
+    r"витягн\w*\s+карт\w*|"
+    r"тягн\w*\s+карт\w*|"
+    r"one\s+card|"
+    r"draw\s+(?:a\s+)?card"
+    r")",
+    re.IGNORECASE,
+)
+
+THREE_CARD_COUNT = 3
+ONE_CARD_COUNT = 1
+
+
+@dataclass(frozen=True, slots=True)
+class TarotSpreadAsk:
+    count: int
+    raw_text: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class DealtCard:
+    key: str
+    reversed: bool
+
+
+def _clean_ask(text: str) -> str:
+    cleaned = _BOT_NOISE.sub(" ", text or "")
+    return " ".join(cleaned.split()).strip()
+
+
+def parse_tarot_spread_ask(text: str) -> TarotSpreadAsk | None:
+    """Detect a deal/spread ask. Catalog menus and poll asks stay out."""
+    cleaned = _clean_ask(text)
+    if not cleaned:
+        return None
+    if _POLL_NOISE.search(cleaned) or _MENU_NOISE.search(cleaned):
+        return None
+    if not _SPREAD_CUE.search(cleaned) or not _TAROT_OR_CARDS.search(cleaned):
+        return None
+    count = ONE_CARD_COUNT if _ONE_CARD.search(cleaned) else THREE_CARD_COUNT
+    return TarotSpreadAsk(count=count, raw_text=cleaned)
+
+
+def looks_like_tarot_spread(text: str) -> bool:
+    return parse_tarot_spread_ask(text) is not None
+
+
+def normalize_seed(text: str) -> str:
+    return " ".join((text or "").split()).strip()
+
+
+def spread_seed(
+    *,
+    ask_text: str,
+    reply_text: str = "",
+    reply_to_message_id: int | None = None,
+) -> str:
+    """Hash the replied-to message when the ask is a reply; otherwise the ask."""
+    if reply_to_message_id is not None:
+        replied = normalize_seed(reply_text)
+        if replied:
+            return replied
+    return normalize_seed(ask_text)
+
+
+def deal_from_seed(
+    seed: str,
+    keys: Sequence[str],
+    *,
+    count: int,
+) -> tuple[DealtCard, ...]:
+    """Same seed and deck order always deal the same cards and orientations."""
+    if count < 1:
+        raise ValueError("spread count must be at least 1")
+    deck = list(keys)
+    if count > len(deck):
+        raise ValueError("spread count exceeds the deck")
+    digest = hashlib.sha256(normalize_seed(seed).encode("utf-8")).digest()
+    rng = random.Random(int.from_bytes(digest, "big"))
+    rng.shuffle(deck)
+    dealt: list[DealtCard] = []
+    for key in deck[:count]:
+        dealt.append(DealtCard(key=key, reversed=bool(rng.randrange(2))))
+    return tuple(dealt)

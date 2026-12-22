@@ -1,0 +1,246 @@
+"""Hash-seeded tarot spreads deal from the committed Rider–Waite–Smith deck."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from tests.yuko.fakes import FakeIntent, FakePollClient, FakePollDrafter, FakeReply
+from tests.yuko.helpers import build_turns, turn
+from yuko.data.tarot import FULL_DECK, TAROT_IMAGE_DIR, TarotDeck
+from yuko.domain.catalog_browse import parse_catalog_browse_ask
+from yuko.domain.tarot import (
+    deal_from_seed,
+    looks_like_tarot_spread,
+    parse_tarot_spread_ask,
+    spread_seed,
+)
+from yuko.domain.turn import ReplyDraft
+from yuko.repositories.messages import PostgresMessageRepository
+from yuko.repositories.moderation import PostgresModerationRepository
+from yuko.repositories.pending_actions import PostgresPendingActionRepository
+from yuko.repositories.users import PostgresUserRepository
+from yuko.services.catalog_browse import CatalogBrowseService
+from yuko.services.gate import decide
+from yuko.services.polls import PollService, looks_like_poll_ask
+from yuko.services.tarot import TarotSpreadService
+
+SPREAD_ASK = "Розклади карти таро"
+REPLY_SEED = "що буде з цією справою"
+KEYS = tuple(card.key for card in FULL_DECK)
+
+
+def test_spread_ask_is_not_a_poll_or_catalog_menu() -> None:
+    parsed = parse_tarot_spread_ask(SPREAD_ASK)
+    assert parsed is not None and parsed.count == 3
+    assert parse_tarot_spread_ask("Юко, зроби розклад таро") is not None
+    assert parse_tarot_spread_ask("tarot spread please") is not None
+    one = parse_tarot_spread_ask("витягни одну карту таро")
+    assert one is not None and one.count == 1
+    assert parse_tarot_spread_ask("Зроби меню карток таро") is None
+    assert parse_tarot_spread_ask("меню таро") is None
+    assert parse_tarot_spread_ask("чому таро пов'язують із темними силами") is None
+    assert parse_tarot_spread_ask("зроби опитування про таро") is None
+    assert parse_catalog_browse_ask(SPREAD_ASK) is None
+    assert parse_catalog_browse_ask("Зроби меню карток таро") is not None
+    assert not looks_like_poll_ask(SPREAD_ASK)
+    assert looks_like_tarot_spread(SPREAD_ASK)
+    decision = decide(
+        turn(text=SPREAD_ASK, chat_id=-1001393208724, chat_type="supergroup")
+    )
+    assert decision.should_reply is True
+    assert decision.reason == "tarot"
+
+
+def test_same_seed_deals_the_same_cards_and_reversals() -> None:
+    first = deal_from_seed(SPREAD_ASK, KEYS, count=3)
+    second = deal_from_seed(SPREAD_ASK, KEYS, count=3)
+    assert first == second
+    assert len(first) == 3
+    assert len({card.key for card in first}) == 3
+    other = deal_from_seed("інше повідомлення", KEYS, count=3)
+    assert other != first
+    reversed_flags = tuple(card.reversed for card in first)
+    assert reversed_flags == tuple(card.reversed for card in second)
+    orientations = {
+        card.reversed
+        for index in range(40)
+        for card in deal_from_seed(f"seed-{index}", KEYS, count=3)
+    }
+    assert orientations == {False, True}
+
+
+def test_reply_ask_hashes_the_replied_message() -> None:
+    seed = spread_seed(
+        ask_text=SPREAD_ASK,
+        reply_text=REPLY_SEED,
+        reply_to_message_id=44,
+    )
+    assert seed == REPLY_SEED
+    from_reply = deal_from_seed(seed, KEYS, count=3)
+    from_ask = deal_from_seed(SPREAD_ASK, KEYS, count=3)
+    assert from_reply != from_ask
+    again = spread_seed(
+        ask_text="Юко, розклад таро",
+        reply_text=REPLY_SEED,
+        reply_to_message_id=99,
+    )
+    assert deal_from_seed(again, KEYS, count=3) == from_reply
+
+
+def test_committed_deck_images_are_the_1909_rws_faces() -> None:
+    source = (TAROT_IMAGE_DIR / "SOURCE.md").read_text(encoding="utf-8")
+    assert "Rider–Waite–Smith" in source
+    assert "Public domain" in source
+    assert "1909" in source
+    assert "hunchtarot.com" not in source.lower()
+    cards = TarotDeck().cards()
+    assert len(cards) == 78
+    for card in cards:
+        path = card.image_path
+        assert path.is_file(), card.key
+        header = path.read_bytes()[:3]
+        assert header == b"\xff\xd8\xff", card.key
+        assert path.stat().st_size < 250_000, card.key
+    assert Path(TAROT_IMAGE_DIR / "00-fool.jpg").is_file()
+
+
+def test_spread_service_uses_committed_images_and_short_uk_captions() -> None:
+    request = turn(text=SPREAD_ASK)
+    messages = TarotSpreadService().messages_for(request, language="uk")
+    assert messages is not None
+    assert len(messages) == 3
+    assert messages[0].text.startswith("<b>Минуле — ")
+    assert messages[1].text.startswith("<b>Зараз — ")
+    assert messages[2].text.startswith("<b>Далі — ")
+    for message in messages:
+        assert message.photo_path
+        assert Path(message.photo_path).is_file()
+        assert "fortune" not in message.text.lower()
+        assert len(message.text) < 220
+
+
+async def _wired(sessions, *, intent: str = "poll_create"):
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="uk")
+    pending = PostgresPendingActionRepository(sessions)
+    messages = PostgresMessageRepository(sessions)
+    moderation = PostgresModerationRepository(sessions)
+    await moderation.seed_defaults_if_empty()
+    drafter = FakePollDrafter()
+    polls = PollService(pending, messages, drafter, client=FakePollClient())
+    browse = CatalogBrowseService(pending)
+    turns, reply, intent_agent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent),
+        reply=FakeReply(ReplyDraft(text="MODEL_REPLY", language="uk")),
+    )
+    turns._polls = polls
+    turns._catalog_browse = browse
+    turns._tarot_spread = TarotSpreadService()
+    return turns, polls, browse, drafter, reply, intent_agent, pending
+
+
+@pytest.mark.asyncio
+async def test_spread_ask_deals_cards_not_a_poll(sessions) -> None:
+    turns, _polls, _browse, drafter, reply, intent, pending = await _wired(
+        sessions, intent="poll_create"
+    )
+    result = await turns.handle(
+        turn(
+            text=SPREAD_ASK,
+            chat_id=-1001393208724,
+            chat_type="supergroup",
+            display_name="Owner",
+        )
+    )
+    assert result.kind == "reply"
+    assert result.poll_prompt is None
+    assert result.screen is None
+    assert "tarot_spread" in result.steps
+    assert "catalog_browse" not in result.steps
+    assert len(result.messages) == 3
+    assert all(message.photo_path for message in result.messages)
+    joined = "\n".join(message.text for message in result.messages)
+    assert "Минуле" in joined
+    assert "Опитування скасовано." not in joined
+    assert "Чернетка опитування" not in joined
+    assert drafter.calls == 0
+    assert reply.calls == 0
+    assert intent.calls == 0
+    open_polls = await pending.list_open_for_owner(7, kind="poll_draft")
+    assert open_polls == []
+
+
+@pytest.mark.asyncio
+async def test_same_ask_deals_the_same_spread_twice(sessions) -> None:
+    turns, *_rest = await _wired(sessions, intent="none")
+    first = await turns.handle(turn(text=SPREAD_ASK, telegram_message_id=31))
+    second = await turns.handle(turn(text=SPREAD_ASK, telegram_message_id=32))
+    assert [message.text for message in first.messages] == [
+        message.text for message in second.messages
+    ]
+    assert [message.photo_path for message in first.messages] == [
+        message.photo_path for message in second.messages
+    ]
+
+
+@pytest.mark.asyncio
+async def test_reply_spread_uses_the_replied_message_hash(sessions) -> None:
+    turns, *_rest = await _wired(sessions, intent="none")
+    replied = await turns.handle(
+        turn(
+            text="Юко, розклад таро",
+            telegram_message_id=41,
+            reply_to_message_id=40,
+            reply_to_user_id=8,
+            reply_text=REPLY_SEED,
+        )
+    )
+    same_reply = await turns.handle(
+        turn(
+            text="розклади карти таро будь ласка",
+            telegram_message_id=42,
+            reply_to_message_id=40,
+            reply_to_user_id=8,
+            reply_text=REPLY_SEED,
+        )
+    )
+    plain = await turns.handle(turn(text="Юко, розклад таро", telegram_message_id=43))
+    assert [message.text for message in replied.messages] == [
+        message.text for message in same_reply.messages
+    ]
+    assert [message.text for message in replied.messages] != [
+        message.text for message in plain.messages
+    ]
+
+
+@pytest.mark.asyncio
+async def test_spread_ask_does_not_cancel_copy_as_poll_when_a_draft_is_open(
+    sessions,
+) -> None:
+    turns, polls, _browse, drafter, reply, _intent, pending = await _wired(
+        sessions, intent="none"
+    )
+    draft = await turns.handle(turn(text="Юко, зроби опитування", telegram_message_id=20))
+    assert draft.poll_prompt is not None
+    open_before = await pending.list_open_for_owner(7, kind="poll_draft")
+    prompt_id = open_before[0].prompt_message_id or 77
+    await polls.bind_prompts(draft.poll_prompt.prompt_ids, prompt_id, draft.poll_prompt.reply_id)
+    result = await turns.handle(
+        turn(
+            text=SPREAD_ASK,
+            telegram_message_id=21,
+            reply_to_message_id=prompt_id,
+            reply_to_user_id=99,
+        )
+    )
+    text = "\n".join(message.text for message in result.messages)
+    assert "Опитування скасовано." not in text
+    assert result.poll_prompt is None
+    assert "tarot_spread" in result.steps
+    assert reply.calls == 0
+    leftover = await pending.list_open_for_owner(7, kind="poll_draft")
+    assert leftover == []
+    assert drafter.calls == 1

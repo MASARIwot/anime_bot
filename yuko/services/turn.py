@@ -19,6 +19,7 @@ from yuko.domain.catalog_browse import (
     looks_like_catalog_browse,
     parse_catalog_browse_ask,
 )
+from yuko.domain.tarot import looks_like_tarot_spread, parse_tarot_spread_ask
 from yuko.domain.gap import GapKind
 from yuko.domain.news_claim import NewsClaimPolicy
 from yuko.domain.reply_length import ReplyLength, ReplyLengthPolicy
@@ -80,6 +81,7 @@ from yuko.services.polls import (
     looks_like_poll_option_add,
     wants_poll_photo,
 )
+from yuko.services.tarot import TarotSpreadService
 from yuko.services.steam_news import (
     SteamNewsCaller,
     SteamNewsPickerService,
@@ -503,6 +505,7 @@ class TurnService:
         steam_news: SteamNewsPickerService | None = None,
         steam_news_tool: SteamNewsCaller | None = None,
         catalog_browse: object | None = None,
+        tarot_spread: TarotSpreadService | None = None,
         ops: object | None = None,
         watch: object | None = None,
         reports: object | None = None,
@@ -541,6 +544,7 @@ class TurnService:
         self._steam_news = steam_news
         self._steam_news_tool = steam_news_tool
         self._catalog_browse = catalog_browse
+        self._tarot_spread = tarot_spread if tarot_spread is not None else TarotSpreadService()
         self._ops = ops
         self._watch = watch
         self._reports = reports
@@ -600,6 +604,9 @@ class TurnService:
         if early is not None:
             return early
         await self._note_capability_ask(state)
+        early = await self.tarot_spread(state)
+        if early is not None:
+            return early
         early = await self.catalog_browse(state)
         if early is not None:
             return early
@@ -792,8 +799,8 @@ class TurnService:
         }:
             return None
         if found.kind in {"poll_draft", "poll_fix_reply"} and self._polls is not None:
-            # A named catalog menu is not a poll correction or a cancel.
-            if looks_like_catalog_browse(state.text):
+            # A named catalog menu or tarot spread is not a poll correction or a cancel.
+            if looks_like_catalog_browse(state.text) or looks_like_tarot_spread(state.text):
                 await self._polls.drop_open(request)
                 return None
             return await self._polls.handle_reply(request, found, state.language)
@@ -889,6 +896,36 @@ class TurnService:
         await self._soften_group_trailing_emoji(state)
         await self.persist(state)
         return self.present(state)
+
+    async def tarot_spread(self, state: _TurnState) -> TurnResult | None:
+        """Deal a hash-seeded spread before catalog browse, polls, or models."""
+        if self._tarot_spread is None:
+            return None
+        request = state.request
+        has_bytes = bool(request.media_bytes_list or request.media_bytes)
+        if wants_media_analysis(state.text, request.media_kind, has_bytes=has_bytes):
+            return None
+        ask = parse_tarot_spread_ask(state.text)
+        if ask is None:
+            return None
+        messages = self._tarot_spread.messages_for(
+            request, language=state.language, ask=ask
+        )
+        if not messages:
+            return None
+        state.steps.append("tarot_spread")
+        state.intent = "tarot_spread"
+        self._clock.mark(state.request.chat_id)
+        summary = "\n".join(message.text for message in messages if message.text)
+        if summary:
+            await self._messages.add(
+                chat_id=state.request.chat_id,
+                thread_id=state.request.thread_id,
+                user_id=state.request.user_id,
+                role="assistant",
+                content=plain_screen_text(summary),
+            )
+        return self._result(state, "reply", messages)
 
     async def catalog_browse(self, state: _TurnState) -> TurnResult | None:
         """Named catalog menu: parse the ask and open the set before recall or models.
@@ -1652,8 +1689,9 @@ class TurnService:
         """Draft or send a poll. Missing asks fall through to ordinary chat."""
         if self._polls is None:
             return None
-        if looks_like_catalog_browse(state.text):
-            # Named catalog menus stay on catalog browse, even if classify says poll_create.
+        if looks_like_catalog_browse(state.text) or looks_like_tarot_spread(state.text):
+            # Named catalog menus and tarot spreads stay off the poll path,
+            # even if classify says poll_create.
             return None
         if not looks_like_poll_ask(state.text) and state.intent != "poll_create":
             return None

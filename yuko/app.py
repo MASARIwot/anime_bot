@@ -78,6 +78,7 @@ from yuko.services.persona import PersonaBuilder
 from yuko.services.privacy import PrivacyService
 from yuko.services.recall import RecallService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
+from yuko.services.tarot import TarotSpreadService
 from yuko.services.turn import TurnService
 from yuko.settings import ConfigLoader
 from yuko.telegram.context import BotIdentity
@@ -287,6 +288,7 @@ async def build_runtime(
         steam_news=steam_news_board,
         steam_news_tool=steam_news_tool,
         catalog_browse=catalog_browse,
+        tarot_spread=TarotSpreadService(),
         ops=ops_service,
         watch=watch_service,
         reports=reports,
