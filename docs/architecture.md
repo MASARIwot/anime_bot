@@ -188,15 +188,15 @@ Wired in the composition root: `MetricsRecorder`, `MetricsRetentionService`, `St
 | `services/docs_mermaid.py` | Extract and fingerprint Mermaid fences from published Markdown |
 | `services/docs_diagrams.py` | Markdown diagrams → verified image URLs |
 | `services/docs_markdown.py` | Repo Markdown → Telegraph Node arrays; Mermaid → `figure`/`img` when a URL exists |
-| `services/docs_publish.py` | Disk read + diagram URLs + edit-or-create for `DOC_CATALOG` (`architecture`, `capabilities`) |
+| `services/docs_publish.py` | Disk read + diagram URLs + edit-or-create for `DOC_CATALOG` (`architecture`: `en`; `capabilities`: `uk` default, `en`). Unknown language falls back to the doc's first variant |
 
-Wired in the composition root as `DocsPublishService`, with `TelegraphClient` on the shared outbound HTTP session. Always re-reads the catalog file from disk so deploys that change `docs/architecture.md` or `docs/capabilities.md` show up on the next `/docs` or `/capabilities`. The Docker image must include `docs/` (see Dockerfile); Compose only bind-mounts `./data`, so host `docs/` is not visible otherwise. Each catalog id keeps its own Telegraph path.
+Wired in the composition root as `DocsPublishService`, with `TelegraphClient` on the shared outbound HTTP session. Always re-reads the catalog file from disk so deploys that change `docs/architecture.md`, `docs/capabilities.uk.md`, or `docs/capabilities.md` show up on the next `/docs` or `/capabilities`. The Docker image must include `docs/` (see Dockerfile); Compose only bind-mounts `./data`, so host `docs/` is not visible otherwise. Each catalog id and language variant keeps its own Telegraph path.
 
 ## Config surface (rewrite)
 
 Required env: `BOT_TOKEN`, `OPENAI_API_KEY`, `DATABASE_URL` (Compose-provided), `ADMIN_IDS`, `MODERATION_CHAT_ID`, `MAINTENANCE_CHAT_ID`, `ALARM_CHAT_ID`.  
 `FEEDBACK_CHAT_ID` defaults to `MAINTENANCE_CHAT_ID`. Repeated honest gaps (catalog/Steam miss, English-only news asked in Ukrainian, repeated asks to add a capability) post a few short Ukrainian lines with a count and gap type to `FEEDBACK_CHAT_ID`. That is not moderation Support. The job does not change code, prompt rules, or deploy.  
-Optional Telegraph for `/docs` and `/capabilities`: `TELEGRAPH_ACCESS_TOKEN`, `TELEGRAPH_DOCS_PATH` (stable architecture `editPage` path), `TELEGRAPH_CAPABILITIES_PATH` (stable capabilities `editPage` path), `TELEGRAPH_AUTHOR_NAME` (default `Yuko`), `TELEGRAPH_API_BASE` (default `https://api.telegra.ph`). Without token/path the bot creates an account and page per process.  
+Optional Telegraph for `/docs` and `/capabilities`: `TELEGRAPH_ACCESS_TOKEN`, `TELEGRAPH_DOCS_PATH` (stable architecture `editPage` path), `TELEGRAPH_CAPABILITIES_PATH` (stable Ukrainian capabilities `editPage` path, the default page), `TELEGRAPH_CAPABILITIES_EN_PATH` (stable English capabilities `editPage` path), `TELEGRAPH_AUTHOR_NAME` (default `Yuko`), `TELEGRAPH_API_BASE` (default `https://api.telegra.ph`). Without token/path the bot creates an account and page per process.  
 **Only numeric Telegram IDs matter**; chat display names are irrelevant to config.
 
 ## Discussion memory
@@ -238,8 +238,8 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 ## `/docs` and `/capabilities` (any chat)
 
 - Available in any chat, including café, moderation, maintenance, and DMs. No `ADMIN_IDS` or `MAINTENANCE_CHAT_ID` check.
-- `/docs` reads `docs/architecture.md`. `/capabilities` reads `docs/capabilities.md`. Both re-read disk on every call (fresh after deploy), publish via the same Telegraph path (`integrations/telegraph.py` + `services/docs_publish.py` + `services/docs_markdown.py`), and reply with a plain `telegra.ph` URL (Instant View / page — not a Mini App).
-- Prefer `editPage` when `TELEGRAPH_ACCESS_TOKEN` is set together with `TELEGRAPH_DOCS_PATH` (`/docs`) or `TELEGRAPH_CAPABILITIES_PATH` (`/capabilities`); otherwise create a page (token/path remembered in-process). Edit failure falls back to create. The two pages stay separate.
+- `/docs` reads `docs/architecture.md`. `/capabilities` reads `docs/capabilities.uk.md` (Ukrainian, default) or `docs/capabilities.md` (English). `CommandService.reference_language` (`services/language.reference_language`) picks English only for `/capabilities en` or a saved `/language en`; Telegram's `language_code` alone does not switch the page. The publish-failure reply uses the same language. Both re-read disk on every call (fresh after deploy), publish via the same Telegraph path (`integrations/telegraph.py` + `services/docs_publish.py` + `services/docs_markdown.py`), and reply with a plain `telegra.ph` URL (Instant View / page — not a Mini App).
+- Prefer `editPage` when `TELEGRAPH_ACCESS_TOKEN` is set together with `TELEGRAPH_DOCS_PATH` (`/docs`) or `TELEGRAPH_CAPABILITIES_PATH` / `TELEGRAPH_CAPABILITIES_EN_PATH` (`/capabilities` Ukrainian / English); otherwise create a page (token/path remembered in-process). Edit failure falls back to create. The three pages stay separate.
 - Mermaid fences stay source in this file for GitHub. `/docs` asks mermaid.ink (Kroki if needed) for a PNG and embeds that HTTPS image on the Telegraph page. Telegraph does not run Mermaid. A render miss leaves the fence as a `pre` block.
 
 ## `/taro` (any chat)

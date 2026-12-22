@@ -11,7 +11,7 @@ from yuko.repositories.moderation import PostgresModerationRepository
 from yuko.repositories.ops import PostgresOpsRepository
 from yuko.repositories.users import PostgresUserRepository
 from yuko.services.commands import CommandService
-from yuko.services.language import choose_language, detect_language
+from yuko.services.language import choose_language, detect_language, reference_language
 from yuko.services.privacy import PrivacyService
 from yuko.services.turn import normalize_ingest
 from yuko.telegram.handlers.commands import _language
@@ -150,3 +150,34 @@ async def test_group_command_handler_passes_chat_type_for_ua_default(sessions) -
     assert await _language(commands, dm) == "en"
     await users.set_preferred_language(7, "en")
     assert await _language(commands, cafe) == "en"
+
+
+def test_reference_pages_default_to_ukrainian() -> None:
+    assert reference_language() == "uk"
+    assert reference_language(preferred="uk") == "uk"
+    assert reference_language(preferred="en") == "en"
+    assert reference_language(requested="en") == "en"
+    assert reference_language(requested=" EN ", preferred="uk") == "en"
+    assert reference_language(requested="uk", preferred="en") == "uk"
+    assert reference_language(requested="please", preferred=None) == "uk"
+    assert reference_language(requested="please", preferred="en") == "en"
+
+
+@pytest.mark.asyncio
+async def test_command_reference_language_needs_saved_english(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="en")
+    commands = CommandService(
+        users=users,
+        privacy=PrivacyService(users),
+        menu=PostgresMenuRepository(sessions),
+        ops=PostgresOpsRepository(sessions),
+        moderation=PostgresModerationRepository(sessions),
+    )
+    # Telegram language_code=en is not a choice; unknown users get Ukrainian too.
+    assert await commands.reference_language(7) == "uk"
+    assert await commands.reference_language(404) == "uk"
+    assert await commands.reference_language(7, "en") == "en"
+    await users.set_preferred_language(7, "en")
+    assert await commands.reference_language(7) == "en"
+    assert await commands.reference_language(7, "uk") == "uk"

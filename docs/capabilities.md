@@ -1,8 +1,8 @@
 # Yuko capabilities (code on `main`)
 
-Living list of what Yuko can do today. Prefer this file over `/help` when they disagree. Module boundaries live in `docs/architecture.md`. Update this file in the same change that adds, removes, or changes user-visible behavior.
+Living list of what Yuko can do today. Prefer this file over `/help` when they disagree. Module boundaries live in `docs/architecture.md`. The Ukrainian page is `docs/capabilities.uk.md`; update both files in the same change that adds, removes, or changes user-visible behavior.
 
-Open this page in any Telegram chat with `/capabilities`. Yuko publishes this file through the same Telegraph path as `/docs` and replies with the page URL. `/docs` publishes the architecture page.
+Open this page in any Telegram chat with `/capabilities`. Yuko publishes it through the same Telegraph path as `/docs` and replies with the page URL. The page is Ukrainian unless the person chose English: `/capabilities en` or a saved `/language en` opens this English page, and `/capabilities uk` opens the Ukrainian one. Telegram's app language alone does not switch it. `/docs` publishes the architecture page.
 
 ## Who she is
 
@@ -120,7 +120,7 @@ Ask her to watch, follow, or periodically check a subject. She clarifies an uncl
 | `/report` | Report a message (reply) |
 | `/moderate` | Send a member's message to Support (reply) |
 | `/docs` | Architecture page on Telegraph (any chat) |
-| `/capabilities` | This capabilities page on Telegraph (any chat) |
+| `/capabilities` | Capabilities page on Telegraph (any chat); Ukrainian by default, `/capabilities en` for English |
 | `/taro` | Three-card tarot spread (any chat); `/taro day` is the card of the day |
 | `/stats` | Operator metrics table (last 6h, 🟢 / 🟡 / 🔴). `ADMIN_IDS` in `MAINTENANCE_CHAT_ID` only |
 | `/menu_add` `/menu_remove` `/menu_price` `/menu_show_admin` | Café menu edits. `ADMIN_IDS` only |
@@ -138,4 +138,4 @@ Public auto-moderation stays rare: spam, abuse, and bots.
 
 ## Keeping this doc alive
 
-When a change alters what a person can ask, tap, or receive, update the matching section here in the same PR. List live behavior on `main`. Keep the file short.
+When a change alters what a person can ask, tap, or receive, update the matching section here and in `docs/capabilities.uk.md` in the same PR. List live behavior on `main`. Keep the file short.

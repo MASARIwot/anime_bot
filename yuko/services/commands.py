@@ -13,7 +13,7 @@ from yuko.repositories.moderation import ModerationRepository
 from yuko.repositories.ops import OpsRepository
 from yuko.repositories.users import UserRepository
 from yuko.services.gap_notes import GapNoteService
-from yuko.services.language import choose_language
+from yuko.services.language import choose_language, reference_language
 from yuko.services.privacy import PrivacyService
 from yuko.settings import ConfigLoader
 
@@ -77,6 +77,11 @@ class CommandService:
             language_code=language_code,
             chat_type=chat_type,
         )
+
+    async def reference_language(self, user_id: int, requested: str | None = None) -> str:
+        user = await self._users.get(user_id)
+        preferred = user.preferred_language if user else None
+        return reference_language(preferred=preferred, requested=requested)
 
     async def start(self, *, chat_type: str, language: str, payload: str | None) -> str:
         strings = catalog(language)

@@ -5,9 +5,11 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from aiogram.filters import CommandObject
 from aiogram.types import Chat, User
 
 from yuko.i18n import en, uk
+from yuko.services.language import reference_language
 from yuko.services.operator_gate import MaintenanceOperatorGate
 from yuko.settings import ConfigLoader
 from yuko.telegram.context import BotIdentity
@@ -49,11 +51,17 @@ class _ReplyMessage:
 
 
 class _Commands:
-    def __init__(self, language: str = "uk") -> None:
+    """Turn language plus the saved ``/language`` choice the reference pages read."""
+
+    def __init__(self, language: str = "uk", *, saved: str | None = None) -> None:
         self.language = language
+        self.saved = saved
 
     async def language_for(self, *_args, **_kwargs) -> str:
         return self.language
+
+    async def reference_language(self, _user_id: int, requested: str | None = None) -> str:
+        return reference_language(preferred=self.saved, requested=requested)
 
 
 class _Stats:
@@ -74,16 +82,23 @@ class _Docs:
     def __init__(self, *, fail: bool = False) -> None:
         self.published = 0
         self.doc_ids: list[str] = []
+        self.languages: list[str | None] = []
         self.fail = fail
 
-    async def publish(self, doc_id: str = "architecture"):
+    async def publish(self, doc_id: str = "architecture", language: str | None = None):
         self.published += 1
         self.doc_ids.append(doc_id)
+        self.languages.append(language)
         if self.fail:
             raise RuntimeError("telegraph down")
         if doc_id == "capabilities":
-            return SimpleNamespace(url="https://telegra.ph/Yuko-capabilities")
+            page = "Yuko-capabilities-en" if language == "en" else "Yuko-capabilities"
+            return SimpleNamespace(url=f"https://telegra.ph/{page}")
         return SimpleNamespace(url="https://telegra.ph/Yuko-architecture")
+
+
+def _command(args: str | None = None) -> CommandObject:
+    return CommandObject(prefix="/", command="capabilities", args=args)
 
 
 @pytest.mark.asyncio
@@ -152,6 +167,7 @@ async def test_capabilities_replies_in_any_chat(settings: ConfigLoader) -> None:
         assert caps_message.replies == ["https://telegra.ph/Yuko-capabilities"]
         assert docs.published == 1
         assert docs.doc_ids == ["capabilities"]
+        assert docs.languages == ["uk"]
 
 
 @pytest.mark.asyncio
@@ -304,7 +320,61 @@ async def test_capabilities_publish_failure_uses_uk_and_en() -> None:
     )
 
     await capabilities_command(uk_message, bot, _Docs(fail=True), _Commands("uk"))  # type: ignore[arg-type]
-    await capabilities_command(en_message, bot, _Docs(fail=True), _Commands("en"))  # type: ignore[arg-type]
+    await capabilities_command(
+        en_message, bot, _Docs(fail=True), _Commands("en", saved="en")  # type: ignore[arg-type]
+    )
 
     assert uk_message.replies == [uk.DOCS_PUBLISH_FAILED]
     assert en_message.replies == [en.DOCS_PUBLISH_FAILED]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("chat_type", "language_code"),
+    [("supergroup", "uk"), ("supergroup", "en"), ("private", "en"), ("private", None)],
+)
+async def test_capabilities_defaults_to_ukrainian_page(
+    chat_type: str, language_code: str | None
+) -> None:
+    """Telegram's app language alone is not a clear English choice (issue #132)."""
+    bot = BotIdentity(id=99, username="mvsyukobot")
+    docs = _Docs()
+    message = _ReplyMessage(
+        user_id=7, chat_id=-2004, text="/capabilities", chat_type=chat_type,
+        language_code=language_code or "",
+    )
+
+    await capabilities_command(message, bot, docs, _Commands("en"), _command())  # type: ignore[arg-type]
+
+    assert docs.languages == ["uk"]
+    assert message.replies == ["https://telegra.ph/Yuko-capabilities"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chat_type", ["supergroup", "private"])
+async def test_capabilities_after_language_en_opens_english_page(chat_type: str) -> None:
+    bot = BotIdentity(id=99, username="mvsyukobot")
+    docs = _Docs()
+    message = _ReplyMessage(user_id=7, chat_id=-2004, text="/capabilities", chat_type=chat_type)
+
+    await capabilities_command(message, bot, docs, _Commands("uk", saved="en"), _command())  # type: ignore[arg-type]
+
+    assert docs.languages == ["en"]
+    assert message.replies == ["https://telegra.ph/Yuko-capabilities-en"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("args", "saved", "expected"),
+    [("en", None, "en"), ("EN", "uk", "en"), ("uk", "en", "uk"), ("щось", "en", "en"), ("щось", None, "uk")],
+)
+async def test_capabilities_argument_picks_the_page(
+    args: str, saved: str | None, expected: str
+) -> None:
+    bot = BotIdentity(id=99, username="mvsyukobot")
+    docs = _Docs()
+    message = _ReplyMessage(user_id=7, chat_id=-2004, text=f"/capabilities {args}")
+
+    await capabilities_command(message, bot, docs, _Commands("uk", saved=saved), _command(args))  # type: ignore[arg-type]
+
+    assert docs.languages == [expected]
