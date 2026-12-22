@@ -1,4 +1,4 @@
-"""Menu administration, operator /stats, and public /docs."""
+"""Menu administration, operator /stats, and public /docs plus /capabilities."""
 
 from __future__ import annotations
 
@@ -141,6 +141,29 @@ async def stats_command(
     await message.reply(text, disable_web_page_preview=True)
 
 
+async def _publish_public_doc(
+    message: Message,
+    bot_identity: BotIdentity,
+    docs: DocsPublishService,
+    commands: CommandService,
+    *,
+    doc_id: str,
+    command_name: str,
+) -> None:
+    """Publish one catalog doc to Telegraph and reply with the page URL."""
+    if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
+        return
+    try:
+        result = await docs.publish(doc_id)
+    except Exception:
+        logger.exception("/%s publish failed", command_name)
+        language = await _language(commands, message)
+        await message.reply(catalog(language).DOCS_PUBLISH_FAILED)
+        return
+    # Plain telegra.ph URL — Telegram opens Instant View / page (not a Mini App).
+    await message.reply(result.url)
+
+
 @router.message(Command("docs"))
 async def docs_command(
     message: Message,
@@ -149,14 +172,24 @@ async def docs_command(
     commands: CommandService,
 ) -> None:
     """Publish docs/architecture.md to Telegraph in any chat."""
-    if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
-        return
-    try:
-        result = await docs.publish("architecture")
-    except Exception:
-        logger.exception("/docs publish failed")
-        language = await _language(commands, message)
-        await message.reply(catalog(language).DOCS_PUBLISH_FAILED)
-        return
-    # Plain telegra.ph URL — Telegram opens Instant View / page (not a Mini App).
-    await message.reply(result.url)
+    await _publish_public_doc(
+        message, bot_identity, docs, commands, doc_id="architecture", command_name="docs"
+    )
+
+
+@router.message(Command("capabilities"))
+async def capabilities_command(
+    message: Message,
+    bot_identity: BotIdentity,
+    docs: DocsPublishService,
+    commands: CommandService,
+) -> None:
+    """Publish docs/capabilities.md to Telegraph in any chat."""
+    await _publish_public_doc(
+        message,
+        bot_identity,
+        docs,
+        commands,
+        doc_id="capabilities",
+        command_name="capabilities",
+    )

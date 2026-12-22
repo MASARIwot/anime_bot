@@ -2,6 +2,8 @@
 
 Living map for humans and coding agents. Prefer this file over older planning notes when they disagree with the tree. Update it when a boundary or composition-root wire changes — not when every leaf file moves.
 
+What Yuko can do today (commands, menus, lookups, moderation, memory, café, tarot menu and spreads) is listed in [`capabilities.md`](capabilities.md). `/capabilities` publishes that file to Telegraph in any chat. Update that file in the same change that alters user-visible behavior.
+
 ## Product intent
 
 - **Yuko** is a multi-chat anime café Telegram bot (Ukrainian + English).
@@ -168,24 +170,24 @@ Operator `/stats` (no Prometheus). Hot-path timing writes samples; the scheduler
 
 Wired in the composition root: `MetricsRecorder`, `MetricsRetentionService`, `StatsService`, `MaintenanceOperatorGate`. Catalog browse records `catalog_browse.menu` / `catalog_browse.card` through the injected recorder. The shared outbound session records `api.*` samples (Jikan, AniList, Steam, DuckDuckGo, Gallery40k, Fandom, Telegraph, franchise catalogs, image fetches) through the same recorder.
 
-## Docs publish (`/docs`)
+## Docs publish (`/docs`, `/capabilities`)
 
 | Module | Responsibility |
 |---|---|
 | `integrations/telegraph.py` | Thin Telegraph HTTP client (`createAccount` / `createPage` / `editPage`) |
 | `integrations/mermaid_images.py` | Public PNG URLs for Mermaid (mermaid.ink, then Kroki) after a PNG fetch check |
-| `services/docs_mermaid.py` | Extract and fingerprint Mermaid fences from `docs/architecture.md` |
+| `services/docs_mermaid.py` | Extract and fingerprint Mermaid fences from published Markdown |
 | `services/docs_diagrams.py` | Markdown diagrams → verified image URLs |
 | `services/docs_markdown.py` | Repo Markdown → Telegraph Node arrays; Mermaid → `figure`/`img` when a URL exists |
-| `services/docs_publish.py` | Disk read + diagram URLs + edit-or-create |
+| `services/docs_publish.py` | Disk read + diagram URLs + edit-or-create for `DOC_CATALOG` (`architecture`, `capabilities`) |
 
-Wired in the composition root as `DocsPublishService`, with `TelegraphClient` on the shared outbound HTTP session. Always re-reads the catalog file from disk so deploys that change `docs/architecture.md` show up on the next `/docs`. The Docker image must include `docs/` (see Dockerfile); Compose only bind-mounts `./data`, so host `docs/` is not visible otherwise.
+Wired in the composition root as `DocsPublishService`, with `TelegraphClient` on the shared outbound HTTP session. Always re-reads the catalog file from disk so deploys that change `docs/architecture.md` or `docs/capabilities.md` show up on the next `/docs` or `/capabilities`. The Docker image must include `docs/` (see Dockerfile); Compose only bind-mounts `./data`, so host `docs/` is not visible otherwise. Each catalog id keeps its own Telegraph path.
 
 ## Config surface (rewrite)
 
 Required env: `BOT_TOKEN`, `OPENAI_API_KEY`, `DATABASE_URL` (Compose-provided), `ADMIN_IDS`, `MODERATION_CHAT_ID`, `MAINTENANCE_CHAT_ID`, `ALARM_CHAT_ID`.  
 `FEEDBACK_CHAT_ID` defaults to `MAINTENANCE_CHAT_ID`. Repeated honest gaps (catalog/Steam miss, English-only news asked in Ukrainian, repeated asks to add a capability) post a few short Ukrainian lines with a count and gap type to `FEEDBACK_CHAT_ID`. That is not moderation Support. The job does not change code, prompt rules, or deploy.  
-Optional `/docs` Telegraph: `TELEGRAPH_ACCESS_TOKEN`, `TELEGRAPH_DOCS_PATH` (stable `editPage` path), `TELEGRAPH_AUTHOR_NAME` (default `Yuko`), `TELEGRAPH_API_BASE` (default `https://api.telegra.ph`). Without token/path the bot creates an account and page per process.  
+Optional Telegraph for `/docs` and `/capabilities`: `TELEGRAPH_ACCESS_TOKEN`, `TELEGRAPH_DOCS_PATH` (stable architecture `editPage` path), `TELEGRAPH_CAPABILITIES_PATH` (stable capabilities `editPage` path), `TELEGRAPH_AUTHOR_NAME` (default `Yuko`), `TELEGRAPH_API_BASE` (default `https://api.telegra.ph`). Without token/path the bot creates an account and page per process.  
 **Only numeric Telegram IDs matter**; chat display names are irrelevant to config.
 
 ## Discussion memory
@@ -224,11 +226,11 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 - Retention: raw → **minute** (~90s), minutes keep **48h** → **hourly**, hourly keep **14 days**. A raw-row cap is only an emergency backstop.
 - Display: last 6h handlers / LLM / external tools / catalog browse / outbound HTTP (`n`, errors, `p50`, `p95`, `max`). Layout is a monospace `<pre>` table with 🟢 / 🟡 / 🔴 marks (Telegram cannot color text). Ukrainian by default; English when the admin language is English. Large latencies render as seconds. Retention copy stays on short unbroken lines.
 
-## `/docs` (any chat)
+## `/docs` and `/capabilities` (any chat)
 
 - Available in any chat, including café, moderation, maintenance, and DMs. No `ADMIN_IDS` or `MAINTENANCE_CHAT_ID` check.
-- Reads `docs/architecture.md` from disk on every call (fresh after deploy), publishes via Telegraph (`integrations/telegraph.py` + `services/docs_publish.py` + `services/docs_markdown.py`), replies with a plain `telegra.ph` URL (Instant View / page — not a Mini App).
-- Prefer `editPage` when `TELEGRAPH_ACCESS_TOKEN` + `TELEGRAPH_DOCS_PATH` are set (stable URL); otherwise create a page (token/path remembered in-process). Edit failure falls back to create.
+- `/docs` reads `docs/architecture.md`. `/capabilities` reads `docs/capabilities.md`. Both re-read disk on every call (fresh after deploy), publish via the same Telegraph path (`integrations/telegraph.py` + `services/docs_publish.py` + `services/docs_markdown.py`), and reply with a plain `telegra.ph` URL (Instant View / page — not a Mini App).
+- Prefer `editPage` when `TELEGRAPH_ACCESS_TOKEN` is set together with `TELEGRAPH_DOCS_PATH` (`/docs`) or `TELEGRAPH_CAPABILITIES_PATH` (`/capabilities`); otherwise create a page (token/path remembered in-process). Edit failure falls back to create. The two pages stay separate.
 - Mermaid fences stay source in this file for GitHub. `/docs` asks mermaid.ink (Kroki if needed) for a PNG and embeds that HTTPS image on the Telegraph page. Telegraph does not run Mermaid. A render miss leaves the fence as a `pre` block.
 
 ## `/taro` (any chat)
@@ -275,3 +277,5 @@ Known themes agents should not re-discover blindly:
 ## Keeping this doc alive
 
 When you change a **boundary** (new layer dependency, new injected collaborator in `app.build_runtime`, new browse/metrics module), update the matching section here in the same PR. Do not dump file inventories; name the module and what it owns.
+
+When you change **behavior** a person can ask, tap, or receive (command, menu, lookup, moderation, memory, café gesture, or similar), update [`capabilities.md`](capabilities.md) in the same PR.

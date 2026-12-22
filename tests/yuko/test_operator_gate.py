@@ -1,4 +1,4 @@
-"""Maintenance-chat gate for operator /stats; public /docs in any chat."""
+"""Maintenance-chat gate for operator /stats; public /docs and /capabilities in any chat."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from yuko.i18n import en, uk
 from yuko.services.operator_gate import MaintenanceOperatorGate
 from yuko.settings import ConfigLoader
 from yuko.telegram.context import BotIdentity
-from yuko.telegram.handlers.admin import docs_command, stats_command
+from yuko.telegram.handlers.admin import capabilities_command, docs_command, stats_command
 
 
 def test_maintenance_gate_requires_admin_and_maintenance_chat(settings: ConfigLoader) -> None:
@@ -73,12 +73,16 @@ class _Stats:
 class _Docs:
     def __init__(self, *, fail: bool = False) -> None:
         self.published = 0
+        self.doc_ids: list[str] = []
         self.fail = fail
 
     async def publish(self, doc_id: str = "architecture"):
         self.published += 1
+        self.doc_ids.append(doc_id)
         if self.fail:
             raise RuntimeError("telegraph down")
+        if doc_id == "capabilities":
+            return SimpleNamespace(url="https://telegra.ph/Yuko-capabilities")
         return SimpleNamespace(url="https://telegra.ph/Yuko-architecture")
 
 
@@ -126,6 +130,28 @@ async def test_docs_replies_in_any_chat(settings: ConfigLoader) -> None:
         await docs_command(docs_message, bot, docs, _Commands())  # type: ignore[arg-type]
         assert docs_message.replies == ["https://telegra.ph/Yuko-architecture"]
         assert docs.published == 1
+        assert docs.doc_ids == ["architecture"]
+
+
+@pytest.mark.asyncio
+async def test_capabilities_replies_in_any_chat(settings: ConfigLoader) -> None:
+    bot = BotIdentity(id=99, username="mvsyukobot")
+    stranger = 999999
+    chats = (
+        (settings.maintenance_chat_id, "supergroup"),
+        (settings.moderation_chat_id, "supergroup"),
+        (-2004, "supergroup"),
+        (stranger, "private"),
+    )
+    for chat_id, chat_type in chats:
+        docs = _Docs()
+        caps_message = _ReplyMessage(
+            user_id=stranger, chat_id=chat_id, text="/capabilities", chat_type=chat_type
+        )
+        await capabilities_command(caps_message, bot, docs, _Commands())  # type: ignore[arg-type]
+        assert caps_message.replies == ["https://telegra.ph/Yuko-capabilities"]
+        assert docs.published == 1
+        assert docs.doc_ids == ["capabilities"]
 
 
 @pytest.mark.asyncio
@@ -211,6 +237,24 @@ async def test_docs_aimed_at_former_username_stays_silent(settings: ConfigLoader
 
 
 @pytest.mark.asyncio
+async def test_capabilities_aimed_at_former_username_stays_silent(
+    settings: ConfigLoader,
+) -> None:
+    bot = BotIdentity(id=99, username="mvsyukobot")
+    docs = _Docs()
+    caps_message = _ReplyMessage(
+        user_id=settings.admin_ids[0],
+        chat_id=settings.maintenance_chat_id,
+        text="/capabilities@melvoice_bot",
+    )
+
+    await capabilities_command(caps_message, bot, docs, _Commands())  # type: ignore[arg-type]
+
+    assert caps_message.replies == []
+    assert docs.published == 0
+
+
+@pytest.mark.asyncio
 async def test_stats_wrong_bot_mention_stays_silent_outside_gate(
     settings: ConfigLoader,
 ) -> None:
@@ -244,6 +288,23 @@ async def test_docs_publish_failure_uses_uk_and_en() -> None:
 
     await docs_command(uk_message, bot, _Docs(fail=True), _Commands("uk"))  # type: ignore[arg-type]
     await docs_command(en_message, bot, _Docs(fail=True), _Commands("en"))  # type: ignore[arg-type]
+
+    assert uk_message.replies == [uk.DOCS_PUBLISH_FAILED]
+    assert en_message.replies == [en.DOCS_PUBLISH_FAILED]
+
+
+@pytest.mark.asyncio
+async def test_capabilities_publish_failure_uses_uk_and_en() -> None:
+    bot = BotIdentity(id=99, username="mvsyukobot")
+    uk_message = _ReplyMessage(
+        user_id=7, chat_id=-2004, text="/capabilities", language_code="uk"
+    )
+    en_message = _ReplyMessage(
+        user_id=7, chat_id=-2004, text="/capabilities", language_code="en"
+    )
+
+    await capabilities_command(uk_message, bot, _Docs(fail=True), _Commands("uk"))  # type: ignore[arg-type]
+    await capabilities_command(en_message, bot, _Docs(fail=True), _Commands("en"))  # type: ignore[arg-type]
 
     assert uk_message.replies == [uk.DOCS_PUBLISH_FAILED]
     assert en_message.replies == [en.DOCS_PUBLISH_FAILED]

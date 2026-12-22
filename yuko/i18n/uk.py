@@ -23,11 +23,12 @@ HELP_PRIVATE = (
     "/report — поскаржитись, відповівши на повідомлення.\n"
     "/moderate — передати повідомлення в Support (відповіддю на нього).\n"
     "/docs — архітектура бота на Telegraph.\n"
+    "/capabilities — що я вмію, на Telegraph.\n"
     "/taro — розклад таро на три карти."
 )
 HELP_GROUP = (
     "<b>Команди в групі</b>\n\n"
-    "/help, /menu, /news, /search, /report, /moderate, /privacy, /idea, /docs, /taro\n\n"
+    "/help, /menu, /news, /search, /report, /moderate, /privacy, /idea, /docs, /capabilities, /taro\n\n"
     "Особисті команди, зокрема /settings і /memory, доступні в особистих повідомленнях.\n"
     "Згадай мене, відповідай на моє повідомлення або назви мене на ім'я — і я відповім.\n"
     "Щоб передати повідомлення в Support, відповідай /report або /moderate."
