@@ -1,8 +1,4 @@
-"""Composition root for the rewrite.
-
-The live bot still starts from the repository ``main.py``. This module can
-start the rewrite process with ``python -m yuko.main``.
-"""
+"""Process entry for the bot: ``python -m yuko.main`` (the Docker image ``CMD``)."""
 
 from __future__ import annotations
 

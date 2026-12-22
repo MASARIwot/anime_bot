@@ -16,16 +16,13 @@ What Yuko can do today (commands, menus, lookups, moderation, memory, café, tar
 - Hard auto-nudges stay one short café line (UA-first pool, light recent-chat flavor, optional shy / warn-light / clown sticker); 30-minute per-user cooldown still applies.
 - Durable state is **chat-scoped** (personal state is chat + user).
 - Important closed discussions become chat-scoped summaries (`domain/discussion.py`, `services/summaries.py`). An important open group talk that involves Yuko (`domain/group_talk.py`) gets a running summary that updates while people are still talking with her. Ambient greetings stay out. Later gated turns load those summaries through recall.
-- Postgres is the production store for the rewrite. The legacy SQLite bot (`main.py`) remains until cutover.
+- Postgres is the production store. The pre-rewrite SQLite bot was removed; its data can still be imported once (`yuko/importer/`).
 
-## Two entrypoints
+## Entrypoint
 
-| Path | Command | Store | Status |
-|---|---|---|---|
-| **Rewrite** | `python -m yuko.main` (Compose default) | Postgres via SQLAlchemy async + asyncpg; Alembic on startup | Preferred for new work |
-| **Legacy** | `python main.py` (Docker image `CMD`) | SQLite `data/yuko.db` + LangGraph | Still shipped and tested |
+One process: `python -m yuko.main` (Docker image `CMD` and Compose `command`). Store: Postgres via SQLAlchemy async + asyncpg; Alembic runs on startup.
 
-Do not delete `main.py`, `agent/`, `handlers/`, `services/`, `config.py`, or `persona.py` while Dockerfile `CMD`, CI, or production still use them.
+The pre-rewrite SQLite + LangGraph bot (`main.py`, `agent/`, `handlers/`, `services/`, `config.py`, `persona.py`) is gone. `tests/test_entrypoint.py` fails CI if any of those paths return, if the image `CMD` stops running `yuko.main`, or if the Dockerfile copies them.
 
 ## Stack defaults (rewrite)
 
@@ -198,7 +195,7 @@ The scheduler still runs summaries about every five minutes. A topic no longer w
 ## Tests and ops
 
 - `tests/yuko/` — rewrite (needs Postgres `DATABASE_URL`).
-- `tests/test_*.py` — legacy bot.
+- `tests/test_entrypoint.py` — single-entrypoint guard (no Postgres).
 - CI: `.github/workflows/ci.yml` (Python 3.13 + Postgres 16 + `requirements.txt`).
 - Image publish: `.github/workflows/docker-publish.yml` → Docker Hub `oleksandrtretiak/anime-bot`.
 - OVH test deploy: `.github/workflows/deploy-ovh.yml` — after a successful Docker Publish of a push to `main`, wait for that commit’s Hub SHA tag, then SSH-pull it onto the test VPS; `workflow_dispatch` remains. No feature flag: SHA-pinned, Environment `ovh-test` holds the SSH secrets, manual dispatch needs `confirm_target=ovh-test`. A run that cannot deploy fails rather than skipping, so green means deployed. Not DigitalOcean production.
@@ -257,7 +254,7 @@ Project store checklist (not in git): `docs/yuko-live-ux-debt.md` under the MVS-
 Known themes agents should not re-discover blindly:
 
 - **`/tasks` keyboard** — one labeled row per task (**UA-first**, e.g. `Пауза · n` / `Скасувати · n`; EN i18n keys stay); tidy status lines (no cluttered `— —`); clear stale force-reply placeholders when listing or advancing setup.
-- **Anime lookup** — rewrite path is AniList only. The public Jikan API was discontinued on 1 Oct 2026; live lookups, `/news`, and posters use AniList. The legacy SQLite bot still calls Jikan until cutover.
+- **Anime lookup** — rewrite path is AniList only. The public Jikan API was discontinued on 1 Oct 2026; live lookups, `/news`, and posters use AniList.
 - **Posters** — AniList covers (verified Totoro/Mushishi).
 - **Genshin catalog** — live path is **Project Amber** (`gi.yatta.moe`) only: current roster (Raiden, Furina, …) and character splash/icon PNGs. A catalog miss stays an honest miss — no genshin.dev / gsi.fly.dev chain, and an LLM-only answer is not a catalog hit. UA Cyrillic names (Альбедо, Ху Тао, Фуріна, Райден) and common case forms (фото Фуріни) resolve via `CatalogNameResolver` alias + nominative guesses + transliteration before index match. Character photo asks attach catalog media via the same Telegram `send_photo` path as anime posters. Photo captions use the café UA name when one exists (`Фуріна`); catalog search and API ids stay Latin.
 - **Warhammer 40k catalog** — live path is **Wahapedia 11th-edition CSV** (`wahapedia.ru/wh40k11ed`) only: current datasheets (Guilliman, Captain Titus, Intercessor Squad, …). Wahapedia has no query API, so the client parses the public export. OpenHammer is a thinner Railway wrapper without art; Lexicanum’s API returned 403; Fandom is a lore wiki rather than the current unit roster. Datasheet pages have no unit portraits, so ordinary single-unit photo asks stay honest. UA names (Гілліман, Гіллімана, Абаддон) resolve via `CatalogNameResolver` before index match.
@@ -271,8 +268,7 @@ Known themes agents should not re-discover blindly:
 
 ## Out of scope for drive-by changes
 
-- Do not port legacy LangGraph nodes into `yuko/` one-for-one; reimplement behind services.
-- Do not read env ad hoc outside `ConfigLoader` / legacy `config.py` loaders.
+- Do not read env ad hoc outside `ConfigLoader`.
 - Do not introduce free-threaded Python or a second ORM beside SQLAlchemy async for the rewrite.
 
 ## Keeping this doc alive

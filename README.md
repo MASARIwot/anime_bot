@@ -133,23 +133,11 @@ pip install -r requirements.txt
 python -m yuko.main
 ```
 
-One-shot import from the old SQLite DB (optional, before cutover):
+One-shot import from the pre-rewrite SQLite DB (optional):
 
 ```bash
 python -m yuko.importer data/yuko.db
 ```
-
----
-
-## Legacy SQLite bot (still in tree)
-
-Until cutover, the pre-rewrite process remains:
-
-- Entrypoint: `python main.py` (LangGraph + SQLite under `data/yuko.db`)
-- Image default `CMD` is still `python main.py`; **Compose overrides** it to `python -m yuko.main`
-- Covered by `tests/test_*.py` and still copied into the Docker image
-
-Prefer Compose + `yuko/` for new work. Do not remove the legacy tree while Dockerfile `CMD`, CI tests, or production still depend on it.
 
 ---
 
@@ -176,13 +164,11 @@ anime_bot/
 ├── pyproject.toml          # dependency ranges (source of truth)
 ├── requirements.txt        # pinned install for Docker/CI
 ├── docker-compose.yml      # rewrite bot + Postgres 16
-├── Dockerfile              # default CMD = legacy main.py; Compose overrides
+├── Dockerfile              # CMD = python -m yuko.main
 ├── docs/architecture.md    # product intent, stack, boundaries (for humans + LLMs)
 ├── docs/capabilities.md    # what Yuko can do today (for humans + LLMs)
 ├── yuko/                   # rewrite: settings, domain, repos, services, telegram, agents
-├── main.py                 # legacy SQLite bot entry
-├── agent/ handlers/ services/  # legacy LangGraph + SQLite stack
-└── tests/                  # legacy tests + tests/yuko/
+└── tests/                  # tests/yuko/ + entrypoint guard
 ```
 
 ---

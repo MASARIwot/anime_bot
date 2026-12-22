@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from yuko.db.migrate import prepare_schema
 from yuko.db.pool import create_engine, create_session_factory, dispose_engine
 from yuko.settings import ConfigLoader, normalize_database_url
+from yuko.telegram.media import recent_media_cache
 
 REQUIRED_ENV = {
     "BOT_TOKEN": "test-bot-token",
@@ -25,6 +26,13 @@ def database_url() -> str:
     if not raw:
         pytest.fail("DATABASE_URL must point at a real Postgres database for repository tests")
     return normalize_database_url(raw)
+
+
+@pytest.fixture(autouse=True)
+def reset_recent_media_cache():
+    """The recent-media cache is process-global; clear it between tests."""
+    recent_media_cache().clear()
+    yield
 
 
 @pytest.fixture

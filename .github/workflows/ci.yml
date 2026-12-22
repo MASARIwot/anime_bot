@@ -56,5 +56,4 @@ jobs:
 
       - name: Run tests
         run: pytest -q
-        # Current-bot tests still use aiosqlite temp files.
         # Repository and migration tests use the Postgres service above.
