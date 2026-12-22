@@ -166,7 +166,8 @@ anime_bot/
 ├── docker-compose.yml      # rewrite bot + Postgres 16
 ├── Dockerfile              # CMD = python -m yuko.main
 ├── docs/architecture.md    # product intent, stack, boundaries (for humans + LLMs)
-├── docs/capabilities.md    # what Yuko can do today (for humans + LLMs)
+├── docs/capabilities.md    # what Yuko can do today, English (for humans + LLMs)
+├── docs/capabilities.uk.md # the same page in Ukrainian (default for /capabilities)
 ├── yuko/                   # rewrite: settings, domain, repos, services, telegram, agents
 └── tests/                  # tests/yuko/ + entrypoint guard
 ```
@@ -187,7 +188,7 @@ anime_bot/
 | `/privacy` | Privacy policy |
 | `/report` | Report a message for moderation |
 | `/docs` | Publish architecture docs to Telegraph (any chat) |
-| `/capabilities` | Publish what Yuko can do to Telegraph (any chat) |
+| `/capabilities` | Publish what Yuko can do to Telegraph (any chat); Ukrainian by default, `/capabilities en` for English |
 | `/taro` | Deal a three-card tarot spread (any chat); `/taro day` deals the card of the day |
 
 Admin menu CRUD (`/menu_add`, `/menu_remove`, `/menu_price`, …) is limited to `ADMIN_IDS`. Operator `/stats` is limited to `ADMIN_IDS` inside `MAINTENANCE_CHAT_ID`.
@@ -197,7 +198,7 @@ Admin menu CRUD (`/menu_add`, `/menu_remove`, `/menu_price`, …) is limited to 
 ## Deeper docs
 
 - [`docs/architecture.md`](docs/architecture.md) — rewrite intent, stack defaults, module boundaries. `/docs` publishes this file to Telegraph from any chat; Mermaid fences become Instant View images.
-- [`docs/capabilities.md`](docs/capabilities.md) — what Yuko can do today: commands, menus, lookups, moderation, memory, café, tarot menu and spreads. `/capabilities` publishes this file to Telegraph from any chat.
+- [`docs/capabilities.md`](docs/capabilities.md) — what Yuko can do today: commands, menus, lookups, moderation, memory, café, tarot menu and spreads. `/capabilities` publishes this file in English, or its Ukrainian twin [`docs/capabilities.uk.md`](docs/capabilities.uk.md) by default, to Telegraph from any chat.
 - [`AGENTS.md`](AGENTS.md) — short pointer for coding agents
 - `.env.example` — full env template with comments
 - `yuko/settings.py` — validated settings and `ConfigLoader`

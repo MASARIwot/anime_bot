@@ -106,6 +106,9 @@ class Settings(BaseSettings):
     telegraph_access_token: str | None = Field(default=None, alias="TELEGRAPH_ACCESS_TOKEN")
     telegraph_docs_path: str | None = Field(default=None, alias="TELEGRAPH_DOCS_PATH")
     telegraph_capabilities_path: str | None = Field(default=None, alias="TELEGRAPH_CAPABILITIES_PATH")
+    telegraph_capabilities_en_path: str | None = Field(
+        default=None, alias="TELEGRAPH_CAPABILITIES_EN_PATH"
+    )
     telegraph_author_name: str = Field(default="Yuko", alias="TELEGRAPH_AUTHOR_NAME")
     telegraph_api_base: str = Field(
         default="https://api.telegra.ph",
@@ -142,6 +145,7 @@ class Settings(BaseSettings):
         "telegraph_access_token",
         "telegraph_docs_path",
         "telegraph_capabilities_path",
+        "telegraph_capabilities_en_path",
         mode="before",
     )
     @classmethod
@@ -384,6 +388,10 @@ class ConfigLoader:
     @property
     def telegraph_capabilities_path(self) -> str | None:
         return self._settings.telegraph_capabilities_path
+
+    @property
+    def telegraph_capabilities_en_path(self) -> str | None:
+        return self._settings.telegraph_capabilities_en_path
 
     @property
     def telegraph_author_name(self) -> str:

@@ -54,3 +54,18 @@ def choose_language(
     if code.startswith("uk"):
         return "uk"
     return "uk"
+
+
+def reference_language(*, preferred: str | None = None, requested: str | None = None) -> str:
+    """Language for published reference pages such as /capabilities.
+
+    Ukrainian unless the person clearly chose English: ``/capabilities en`` or a
+    saved ``/language en``. Telegram's UI ``language_code`` is not a clear choice
+    here, since most Ukrainian members run an English client.
+    """
+    choice = (requested or "").strip().lower()
+    if choice in {"uk", "en"}:
+        return choice
+    if preferred == "en":
+        return "en"
+    return "uk"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -11,17 +12,61 @@ from yuko.integrations.telegraph import TelegraphAccount, TelegraphError, Telegr
 from yuko.services.docs_markdown import markdown_title_and_nodes
 from yuko.services.docs_mermaid import extract_mermaid_blocks, mermaid_digest
 from yuko.services.docs_publish import DOC_CATALOG, DocsPublishService, REPO_ROOT
+from yuko.services.language import detect_language
 from yuko.settings import ConfigLoader
 
 
 def test_doc_catalog_files_exist_on_disk() -> None:
     """Runtime /docs and /capabilities read these paths; the Docker image must ship the same tree."""
-    assert DOC_CATALOG["architecture"] == Path("docs/architecture.md")
-    assert DOC_CATALOG["capabilities"] == Path("docs/capabilities.md")
-    for doc_id, relative in DOC_CATALOG.items():
-        path = (REPO_ROOT / relative).resolve()
-        assert path.is_file(), f"{doc_id}: missing {relative} under {REPO_ROOT}"
-        assert path.stat().st_size > 0, f"{doc_id}: empty {relative}"
+    assert DOC_CATALOG["architecture"] == {"en": Path("docs/architecture.md")}
+    assert DOC_CATALOG["capabilities"] == {
+        "uk": Path("docs/capabilities.uk.md"),
+        "en": Path("docs/capabilities.md"),
+    }
+    for doc_id, variants in DOC_CATALOG.items():
+        for language, relative in variants.items():
+            path = (REPO_ROOT / relative).resolve()
+            assert path.is_file(), f"{doc_id}/{language}: missing {relative} under {REPO_ROOT}"
+            assert path.stat().st_size > 0, f"{doc_id}/{language}: empty {relative}"
+
+
+def test_capabilities_default_variant_is_ukrainian() -> None:
+    assert DocsPublishService.variant("capabilities") == "uk"
+    assert DocsPublishService.variant("capabilities", "uk") == "uk"
+    assert DocsPublishService.variant("capabilities", "en") == "en"
+    assert DocsPublishService.variant("capabilities", "de") == "uk"
+    assert DocsPublishService.variant("architecture", "uk") == "en"
+
+
+_SLASH_COMMAND = re.compile(r"(?<![\w/])/[a-z][a-z_]*")
+
+
+def _capabilities(language: str) -> str:
+    return (REPO_ROOT / DOC_CATALOG["capabilities"][language]).read_text(encoding="utf-8")
+
+
+def test_capabilities_pages_stay_in_step() -> None:
+    """Both languages list the same commands and sections, so neither page drifts."""
+    uk_page, en_page = _capabilities("uk"), _capabilities("en")
+    assert set(_SLASH_COMMAND.findall(uk_page)) == set(_SLASH_COMMAND.findall(en_page))
+    uk_sections = [line for line in uk_page.splitlines() if line.startswith("## ")]
+    en_sections = [line for line in en_page.splitlines() if line.startswith("## ")]
+    assert len(uk_sections) == len(en_sections)
+    uk_rows = [line for line in uk_page.splitlines() if line.startswith("| `/")]
+    en_rows = [line for line in en_page.splitlines() if line.startswith("| `/")]
+    assert len(uk_rows) == len(en_rows)
+
+
+def test_ukrainian_capabilities_page_reads_ukrainian() -> None:
+    markdown = _capabilities("uk")
+    title, nodes = markdown_title_and_nodes(markdown)
+    payload = json.dumps(nodes, ensure_ascii=False).encode("utf-8")
+    assert title.startswith("Що вміє Юко")
+    assert len(payload) < 64 * 1024
+    assert detect_language(markdown) == "uk"
+    for english_heading in ("## Who she is", "## Commands", "## Lookups", "| What it does |"):
+        assert english_heading not in markdown
+    assert "/capabilities en" in markdown
 
 
 class _NoDiagrams:
@@ -297,8 +342,8 @@ async def test_publish_capabilities_uses_its_own_page(
     configured = ConfigLoader.from_environment(_env_file=None)
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "architecture.md").write_text("# Arch\n\nArchitecture body.\n", encoding="utf-8")
-    (tmp_path / "docs" / "capabilities.md").write_text(
-        "# Yuko capabilities\n\nOpen with /capabilities.\n",
+    (tmp_path / "docs" / "capabilities.uk.md").write_text(
+        "# Що вміє Юко\n\nВідкрийте через /capabilities.\n",
         encoding="utf-8",
     )
     client = FakeTelegraph()
@@ -316,7 +361,8 @@ async def test_publish_capabilities_uses_its_own_page(
     assert capabilities.doc_id == "capabilities"
     assert [item["path"] for item in client.edited] == ["Stable-Arch-Path", "Stable-Caps-Path"]
     assert "Architecture body" in str(client.edited[0]["content"])
-    assert "Open with /capabilities" in str(client.edited[1]["content"])
+    assert capabilities.language == "uk"
+    assert "Відкрийте через /capabilities" in str(client.edited[1]["content"])
     assert client.accounts == 0
 
 
@@ -329,8 +375,8 @@ async def test_publish_capabilities_does_not_reuse_architecture_path(
     configured = ConfigLoader.from_environment(_env_file=None)
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "architecture.md").write_text("# Arch\n\nArchitecture body.\n", encoding="utf-8")
-    (tmp_path / "docs" / "capabilities.md").write_text(
-        "# Yuko capabilities\n\nLive list.\n",
+    (tmp_path / "docs" / "capabilities.uk.md").write_text(
+        "# Що вміє Юко\n\nЖивий список.\n",
         encoding="utf-8",
     )
     client = FakeTelegraph()
@@ -342,4 +388,61 @@ async def test_publish_capabilities_does_not_reuse_architecture_path(
     assert result.mode == "create"
     assert result.path != "Stable-Arch-Path"
     assert client.edited == []
-    assert "Live list" in str(client.created[0]["content"])
+    assert "Живий список" in str(client.created[0]["content"])
+
+
+@pytest.mark.asyncio
+async def test_publish_capabilities_keeps_a_page_per_language(
+    monkeypatch: pytest.MonkeyPatch, settings: ConfigLoader, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("TELEGRAPH_ACCESS_TOKEN", "configured-token")
+    monkeypatch.setenv("TELEGRAPH_CAPABILITIES_PATH", "Stable-Caps-Uk")
+    monkeypatch.setenv("TELEGRAPH_CAPABILITIES_EN_PATH", "Stable-Caps-En")
+    configured = ConfigLoader.from_environment(_env_file=None)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "capabilities.uk.md").write_text(
+        "# Що вміє Юко\n\nУкраїнська сторінка.\n", encoding="utf-8"
+    )
+    (tmp_path / "docs" / "capabilities.md").write_text(
+        "# Yuko capabilities\n\nEnglish page.\n", encoding="utf-8"
+    )
+    client = FakeTelegraph()
+    docs = DocsPublishService(configured, client, repo_root=tmp_path, diagrams=_NoDiagrams())
+
+    default = await docs.publish("capabilities")
+    ukrainian = await docs.publish("capabilities", "uk")
+    english = await docs.publish("capabilities", "en")
+
+    assert (default.path, default.language) == ("Stable-Caps-Uk", "uk")
+    assert (ukrainian.path, ukrainian.language) == ("Stable-Caps-Uk", "uk")
+    assert (english.path, english.language) == ("Stable-Caps-En", "en")
+    assert [item["title"] for item in client.edited] == [
+        "Що вміє Юко",
+        "Що вміє Юко",
+        "Yuko capabilities",
+    ]
+    assert "Українська сторінка" in str(client.edited[0]["content"])
+    assert "English page" in str(client.edited[2]["content"])
+
+
+@pytest.mark.asyncio
+async def test_publish_english_capabilities_without_path_creates_its_own_page(
+    monkeypatch: pytest.MonkeyPatch, settings: ConfigLoader, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("TELEGRAPH_ACCESS_TOKEN", "configured-token")
+    monkeypatch.setenv("TELEGRAPH_CAPABILITIES_PATH", "Stable-Caps-Uk")
+    configured = ConfigLoader.from_environment(_env_file=None)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "capabilities.uk.md").write_text("# Що вміє Юко\n\nUA.\n", encoding="utf-8")
+    (tmp_path / "docs" / "capabilities.md").write_text("# Yuko capabilities\n\nEN.\n", encoding="utf-8")
+    client = FakeTelegraph()
+    docs = DocsPublishService(configured, client, repo_root=tmp_path, diagrams=_NoDiagrams())
+
+    english = await docs.publish("capabilities", "en")
+    again = await docs.publish("capabilities", "en")
+
+    assert english.mode == "create"
+    assert english.path != "Stable-Caps-Uk"
+    assert again.mode == "edit"
+    assert again.path == english.path
+    assert [item["path"] for item in client.edited] == [english.path]

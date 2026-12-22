@@ -143,21 +143,17 @@ async def stats_command(
 
 async def _publish_public_doc(
     message: Message,
-    bot_identity: BotIdentity,
     docs: DocsPublishService,
-    commands: CommandService,
     *,
     doc_id: str,
     command_name: str,
+    language: str,
 ) -> None:
-    """Publish one catalog doc to Telegraph and reply with the page URL."""
-    if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
-        return
+    """Publish one catalog doc variant to Telegraph and reply with the page URL."""
     try:
-        result = await docs.publish(doc_id)
+        result = await docs.publish(doc_id, language)
     except Exception:
         logger.exception("/%s publish failed", command_name)
-        language = await _language(commands, message)
         await message.reply(catalog(language).DOCS_PUBLISH_FAILED)
         return
     # Plain telegra.ph URL — Telegram opens Instant View / page (not a Mini App).
@@ -172,8 +168,11 @@ async def docs_command(
     commands: CommandService,
 ) -> None:
     """Publish docs/architecture.md to Telegraph in any chat."""
+    if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
+        return
+    language = await _language(commands, message)
     await _publish_public_doc(
-        message, bot_identity, docs, commands, doc_id="architecture", command_name="docs"
+        message, docs, doc_id="architecture", command_name="docs", language=language
     )
 
 
@@ -183,13 +182,13 @@ async def capabilities_command(
     bot_identity: BotIdentity,
     docs: DocsPublishService,
     commands: CommandService,
+    command: CommandObject | None = None,
 ) -> None:
-    """Publish docs/capabilities.md to Telegraph in any chat."""
+    """Publish the capabilities page in any chat: Ukrainian unless the person chose English."""
+    if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
+        return
+    requested = command.args if command is not None else None
+    language = await commands.reference_language(message.from_user.id, requested)
     await _publish_public_doc(
-        message,
-        bot_identity,
-        docs,
-        commands,
-        doc_id="capabilities",
-        command_name="capabilities",
+        message, docs, doc_id="capabilities", command_name="capabilities", language=language
     )
