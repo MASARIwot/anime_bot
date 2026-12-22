@@ -69,6 +69,11 @@ class Settings(BaseSettings):
     classify_model: str | None = Field(default="gpt-6-luna", alias="CLASSIFY_MODEL")
     translate_model: str | None = Field(default=None, alias="TRANSLATE_MODEL")
     embedding_model: str = Field(default="text-embedding-3-small", alias="EMBEDDING_MODEL")
+    # Turns run under a per-chat lock, so a hung model call must not hold it for the
+    # SDK default (600 s × retries). The agent deadline bounds a whole run, tools included.
+    model_timeout_seconds: float = Field(default=25.0, gt=0, alias="MODEL_TIMEOUT_SECONDS")
+    model_max_retries: int = Field(default=1, ge=0, le=3, alias="MODEL_MAX_RETRIES")
+    agent_deadline_seconds: float = Field(default=45.0, gt=0, alias="AGENT_DEADLINE_SECONDS")
 
     db_pool_size: int = Field(default=5, alias="DB_POOL_SIZE")
     db_max_overflow: int = Field(default=10, alias="DB_MAX_OVERFLOW")
@@ -223,6 +228,8 @@ class Settings(BaseSettings):
             self.classify_model = self.chat_model
         if not self.translate_model:
             self.translate_model = self.classify_model
+        if self.agent_deadline_seconds < self.model_timeout_seconds:
+            raise SettingsError("AGENT_DEADLINE_SECONDS must be at least MODEL_TIMEOUT_SECONDS")
         return self
 
     @property
@@ -305,6 +312,18 @@ class ConfigLoader:
     @property
     def embedding_model(self) -> str:
         return self._settings.embedding_model
+
+    @property
+    def model_timeout_seconds(self) -> float:
+        return self._settings.model_timeout_seconds
+
+    @property
+    def model_max_retries(self) -> int:
+        return self._settings.model_max_retries
+
+    @property
+    def agent_deadline_seconds(self) -> float:
+        return self._settings.agent_deadline_seconds
 
     @property
     def db_pool_size(self) -> int:

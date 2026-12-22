@@ -40,9 +40,10 @@ class PydanticTranslateAgent:
         if language != "uk" or not (text or "").strip():
             return text
         try:
-            result = await self._agent.run(
+            result = await self._models.run(
+                self._agent,
                 text,
-                model=self._models.model_for(ModelRole.TRANSLATE),
+                role=ModelRole.TRANSLATE,
             )
         except Exception:
             logger.warning("Translation failed")

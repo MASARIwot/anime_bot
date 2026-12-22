@@ -33,9 +33,10 @@ class PydanticTriageAgent:
 
     async def classify(self, *, text: str, reason: str, deps: AgentDeps) -> dict[str, Any]:
         prompt = f"Reporter reason: {reason or 'none'}\n\nReported message:\n{text}"
-        result = await self._agent.run(
+        result = await self._models.run(
+            self._agent,
             prompt,
-            model=self._models.model_for(ModelRole.CLASSIFY),
+            role=ModelRole.CLASSIFY,
             deps=deps,
         )
         output = result.output

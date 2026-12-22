@@ -98,9 +98,10 @@ class PydanticReplyAgent:
         instructions = system
         if deps.steam_news is not None:
             instructions = f"{system}\n{_STEAM_NEWS_GUIDE}"
-        result = await self._agent.run(
+        result = await self._models.run(
+            self._agent,
             prompt,
-            model=self._models.model_for(ModelRole.CHAT),
+            role=ModelRole.CHAT,
             deps=deps,
             instructions=instructions,
         )

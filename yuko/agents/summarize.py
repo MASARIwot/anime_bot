@@ -32,9 +32,10 @@ class PydanticSummarizer:
         joined = "\n".join(lines[:200])
         language = detect_language(joined) or "uk"
         prompt = "Lines:\n" + joined
-        result = await self._agent.run(
+        result = await self._models.run(
+            self._agent,
             prompt,
-            model=self._models.model_for(ModelRole.CHAT),
+            role=ModelRole.CHAT,
             deps=AgentDeps(chat_id=0, user_id=0, chat_type="group", language=language),
         )
         text = str(result.output or "").strip()

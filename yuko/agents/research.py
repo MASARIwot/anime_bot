@@ -74,9 +74,10 @@ class PydanticResearchAgent:
             f"Previous report:\n{previous_summary or '(none)'}\n\n"
             f"Lookup results:\n{context or '(none)'}"
         )
-        result = await self._agent.run(
+        result = await self._models.run(
+            self._agent,
             prompt,
-            model=self._models.model_for(ModelRole.CHAT),
+            role=ModelRole.CHAT,
             deps=deps,
         )
         output = result.output
