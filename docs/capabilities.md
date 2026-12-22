@@ -8,7 +8,15 @@ Open this page in any Telegram chat with `/capabilities`. Yuko publishes this fi
 
 Yuko is a multi-chat anime café Telegram bot. She speaks Ukrainian and English. Live traffic is mostly Ukrainian; slash commands in groups default to Ukrainian unless the user saved English.
 
-She answers every private message. In groups she answers when someone names her, @mentions her, replies to her, asks a directed café question (recommend a drink, search, news, poll, named catalog menu, tarot spread), or clearly flirts with her. Ordinary unnamed chatter stays quiet.
+She answers every private message. In groups she answers when someone names her, @mentions her, replies to her, or asks a directed café question (recommend a drink, search, news, poll, named catalog menu, tarot spread). Ordinary unnamed chatter stays quiet.
+
+After she answers someone in a group, that person can keep talking with her for about 2 minutes without her name: short follow-ups such as «а чому?» or «а щось коротше?» still reach her, up to 3 in a row. Naming her, @mentioning her, or replying to her starts a fresh window. Other people's short lines in that window are not hers.
+
+She stays out of a line meant for someone else: one that calls another member by name («Оль, ти така гарна», «які новини, Петре?»), @mentions another member, or replies to another member's message. A line that speaks to everyone («обіймаю вас усіх», «всім привіт») is not a follow-up either. Her name, @handle, or a reply to her still wins, and named catalog menus, tarot spreads, and polls still open on their own phrase.
+
+A flirt inside that conversation gets a short canned line, no model call. A compliment («ти така гарна») gets a warm flirt back. A bold come-on («хочу тебе поцілувати», «підеш на побачення?») gets a tease. An explicit line keeps the café-rules refusal («Під юбку не можна~ …»). She avoids the lines that chat heard recently. The same tease again, or another flirt within 3 minutes of her last flirt answer in that chat, stays quiet. A flirt by name, @mention, or reply to her goes to her normal reply, which can flirt back too.
+
+She does not comment on swearing. Rarely, a line spoken to the room with an obvious Ukrainian slip (missing apostrophe such as «пять», or «-тся» for «-ться») gets one short Ukrainian hint: «Тихенька правка: краще «п'ять»~». At most one hint per chat every 6 hours and one per person a day. Russian lines, quotes, forwards, and lines meant for her or for someone else never get one.
 
 Her name counts only as a whole word: «Юко», «Юка», «Юкочко» / «Юкочка» (and their case forms), «Yuko», or her @handle. «Юко, привіт» and «Юко-тян» call her. Words that only contain the letters do not: «падлюка», «гадюка», «злюка», «Йоко Оно», `@yuko_bot_fan`.
 

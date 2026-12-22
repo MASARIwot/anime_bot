@@ -49,12 +49,8 @@ from yuko.repositories.moderation import ModerationRepository
 from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.repositories.users import UserRepository
 from yuko.services.admission import SilentAdmission, TurnAdmission
-from yuko.services.cafe_aside import (
-    obvious_grammar_fix,
-    pick_grammar_aside,
-    pick_swear_aside,
-)
-from yuko.services.cafe_flirt import looks_like_addressed_flirt, pick_cafe_flirt_reply
+from yuko.services.cafe_aside import obvious_grammar_fix, pick_grammar_aside
+from yuko.services.cafe_flirt import flirt_tier, looks_like_addressed_flirt, pick_cafe_flirt_reply
 from yuko.services.entity_lookup import (
     EntityLookupChain,
     _BOT_NOISE,
@@ -63,6 +59,7 @@ from yuko.services.entity_lookup import (
 )
 from yuko.services.gap_notes import GapNoteService
 from yuko.services.gate import ReplyClock, decide
+from yuko.services.presence import ConversationPresence
 from yuko.services.language import choose_language
 from yuko.services.memory import MemoryService
 from yuko.services.moderation import (
@@ -503,6 +500,7 @@ class TurnService:
         nudge_cooldown: NudgeCooldown | None = None,
         flood_tracker: FloodTracker | None = None,
         reply_clock: ReplyClock | None = None,
+        presence: ConversationPresence | None = None,
         locks: ChatTurnLock | None = None,
         picker: object | None = None,
         steam_news: SteamNewsPickerService | None = None,
@@ -542,6 +540,7 @@ class TurnService:
         self._nudges = nudge_cooldown or NudgeCooldown()
         self._flood = flood_tracker or FloodTracker()
         self._clock = reply_clock or ReplyClock()
+        self._presence = presence or ConversationPresence()
         self._locks = locks or ChatTurnLock()
         self._picker = picker
         self._steam_news = steam_news
@@ -842,6 +841,7 @@ class TurnService:
             bot_snippet=snippet,
             replied_to_bot_message=replied_known,
             clock=self._clock,
+            presence=self._presence,
         )
         state.gate_reason = decision.reason
         state.name_ping = decision.name_ping
@@ -866,7 +866,7 @@ class TurnService:
         state.text = normalize_ingest(state.request) or state.text
 
     async def cafe_flirt(self, state: _TurnState) -> TurnResult | None:
-        """Unnamed group flirt: canned PG-17 pool, no reply-model call.
+        """Follow-up group flirt: canned tier pool (compliment, bold, explicit), no model call.
 
         Named, mentioned, and reply-to-bot flirts stay on the ordinary directed
         path. DMs never enter this pool — private turns keep reason ``private``.
@@ -881,38 +881,29 @@ class TurnService:
             f"{state.request.telegram_message_id}|"
             f"{state.text}"
         )
-        state.draft = ReplyDraft(
-            text=pick_cafe_flirt_reply(state.language, seed=seed),
-            language=state.language,
+        reply = pick_cafe_flirt_reply(
+            state.language,
+            flirt_tier(state.text),
+            seed=seed,
+            avoid=self._clock.recent_flirt_replies(state.request.chat_id),
         )
+        self._clock.note_flirt_reply(state.request.chat_id, reply)
+        state.draft = ReplyDraft(text=reply, language=state.language)
         await self._soften_group_trailing_emoji(state)
         await self.persist(state)
         return self.present(state)
 
     async def cafe_aside(self, state: _TurnState) -> TurnResult | None:
-        """Unnamed group swear or grammar aside: canned café line, no model.
-
-        Named, mentioned, and reply-to-bot turns stay on the ordinary directed
-        path. DMs never enter this pool — private turns keep reason ``private``.
-        """
-        if state.gate_reason not in {"swear", "grammar"}:
+        """Rare group grammar hint for a line spoken to the room: canned, no model."""
+        if state.gate_reason != "grammar":
             return None
         if state.request.chat_type not in {"group", "supergroup"}:
             return None
-        seed = (
-            f"{state.request.user_id}|"
-            f"{state.request.telegram_message_id}|"
-            f"{state.text}"
-        )
-        if state.gate_reason == "swear":
-            reply = pick_swear_aside(state.language, seed=seed)
-        else:
-            fix = obvious_grammar_fix(state.text)
-            if fix is None:
-                return None
-            reply = pick_grammar_aside(state.language, fix)
+        fix = obvious_grammar_fix(state.text)
+        if fix is None:
+            return None
         state.steps.append("cafe_aside")
-        state.draft = ReplyDraft(text=reply, language=state.language)
+        state.draft = ReplyDraft(text=pick_grammar_aside(fix), language="uk")
         await self._soften_group_trailing_emoji(state)
         await self.persist(state)
         return self.present(state)
@@ -1421,12 +1412,19 @@ class TurnService:
             )
         ):
             self._clock.mark_group_flirt(state.request.chat_id, state.text)
-        if (
-            draft.text
-            and state.request.chat_type in {"group", "supergroup"}
-            and state.gate_reason in {"swear", "grammar"}
-        ):
-            self._clock.mark_group_aside(state.request.chat_id)
+        if draft.text and state.request.chat_type in {"group", "supergroup"}:
+            self._note_presence(state)
+
+    def _note_presence(self, state: _TurnState) -> None:
+        """Open or spend her presence window with the person she just answered."""
+        request = state.request
+        key = (request.chat_id, request.thread_id, request.user_id)
+        if state.gate_reason == "grammar":
+            self._clock.mark_grammar_hint(request.chat_id, request.user_id)
+        elif state.gate_reason in {"follow_up", "flirt"}:
+            self._presence.note_follow_up(*key)
+        else:
+            self._presence.open(*key)
 
     def present(self, state: _TurnState) -> TurnResult:
         state.steps.append("present")

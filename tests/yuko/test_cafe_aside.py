@@ -1,4 +1,4 @@
-"""Unnamed group swear reactions and rare grammar hints."""
+"""No unsolicited swear remarks; rare, Ukrainian-only grammar hints."""
 
 from __future__ import annotations
 
@@ -11,19 +11,16 @@ from yuko.domain.turn import TurnRequest
 from yuko.repositories.users import PostgresUserRepository
 from yuko.services.cafe_aside import (
     aside_reply_is_pg17,
-    classify_group_aside,
-    looks_like_clear_swear,
     looks_like_obvious_grammar,
+    looks_ukrainian,
     obvious_grammar_fix,
     pick_grammar_aside,
-    pick_swear_aside,
-    swear_aside_pool,
 )
-from yuko.services.gate import GROUP_ASIDE_COOLDOWN, ReplyClock, decide
-
+from yuko.services.gate import GRAMMAR_CHAT_COOLDOWN, GRAMMAR_USER_COOLDOWN, ReplyClock, decide
 
 LIVE_SWEAR = "Бля, родина ненька завжди дбала про людей"
 OBVIOUS_GRAMMAR = "сьогодні пять серій вийшло"
+NOW = datetime(2026, 12, 22, 15, 0, 0)
 
 
 def _group(**overrides) -> TurnRequest:
@@ -40,10 +37,10 @@ def _group(**overrides) -> TurnRequest:
     return TurnRequest(**base)
 
 
-def test_live_blya_line_is_a_clear_swear() -> None:
-    assert looks_like_clear_swear(LIVE_SWEAR) is True
-    assert classify_group_aside(LIVE_SWEAR) == "swear"
-    assert looks_like_clear_swear("бляшанка на полиці") is False
+def test_unnamed_swear_stays_silent() -> None:
+    for text in (LIVE_SWEAR, "блять, знову лаги", "бля, який крутий тайтл", "damn this episode"):
+        decision = decide(_group(text=text), clock=ReplyClock(), now=NOW)
+        assert decision.should_reply is False, text
 
 
 def test_obvious_missing_apostrophe_is_grammar() -> None:
@@ -51,163 +48,99 @@ def test_obvious_missing_apostrophe_is_grammar() -> None:
     assert fix is not None
     assert fix.wrong == "пять"
     assert fix.right == "п'ять"
-    assert looks_like_obvious_grammar("він дивится новий сезон") is True
+    assert looks_like_obvious_grammar("він дивится новий сезон і плаче") is True
     assert looks_like_obvious_grammar("сьогодні гарна погода") is False
 
 
-def test_swear_reaction_opens_unnamed_group_gate() -> None:
-    decision = decide(_group(text=LIVE_SWEAR))
-    assert decision.should_reply is True
-    assert decision.reason == "swear"
+def test_russian_lines_never_get_a_hint() -> None:
+    for text in (
+        "кажется, он прав",
+        "это не считается",
+        "пять минут и иду",
+        "моё имя Оля",
+        "из памяти не выходит",
+        "пять серій, и всё",
+    ):
+        assert looks_like_obvious_grammar(text) is False, text
+    assert looks_ukrainian("сьогодні пять серій") is True
+    assert looks_ukrainian("пять минут") is False
 
 
-def test_grammar_correction_opens_unnamed_group_gate() -> None:
-    decision = decide(_group(text=OBVIOUS_GRAMMAR))
+def test_quotes_never_get_a_hint() -> None:
+    assert looks_like_obvious_grammar("він написав «сьогодні пять серій»") is False
+    assert looks_like_obvious_grammar('"сьогодні пять серій" — так і сказав') is False
+    assert looks_like_obvious_grammar("> сьогодні пять серій") is False
+
+
+def test_hint_is_ukrainian_and_pg17() -> None:
+    hint = pick_grammar_aside(obvious_grammar_fix(OBVIOUS_GRAMMAR))
+    assert hint == "Тихенька правка: краще «п'ять»~"
+    assert aside_reply_is_pg17(hint)
+
+
+def test_grammar_hint_opens_for_a_room_line() -> None:
+    decision = decide(_group(text=OBVIOUS_GRAMMAR), clock=ReplyClock(), now=NOW)
     assert decision.should_reply is True
     assert decision.reason == "grammar"
 
 
-def test_ordinary_unnamed_text_stays_silent() -> None:
-    assert decide(_group(text="просто розмова")).should_reply is False
-    assert decide(_group(text="родина ненька завжди дбала про людей")).should_reply is False
-    assert decide(_group(text="сьогодні гарна погода")).should_reply is False
+def test_grammar_hint_stays_out_of_lines_for_someone_else() -> None:
+    clock = ReplyClock()
+    for request in (
+        _group(text="Оль, сьогодні пять серій вийшло"),
+        _group(text=OBVIOUS_GRAMMAR, reply_to_message_id=12, reply_to_user_id=3),
+        _group(text=OBVIOUS_GRAMMAR, forward_label="Forwarded from Сашко"),
+    ):
+        assert decide(request, clock=clock, now=NOW).should_reply is False, request
+
+
+def test_grammar_hint_is_rare_per_chat_and_per_person() -> None:
+    clock = ReplyClock()
+    clock.mark_grammar_hint(-100, 7, now=NOW)
+
+    other_person_soon = decide(_group(text=OBVIOUS_GRAMMAR, user_id=8), clock=clock, now=NOW + timedelta(hours=1))
+    assert other_person_soon.should_reply is False
+
+    after_chat_cap = NOW + GRAMMAR_CHAT_COOLDOWN + timedelta(minutes=1)
+    other_person_later = decide(_group(text=OBVIOUS_GRAMMAR, user_id=8), clock=clock, now=after_chat_cap)
+    assert other_person_later.reason == "grammar"
+    same_person_later = decide(_group(text=OBVIOUS_GRAMMAR), clock=clock, now=after_chat_cap)
+    assert same_person_later.should_reply is False
+
+    next_day = NOW + GRAMMAR_USER_COOLDOWN + timedelta(minutes=1)
+    assert decide(_group(text=OBVIOUS_GRAMMAR), clock=clock, now=next_day).reason == "grammar"
 
 
 def test_named_request_still_opens() -> None:
-    named = decide(_group(text="Юко, що взяти?"))
-    assert named.should_reply is True
-    assert named.reason == "name"
-    named_swear = decide(_group(text="Юко, бля, що взяти?"))
-    assert named_swear.should_reply is True
-    assert named_swear.reason == "name"
-
-
-def test_second_aside_inside_cooldown_is_ignored() -> None:
-    clock = ReplyClock()
-    now = datetime(2026, 12, 22, 15, 0, 0)
-    first = decide(_group(text=LIVE_SWEAR), clock=clock, now=now)
-    assert first.should_reply is True
-    clock.mark_group_aside(-100, now=now)
-
-    second_swear = decide(
-        _group(text="блять, знову лаги", user_id=8),
-        clock=clock,
-        now=now + timedelta(seconds=20),
-    )
-    assert second_swear.should_reply is False
-
-    grammar = decide(
-        _group(text=OBVIOUS_GRAMMAR),
-        clock=clock,
-        now=now + timedelta(seconds=40),
-    )
-    assert grammar.should_reply is False
-
-
-def test_aside_replies_again_after_the_cap() -> None:
-    clock = ReplyClock()
-    now = datetime(2026, 12, 22, 15, 0, 0)
-    clock.mark_group_aside(-100, now=now)
-    later = decide(
-        _group(text=LIVE_SWEAR),
-        clock=clock,
-        now=now + GROUP_ASIDE_COOLDOWN + timedelta(seconds=1),
-    )
-    assert later.should_reply is True
-    assert later.reason == "swear"
-
-
-def test_aside_cooldown_does_not_block_named_or_catalog() -> None:
-    clock = ReplyClock()
-    now = datetime(2026, 12, 22, 15, 0, 0)
-    clock.mark_group_aside(-100, now=now)
-    soon = now + timedelta(seconds=30)
-
-    named = decide(_group(text="Юко, що взяти?"), clock=clock, now=soon)
-    assert named.should_reply is True
-    assert named.reason == "name"
-
-    catalog = decide(_group(text="Меню для геншин"), clock=clock, now=soon)
-    assert catalog.should_reply is True
-    assert catalog.reason == "catalog"
-
-    flirt = decide(_group(text="ти така гарна"), clock=clock, now=soon)
-    assert flirt.should_reply is True
-    assert flirt.reason == "flirt"
-
-
-def test_swear_pool_stays_pg17_and_does_not_echo() -> None:
-    for line in swear_aside_pool("uk") + swear_aside_pool("en"):
-        assert aside_reply_is_pg17(line), line
-        lower = line.lower()
-        assert "бля" not in lower
-        assert "fuck" not in lower
-    picked = pick_swear_aside("uk", seed="live")
-    assert picked in swear_aside_pool("uk")
-    hint = pick_grammar_aside("uk", obvious_grammar_fix(OBVIOUS_GRAMMAR))
-    assert "п'ять" in hint
-    assert aside_reply_is_pg17(hint)
+    assert decide(_group(text="Юко, що взяти?")).reason == "name"
+    assert decide(_group(text="Юко, бля, що взяти?")).reason == "name"
 
 
 @pytest.mark.asyncio
-async def test_group_swear_without_name_replies_from_pool(sessions) -> None:
+async def test_group_swear_without_name_is_silent_in_turn(sessions) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")
-    turns, reply, intent, vibe = await build_turns(sessions)
+    turns, reply, _intent, _vibe = await build_turns(sessions)
     result = await turns.handle(turn(text=LIVE_SWEAR, telegram_message_id=80))
-    assert result.kind == "reply"
-    assert result.messages
-    assert result.messages[0].text in swear_aside_pool("uk")
-    assert aside_reply_is_pg17(result.messages[0].text)
-    assert "бля" not in result.messages[0].text.lower()
+    assert result.kind == "silence"
+    assert result.messages == ()
     assert reply.calls == 0
-    assert intent.calls == 0
-    assert vibe.calls == 0
-    assert "cafe_aside" in result.steps
 
 
 @pytest.mark.asyncio
-async def test_second_swear_in_same_chat_does_not_spam(sessions) -> None:
+async def test_group_grammar_hint_lands_once(sessions) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")
     await users.upsert(user_id=8, first_name="Іра")
     turns, reply, _intent, _vibe = await build_turns(sessions)
 
-    first = await turns.handle(turn(text=LIVE_SWEAR, telegram_message_id=81))
+    first = await turns.handle(turn(text=OBVIOUS_GRAMMAR, telegram_message_id=84, language_code="en"))
     assert first.kind == "reply"
+    assert first.messages[0].text == "Тихенька правка: краще «п'ять»~"
+    assert "cafe_aside" in first.steps
 
-    second = await turns.handle(
-        turn(text="блять, знову лаги", user_id=8, telegram_message_id=82)
-    )
+    second = await turns.handle(turn(text="він дивится новий сезон і плаче", user_id=8, telegram_message_id=85))
     assert second.kind == "silence"
-    assert second.messages == ()
-
-    grammar = await turns.handle(turn(text=OBVIOUS_GRAMMAR, telegram_message_id=83))
-    assert grammar.kind == "silence"
-    assert reply.calls == 0
-
-
-@pytest.mark.asyncio
-async def test_group_grammar_without_name_gets_short_hint(sessions) -> None:
-    users = PostgresUserRepository(sessions)
-    await users.upsert(user_id=7, first_name="Оля")
-    turns, reply, _intent, _vibe = await build_turns(sessions)
-    result = await turns.handle(turn(text=OBVIOUS_GRAMMAR, telegram_message_id=84))
-    assert result.kind == "reply"
-    assert "п'ять" in result.messages[0].text
-    assert reply.calls == 0
-    assert "cafe_aside" in result.steps
-
-
-@pytest.mark.asyncio
-async def test_ordinary_unnamed_chat_stays_silent_in_turn(sessions) -> None:
-    users = PostgresUserRepository(sessions)
-    await users.upsert(user_id=7, first_name="Оля")
-    turns, reply, _intent, _vibe = await build_turns(sessions)
-    result = await turns.handle(
-        turn(text="родина ненька завжди дбала про людей", telegram_message_id=85)
-    )
-    assert result.kind == "silence"
     assert reply.calls == 0
 
 
@@ -223,14 +156,11 @@ async def test_named_request_still_uses_reply_model(sessions) -> None:
 
 
 @pytest.mark.asyncio
-async def test_dm_swear_is_not_forced_onto_aside_pool(sessions) -> None:
+async def test_dm_swear_goes_to_the_reply_model(sessions) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")
     turns, reply, _intent, _vibe = await build_turns(sessions)
-    result = await turns.handle(
-        turn(chat_type="private", chat_id=7, text=LIVE_SWEAR, telegram_message_id=87)
-    )
+    result = await turns.handle(turn(chat_type="private", chat_id=7, text=LIVE_SWEAR, telegram_message_id=87))
     assert result.kind == "reply"
     assert reply.calls == 1
-    assert result.messages[0].text not in swear_aside_pool("uk")
     assert "cafe_aside" not in result.steps
