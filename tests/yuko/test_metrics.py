@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from yuko.domain.metrics import (
+    DEFAULT_STATS_HOURS,
     HOURLY_RETENTION_DAYS,
     MINUTE_KEEP_HOURS,
     MetricName,
@@ -182,3 +183,12 @@ async def test_stats_gated_to_support_admins(settings: ConfigLoader, sessions) -
     assert stats.allowed(user_id=admin, chat_id=settings.moderation_chat_id)
     assert not stats.allowed(user_id=admin, chat_id=settings.maintenance_chat_id)
     assert not stats.allowed(user_id=999999, chat_id=settings.moderation_chat_id)
+
+
+@pytest.mark.asyncio
+async def test_stats_default_window_is_six_hours(settings: ConfigLoader, sessions) -> None:
+    assert DEFAULT_STATS_HOURS == 6
+    repo = PostgresMetricsRepository(sessions)
+    stats = StatsService(repo, settings)
+    text = await stats.render()
+    assert f"останні {DEFAULT_STATS_HOURS} год" in text

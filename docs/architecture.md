@@ -110,10 +110,14 @@ Reusable café UX: named set → inline menu → photo + short sourced blurb →
 | `services/catalog_browse.py` | Load set, build menu/card screens, pending callbacks |
 | `services/catalog_browse_cache.py` | **Injected** in-process TTL store for built `CatalogBrowseSet` + menu `Screen` |
 | `services/catalog_browse_busy.py` | **Injected** per-session busy gate; second Далі/Меню/pick → toast only |
+| `integrations/image_disk_cache.py` | **Injected** size-capped disk cache for portrait bytes (`data/image_cache`) |
+| `telegram/presenters/callback_delivery.py` | Prefer ops `file_id` → disk bytes → URL; persist `file_id` after edit/send |
 
 **`CatalogBrowseCache` is its own module**, constructed once in `app.build_runtime` and passed as `cache=` into `CatalogBrowseService`. It is not a module-global dict and not a bag other services mutate. Keys are `chat_id` + `set_id` + `language` + `thread_id` (default TTL 1h). Redis is out of scope: café session reuse inside one bot process is enough; process restart → cold miss.
 
 **`CatalogBrowseBusyLock`** is likewise injected at the composition root (not a global). While a catalog callback is in flight, further taps get «Чекай…» / «Wait…»; the lock releases after Telegram delivery so double-taps do not queue a photo train.
+
+**Media delivery:** catalog taps answer the callback **before** load/send (spinner stops). Telegram `file_id` in `media_files` is the primary reuse path (including after successful `editMessageMedia`). `ImageDiskCache` (default 64 MiB total / 5 MiB per file) backs URL failures and warm re-uploads.
 
 ```mermaid
 flowchart TB
