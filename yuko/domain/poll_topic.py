@@ -13,7 +13,9 @@ _BOT_NOISE = re.compile(
 )
 _POLL_BOILERPLATE = re.compile(
     r"\b(?:опитування|голосування|polls?|зроби(?:мо)?|створи|запусти|кинь|"
-    r"давай|проведи|можеш|будь ласка|please|make|create|start|run|draft)\b",
+    r"давай|проведи|можеш|будь ласка|please|make|create|start|run|draft|"
+    r"меню|menu|кнопк\w*|кнопочк\w*|buttons?|текст\w*|text|фото|фотк\w*|"
+    r"photos?|pictures?|images?)\b",
     re.IGNORECASE,
 )
 _GENERIC_LEFTOVER = re.compile(

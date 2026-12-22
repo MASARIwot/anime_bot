@@ -66,7 +66,13 @@ from yuko.services.moderation import (
 from yuko.services.persona import PersonaBuilder
 from yuko.services.privacy import PrivacyService
 from yuko.services.recall import RecallService
-from yuko.services.polls import PollService, looks_like_poll_ask
+from yuko.services.polls import (
+    PollService,
+    claims_poll_sent,
+    looks_like_poll_ask,
+    looks_like_poll_option_add,
+    wants_poll_photo,
+)
 from yuko.services.steam_news import (
     SteamNewsCaller,
     SteamNewsPickerService,
@@ -588,6 +594,9 @@ class TurnService:
         early = await self.catalog_browse(state)
         if early is not None:
             return early
+        early = await self._maybe_poll_turn(state)
+        if early is not None:
+            return early
         await self.recall(state)
         await self.classify_vibe(state)
         early = await self.route_intent(state)
@@ -807,6 +816,9 @@ class TurnService:
         state.name_ping = decision.name_ping
         state.reply_context = decision.reply_context
         if not decision.should_reply:
+            if await self._poll_followup_opens_gate(state):
+                state.gate_reason = "poll"
+                return None
             return self._result(state, "silence")
         return None
 
@@ -935,7 +947,7 @@ class TurnService:
         steam_news = await self._maybe_steam_news_menu(state)
         if steam_news is not None:
             return steam_news
-        poll = await self._maybe_poll(state)
+        poll = await self._maybe_poll_turn(state)
         if poll is not None:
             return poll
         await self._apply_web_search_route(state)
@@ -1226,6 +1238,15 @@ class TurnService:
             embedding = await self._embed_one(state.text)
             if embedding is not None:
                 await self._messages.set_embedding(state.logged_id, embedding)
+        if draft.text and claims_poll_sent(draft.text) and (
+            looks_like_poll_ask(state.text) or looks_like_poll_option_add(state.text)
+        ):
+            # The reply model cannot send a Telegram poll. Keep that claim off the chat.
+            draft = ReplyDraft(
+                text=catalog(state.language).POLL_NEED_OPTIONS,
+                language=state.language,
+            )
+            state.draft = draft
         if draft.text:
             embedding = await self._embed_one(draft.text)
             await self._messages.add(
@@ -1520,20 +1541,126 @@ class TurnService:
         state.tool_context = "\n\n".join(blocks)
         state.franchise_context = state.tool_context
 
+    async def _poll_followup_opens_gate(self, state: _TurnState) -> bool:
+        if self._polls is None or not looks_like_poll_option_add(state.text):
+            return False
+        chat_id = state.request.chat_id
+        thread_id = state.request.thread_id
+        return await self._polls.chat_has_open_menu(
+            chat_id, thread_id
+        ) or await self._polls.recently_requested_menu(chat_id, thread_id)
+
+    async def _maybe_poll_turn(self, state: _TurnState) -> TurnResult | None:
+        """Draft a poll or button menu before the reply model can describe one."""
+        followup = await self._maybe_poll_followup(state)
+        if followup is not None:
+            return followup
+        return await self._maybe_poll(state)
+
+    async def _maybe_poll_followup(self, state: _TurnState) -> TurnResult | None:
+        if self._polls is None or not looks_like_poll_option_add(state.text):
+            return None
+        result = await self._polls.apply_option_followup(
+            state.request,
+            language=state.language,
+            deps=self._deps(state),
+        )
+        if result is None:
+            return None
+        self._clock.mark(state.request.chat_id)
+        return await self._publish_poll(state, result)
+
     async def _maybe_poll(self, state: _TurnState) -> TurnResult | None:
         """Draft or send a poll. Missing asks fall through to ordinary chat."""
         if self._polls is None:
             return None
-        if not looks_like_poll_ask(state.text):
+        if not looks_like_poll_ask(state.text) and state.intent != "poll_create":
             return None
         self._clock.mark(state.request.chat_id)
         context = await self._polls.recent_context(state.request.chat_id, state.request.thread_id)
-        return await self._polls.start(
+        result = await self._polls.start(
             state.request,
             language=state.language,
             context=context,
             deps=self._deps(state),
         )
+        return await self._publish_poll(state, result)
+
+    async def _publish_poll(self, state: _TurnState, result: TurnResult) -> TurnResult:
+        result = await self._with_poll_photo(state, result)
+        text = ""
+        if result.poll_prompt is not None:
+            text = plain_screen_text(result.poll_prompt.screen.text)
+        elif result.messages:
+            text = result.messages[0].text
+        if text:
+            await self._messages.add(
+                chat_id=state.request.chat_id,
+                thread_id=state.request.thread_id,
+                user_id=state.request.user_id,
+                role="assistant",
+                content=text,
+            )
+        return result
+
+    async def _with_poll_photo(self, state: _TurnState, result: TurnResult) -> TurnResult:
+        if result.poll_prompt is None or self._polls is None:
+            return result
+        wants = wants_poll_photo(state.text) or await self._polls.menu_wants_photo(
+            state.request.chat_id, state.request.thread_id
+        )
+        if not wants:
+            return result
+        title, url = await self._lookup_poll_photo(state, result)
+        if not url:
+            return result
+        prompt = replace(result.poll_prompt, photo_url=url, photo_title=title)
+        return replace(result, poll_prompt=prompt, poster_url=url, poster_title=title)
+
+    async def _lookup_poll_photo(
+        self, state: _TurnState, result: TurnResult
+    ) -> tuple[str | None, str | None]:
+        queries: list[str] = []
+        raw = result.poll_prompt.screen.text if result.poll_prompt else ""
+        draft_text = re.sub(r"<[^>]+>", " ", raw)
+        for line in draft_text.splitlines():
+            item = line.strip(" .")
+            numbered = item.split(". ", 1)
+            queries.append(numbered[1] if len(numbered) == 2 and numbered[0].isdigit() else item)
+        queries.append(state.text)
+        seen: set[str] = set()
+        for query in queries:
+            needle = " ".join((query or "").split())
+            key = needle.casefold()
+            if (
+                not needle
+                or key in seen
+                or looks_like_poll_ask(needle)
+                or "чернетка опитування" in key
+                or "poll draft" in key
+                or "можеш відповісти" in key
+                or "you can reply" in key
+            ):
+                continue
+            seen.add(key)
+            if self._catalogs:
+                try:
+                    hit = await self._catalogs.search(needle, text_hint=needle)
+                except Exception:
+                    hit = None
+                image_url = getattr(hit, "image_url", None) if hit is not None else None
+                if image_url:
+                    name = str(getattr(hit, "name", "") or needle)
+                    return name, str(image_url)
+            if self._anime is not None:
+                try:
+                    anime = await self._anime.search(needle)
+                except Exception:
+                    anime = None
+                image_url = (anime or {}).get("image_url")
+                if image_url:
+                    return str((anime or {}).get("title") or needle), str(image_url)
+        return None, None
 
     async def _maybe_steam_news_menu(self, state: _TurnState) -> TurnResult | None:
         """Show the Steam news board. Do not fall through to DuckDuckGo."""

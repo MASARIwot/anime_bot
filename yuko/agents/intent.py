@@ -51,6 +51,8 @@ Ukrainian examples:
 "останні відкриття про піраміди" → web_search, query latest pyramid discoveries
 "зроби опитування" → poll_create
 "давай голосування, що дивимось" → poll_create
+"зроби опитування хто з них краще" → poll_create
+"зроби меню з кнопочками і текстом і фото" → poll_create
 """
 
 

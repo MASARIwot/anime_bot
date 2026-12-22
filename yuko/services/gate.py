@@ -10,6 +10,7 @@ from yuko.domain.catalog_browse import looks_like_catalog_browse
 from yuko.domain.turn import TurnRequest
 from yuko.services.cafe_aside import classify_group_aside
 from yuko.services.cafe_flirt import decide_group_flirt_reply, looks_like_addressed_flirt
+from yuko.services.polls import looks_like_poll_ask
 
 
 NAME_TRIGGER_KEYWORDS = (
@@ -267,6 +268,11 @@ def decide(
     # menus in a row still open.
     if looks_like_catalog_browse(request.text or ""):
         return GateDecision(True, "catalog")
+
+    # Poll and button-menu asks are directed café requests, including unnamed
+    # «зроби опитування хто з них краще» and «зроби меню з кнопочками».
+    if looks_like_poll_ask(request.text or ""):
+        return GateDecision(True, "poll")
 
     # Unnamed flirt / come-on that is still spoken *to* her (ти, любчику…).
     # Skip the 45s keyword cooldown: this is directed address, like a name ping.

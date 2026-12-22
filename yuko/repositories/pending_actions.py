@@ -41,6 +41,10 @@ class PendingActionRepository(Protocol):
 
     async def list_open_for_owner(self, owner_user_id: int, kind: str | None = None) -> list[PendingAction]: ...
 
+    async def list_open_in_chat(
+        self, chat_id: int, thread_id: int = 0, kind: str | None = None
+    ) -> list[PendingAction]: ...
+
     async def consume_if_owner(self, action_id: str, owner_user_id: int) -> PendingAction | None: ...
 
     async def delete_for_owner(self, owner_user_id: int) -> int: ...
@@ -217,6 +221,32 @@ class PostgresPendingActionRepository(SessionOwner):
                         f"""
                         SELECT * FROM pending_actions
                         WHERE owner_user_id = :owner_user_id
+                          AND consumed_at IS NULL
+                          AND expires_at > now()
+                          {clause}
+                        ORDER BY created_at
+                        """
+                    ),
+                    params,
+                )
+            ).all()
+            return [_pending(row) for row in rows]
+
+    async def list_open_in_chat(
+        self, chat_id: int, thread_id: int = 0, kind: str | None = None
+    ) -> list[PendingAction]:
+        clause = "AND kind = :kind" if kind else ""
+        params: dict[str, object] = {"chat_id": chat_id, "thread_id": thread_id}
+        if kind:
+            params["kind"] = kind
+        async with self.session_scope() as session:
+            rows = (
+                await session.execute(
+                    text(
+                        f"""
+                        SELECT * FROM pending_actions
+                        WHERE chat_id = :chat_id
+                          AND thread_id = :thread_id
                           AND consumed_at IS NULL
                           AND expires_at > now()
                           {clause}
