@@ -96,10 +96,10 @@ async def test_genshin_catalog_attaches_character_splash() -> None:
         async def __aexit__(self, *args):
             return False
 
-        def get(self, url: str):
+        def get(self, url: str, **_kwargs):
             return _ScriptedResponse(url, self.responses)
 
-        def head(self, url: str, allow_redirects: bool = True):
+        def head(self, url: str, allow_redirects: bool = True, **_kwargs):
             return _ScriptedHead(url)
 
     class _ScriptedResponse:

@@ -16,6 +16,8 @@ from urllib.parse import urlparse, quote
 
 import aiohttp
 
+from yuko.integrations.http_session import request_timeout_kwargs, session_scope
+
 from yuko.domain.franchise import CatalogEntry
 from yuko.integrations.catalog_names import CatalogNameResolver, default_genshin_name_resolver
 from yuko.integrations.franchise import format_entry_context
@@ -178,6 +180,7 @@ class GenshinCatalogClient:
         max_attempts: int = _MAX_ATTEMPTS,
         retry_delay: float = _RETRY_DELAY_SECONDS,
         name_resolver: CatalogNameResolver | None = None,
+        session: aiohttp.ClientSession | None = None,
     ) -> None:
         self._base = (base_url or DEFAULT_GENSHIN_BASE).rstrip("/")
         self._assets = (asset_base or default_asset_base(self._base)).rstrip("/")
@@ -185,6 +188,7 @@ class GenshinCatalogClient:
         self._max_attempts = max(1, max_attempts)
         self._retry_delay = max(0.0, retry_delay)
         self._names = name_resolver or default_genshin_name_resolver()
+        self._session = session
         self._index_cache: dict[str, tuple[datetime, list[dict[str, Any]]]] = {}
         self._entry_cache: dict[str, tuple[datetime, CatalogEntry]] = {}
         self._last_transport_error = False
@@ -405,11 +409,12 @@ class GenshinCatalogClient:
         """True when the asset is a Telegram-sendable image. Same host as the catalog."""
         for attempt in range(1, self._max_attempts + 1):
             try:
-                async with aiohttp.ClientSession(
+                async with session_scope(
+                    self._session,
                     timeout=self._timeout,
-                    skip_auto_headers=["Accept-Encoding"],
+                    session_cls=aiohttp.ClientSession,
                 ) as session:
-                    async with session.head(url, allow_redirects=True) as response:
+                    async with session.head(url, allow_redirects=True, **request_timeout_kwargs(self._session, self._timeout)) as response:
                         if response.status != 200:
                             return False
                         length = response.headers.get("Content-Length")
@@ -436,11 +441,12 @@ class GenshinCatalogClient:
         self._last_transport_error = False
         for attempt in range(1, self._max_attempts + 1):
             try:
-                async with aiohttp.ClientSession(
+                async with session_scope(
+                    self._session,
                     timeout=self._timeout,
-                    skip_auto_headers=["Accept-Encoding"],
+                    session_cls=aiohttp.ClientSession,
                 ) as session:
-                    async with session.get(url) as response:
+                    async with session.get(url, **request_timeout_kwargs(self._session, self._timeout)) as response:
                         if response.status == 404:
                             return None
                         try:

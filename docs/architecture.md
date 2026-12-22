@@ -96,7 +96,9 @@ flowchart LR
   RT --> SCH[Scheduler]
 ```
 
-`build_runtime` is the only place that should `new` shared process-local collaborators (browse cache, browse busy lock, metrics recorder, catalog clients, …) and pass them in. Handlers read collaborators from the dispatcher; they do not construct them.
+`build_runtime` is the only place that should `new` shared process-local collaborators (browse cache, browse busy lock, metrics recorder, catalog clients, outbound HTTP session, …) and pass them in. Handlers read collaborators from the dispatcher; they do not construct them.
+
+**Outbound HTTP:** `integrations/http_session.create_outbound_session` builds one keep-alive `aiohttp.ClientSession` (bounded connector + DNS cache). It is injected into Jikan, AniList, franchise catalogs, and `ImageDiskCache`, then closed in `yuko.main.close_runtime`. Clients still accept `session=None` for tests (ephemeral session per call).
 
 Bot session middlewares (registered in `yuko.main` after runtime exists): **`RetryAfterMiddleware`** (inner) sleeps on Telegram 429 `retry_after` with a retry cap; **`DepartureMiddleware`** (outer) notes send failures that look like the bot left a chat — it does not treat flood-control `TelegramRetryAfter` as departure.
 

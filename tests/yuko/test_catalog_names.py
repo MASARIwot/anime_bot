@@ -140,10 +140,10 @@ class _ScriptedSession:
     async def __aexit__(self, *args):
         return False
 
-    def get(self, url: str):
+    def get(self, url: str, **_kwargs):
         return _ScriptedResponse(url, self.responses)
 
-    def head(self, url: str, allow_redirects: bool = True):
+    def head(self, url: str, allow_redirects: bool = True, **_kwargs):
         return _ScriptedHead(url, self.heads)
 
 

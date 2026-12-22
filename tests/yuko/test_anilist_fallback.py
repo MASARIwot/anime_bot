@@ -21,7 +21,7 @@ class _SlowSession:
     async def __aexit__(self, *args):
         return False
 
-    def post(self, url, json=None):
+    def post(self, url, json=None, **_kwargs):
         return _SlowResponse(self.timeout)
 
 
@@ -50,7 +50,7 @@ class _OkSession:
     async def __aexit__(self, *args):
         return False
 
-    def post(self, url, json=None):
+    def post(self, url, json=None, **_kwargs):
         return _OkResponse(self.payload)
 
 

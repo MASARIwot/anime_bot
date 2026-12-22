@@ -66,7 +66,7 @@ class _ScriptedSession:
     async def __aexit__(self, *args):
         return False
 
-    def get(self, url):
+    def get(self, url, **_kwargs):
         return _ScriptedResponse(url)
 
 
@@ -492,7 +492,7 @@ async def test_gallery40k_image_client_picks_exact_title() -> None:
         async def __aexit__(self, *args):
             return False
 
-        def get(self, url):
+        def get(self, url, **_kwargs):
             return _Resp()
 
     class _Resp:
@@ -534,7 +534,7 @@ async def test_fandom_image_client_reads_thumbnail() -> None:
         async def __aexit__(self, *args):
             return False
 
-        def get(self, url):
+        def get(self, url, **_kwargs):
             return _Resp()
 
     class _Resp:

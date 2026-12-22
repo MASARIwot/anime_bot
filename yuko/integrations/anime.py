@@ -15,6 +15,8 @@ from typing import Any, Protocol
 
 import aiohttp
 
+from yuko.integrations.http_session import request_timeout_kwargs, session_scope
+
 logger = logging.getLogger(__name__)
 
 JIKAN_BASE = "https://api.jikan.moe/v4"
@@ -142,10 +144,12 @@ class JikanClient:
         timeout: aiohttp.ClientTimeout | None = None,
         max_attempts: int = _MAX_ATTEMPTS,
         retry_delay: float = _RETRY_DELAY_SECONDS,
+        session: aiohttp.ClientSession | None = None,
     ) -> None:
         self._timeout = timeout or _REQUEST_TIMEOUT
         self._max_attempts = max(1, max_attempts)
         self._retry_delay = max(0.0, retry_delay)
+        self._session = session
         self._airing: list[dict[str, Any]] | None = None
         self._fetched_at: datetime | None = None
         self._search_cache: dict[str, tuple[datetime, dict[str, Any]]] = {}
@@ -153,11 +157,12 @@ class JikanClient:
     async def _get_json(self, url: str, label: str) -> dict | None:
         for attempt in range(1, self._max_attempts + 1):
             try:
-                async with aiohttp.ClientSession(
+                async with session_scope(
+                    self._session,
                     timeout=self._timeout,
-                    skip_auto_headers=["Accept-Encoding"],
+                    session_cls=aiohttp.ClientSession,
                 ) as session:
-                    async with session.get(url) as response:
+                    async with session.get(url, **request_timeout_kwargs(self._session, self._timeout)) as response:
                         data = await response.json(content_type=None)
                         if response.status == 200:
                             return data

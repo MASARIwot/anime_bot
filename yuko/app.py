@@ -5,10 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+import aiohttp
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from yuko.telegram.command_scopes import register_command_scopes
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from yuko.agents.intent import PydanticIntentAgent
@@ -24,6 +24,7 @@ from yuko.integrations.anilist import AniListClient
 from yuko.integrations.anime import AnimeLookup, FallbackAnimeLookup, JikanClient
 from yuko.integrations.franchise import CatalogRegistry
 from yuko.integrations.genshin import GenshinCatalogClient
+from yuko.integrations.http_session import create_outbound_session
 from yuko.integrations.image_disk_cache import ImageDiskCache
 from yuko.integrations.models import ModelClient
 from yuko.integrations.starrail import StarRailCatalogClient
@@ -31,6 +32,7 @@ from yuko.integrations.steam import SteamStoreClient
 from yuko.integrations.steam_news import SteamNewsClient
 from yuko.integrations.warhammer40k import Warhammer40kCatalogClient
 from yuko.integrations.web_search import DuckDuckGoSearch
+from yuko.telegram.command_scopes import register_command_scopes
 from yuko.repositories.chats import PostgresChatRepository
 from yuko.repositories.deletable import PostgresDeletableMessageRepository
 from yuko.repositories.watch_tasks import PostgresWatchTaskRepository
@@ -115,6 +117,7 @@ class RewriteRuntime:
     stats: StatsService
     docs: DocsPublishService
     image_cache: ImageDiskCache
+    http_session: aiohttp.ClientSession
 
 
 class _Embedder:
@@ -147,21 +150,28 @@ async def build_runtime(
     await seed_menu_if_empty(menu)
 
     stickers = StickerCatalog.load(config.sticker_catalog_override)
+    # One keep-alive ClientSession for outbound catalog/poster HTTP (closed in main).
+    http_session = create_outbound_session()
     anime = FallbackAnimeLookup(
         (
-            JikanClient(),
-            AniListClient(endpoint=config.anilist_api_url),
+            JikanClient(session=http_session),
+            AniListClient(endpoint=config.anilist_api_url, session=http_session),
         )
     )
     # One live public catalog per franchise. Misses stay honest — no dead-host chain.
     genshin = GenshinCatalogClient(
         base_url=config.genshin_api_base,
         asset_base=config.genshin_asset_base,
+        session=http_session,
     )
-    warhammer40k = Warhammer40kCatalogClient(base_url=config.warhammer40k_api_base)
+    warhammer40k = Warhammer40kCatalogClient(
+        base_url=config.warhammer40k_api_base,
+        session=http_session,
+    )
     starrail = StarRailCatalogClient(
         base_url=config.starrail_api_base,
         asset_base=config.starrail_asset_base,
+        session=http_session,
     )
     catalogs = CatalogRegistry((genshin, warhammer40k, starrail))
     # One live public Steam host (store.steampowered.com). No API key; misses stay honest.
@@ -198,7 +208,7 @@ async def build_runtime(
     stats = StatsService(metrics_repo, config, recorder=metrics_recorder)
     docs = DocsPublishService(config)
     # Size-capped disk cache for catalog/poster bytes (Telegram file_id is primary).
-    image_cache = ImageDiskCache(Path("data/image_cache"))
+    image_cache = ImageDiskCache(Path("data/image_cache"), session=http_session)
     catalog_browse = CatalogBrowseService(
         pending,
         catalogs,
@@ -348,6 +358,7 @@ async def build_runtime(
         stats=stats,
         docs=docs,
         image_cache=image_cache,
+        http_session=http_session,
     )
 
 
