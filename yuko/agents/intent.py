@@ -21,7 +21,7 @@ intent is one of:
 - steam_search: asking about a Steam / PC game title, price, platforms, or store page; query is the game name (English when you know it)
 - steam_news: asking for Steam news, what is new in games, or news about a named Steam game; query is the game name, or empty for the general Steam news board
 - entity_lookup: asking “tell me about X” / “розкажи про X” / “хто такий X” when it is unclear whether X is a game character, anime title, Steam game, or something else; query is the subject name
-- web_search: asking to search, find news, or get current info not about one anime title or game entity
+- web_search: asking to search, find news, or get current info not about one anime title or game entity. A follow-up «Погугли» / “google it” is web_search; query is the recent topic, not the word погугли.
 - watch_create: asking to watch, follow, or periodically check a subject later
 - poll_create: asking to make a poll, vote, or опитування; query is empty unless they named the topic
 - none: casual chat, coffee, opinions
@@ -46,6 +46,9 @@ Ukrainian examples:
 "покажи фото High School DxD" → anime_search, query High School DxD
 "find images of Sousou no Frieren" → anime_search, query Sousou no Frieren
 "що таке DDR5?" → entity_lookup, query DDR5
+"погугли пружини під пірамідами" → web_search, query pyramid springs
+"Погугли" after a recent topic → web_search, query is that recent topic
+"останні відкриття про піраміди" → web_search, query latest pyramid discoveries
 "зроби опитування" → poll_create
 "давай голосування, що дивимось" → poll_create
 """

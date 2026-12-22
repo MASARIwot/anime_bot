@@ -82,6 +82,12 @@ def test_directed_ask_without_mention_still_opens() -> None:
     assert decision.reason == "keyword"
 
 
+def test_ukrainian_search_ask_opens_group_gate() -> None:
+    decision = decide(_request(text="Погугли"))
+    assert decision.should_reply is True
+    assert decision.reason == "keyword"
+
+
 def test_catalog_browse_ask_opens_group_gate_without_name() -> None:
     # Live café 22 Dec: «Меню для геншин» matched the parser, then the group
     # gate dropped it in ~135 ms because «меню» is not a directed keyword.
