@@ -91,10 +91,13 @@ class RecallService:
         for item in user_summaries:
             if item.user_id == request.user_id and item not in summaries:
                 summaries.append(item)
-        if query_embedding:
+        if query_embedding and any(item.embedding for item in summaries):
             summaries = sorted(
                 summaries,
-                key=lambda item: cosine(query_embedding, item.embedding or []),
+                key=lambda item: (
+                    cosine(query_embedding, item.embedding) if item.embedding else -1.0,
+                    item.id,
+                ),
                 reverse=True,
             )[:5]
         else:

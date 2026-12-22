@@ -1,4 +1,4 @@
-"""Summarize an older batch of chat lines so later prompts stay small."""
+"""Summarize an important café discussion so later turns can recall it."""
 
 from __future__ import annotations
 
@@ -8,12 +8,14 @@ from pydantic_ai import Agent
 
 from yuko.agents.deps import AgentDeps
 from yuko.integrations.models import ModelClient, ModelRole
+from yuko.services.language import detect_language
 
 _PROMPT = """\
-You summarize an older stretch of a café chat.
-Keep names, decisions, anime titles, and preferences that later replies may need.
-Write a compact paragraph in the language of the lines.
-Do not invent facts. Omit secrets and message metadata.
+You summarize an important discussion from a café chat.
+Keep names, decisions, anime or game titles, plans, and preferences later replies may need.
+Write a compact paragraph in the language of the lines. Ukrainian lines stay Ukrainian.
+Stay within group PG-17: omit explicit sexual detail and keep café-safe wording.
+Do not invent facts. Omit secrets, greetings, and message metadata.
 """
 
 
@@ -27,11 +29,13 @@ class PydanticSummarizer:
         self._agent = Agent(output_type=str, deps_type=AgentDeps, instructions=_PROMPT)
 
     async def summarize(self, lines: list[str]) -> str:
-        prompt = "Lines:\n" + "\n".join(lines[:200])
+        joined = "\n".join(lines[:200])
+        language = detect_language(joined) or "uk"
+        prompt = "Lines:\n" + joined
         result = await self._agent.run(
             prompt,
             model=self._models.model_for(ModelRole.CHAT),
-            deps=AgentDeps(chat_id=0, user_id=0, chat_type="private", language="uk"),
+            deps=AgentDeps(chat_id=0, user_id=0, chat_type="group", language=language),
         )
         text = str(result.output or "").strip()
         return text[:2000]
