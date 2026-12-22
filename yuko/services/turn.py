@@ -35,7 +35,7 @@ from yuko.integrations.steam import (
     looks_like_steam_ask,
 )
 from yuko.integrations.warhammer40k import MATCH_KEYWORDS as WARHAMMER40K_KEYWORDS
-from yuko.integrations.web_search import WebSearch, normalize_query
+from yuko.integrations.web_search import WebSearch
 from yuko.repositories.messages import MessageRepository
 from yuko.repositories.moderation import ModerationRepository
 from yuko.repositories.pending_actions import PendingActionRepository
@@ -72,6 +72,15 @@ from yuko.services.steam_news import (
     SteamNewsPickerService,
     format_steam_news_context,
     steam_news_ask_from_text,
+)
+from yuko.services.web_ask import (
+    WEB_GROUNDING_NOTE,
+    WEB_SEARCH_EMPTY_QUERY,
+    WEB_SEARCH_UNAVAILABLE,
+    contentful_search_query,
+    looks_like_current_info_ask,
+    looks_like_search_ask,
+    topic_from_recent_user_lines,
 )
 from yuko.domain.metrics import MetricName
 from yuko.services.metrics import MetricsRecorder, span, timed
@@ -929,9 +938,7 @@ class TurnService:
         poll = await self._maybe_poll(state)
         if poll is not None:
             return poll
-        if state.intent == "none" and any(word in state.text.lower() for word in WEB_FALLBACK):
-            state.intent = "web_search"
-            state.query = normalize_query(state.text) or state.text
+        await self._apply_web_search_route(state)
         if state.intent == "none" and self._catalogs and self._looks_like_game_search(state.text):
             state.intent = "game_search"
             state.query = (
@@ -972,6 +979,66 @@ class TurnService:
                 (OutgoingMessage(text=catalog(state.language).WATCH_LATER),),
             )
         return None
+
+    async def _apply_web_search_route(self, state: _TurnState) -> None:
+        """Force a real web search for «погугли» / current-info asks.
+
+        The classifier can return ``web_search`` with an empty query, or
+        ``none`` for a bare follow-up. Either case used to skip DuckDuckGo
+        while the reply model could still claim it had searched.
+        """
+        search_ask = looks_like_search_ask(state.text)
+        current_info = looks_like_current_info_ask(state.text)
+        weak_fallback = state.intent == "none" and any(
+            word in state.text.lower() for word in WEB_FALLBACK
+        )
+        classified_web = state.intent == "web_search"
+        if not (
+            search_ask
+            or classified_web
+            or weak_fallback
+            or (state.intent == "none" and current_info)
+        ):
+            return
+        # Keep a dedicated watch flow unless the user explicitly asked to search now.
+        if state.intent == "watch_create" and not search_ask:
+            return
+        state.intent = "web_search"
+        resolved = await self._resolve_web_query(state)
+        state.query = resolved or None
+
+    async def _resolve_web_query(self, state: _TurnState) -> str:
+        for candidate in (state.text, state.query):
+            topic = contentful_search_query(candidate)
+            if topic:
+                return topic
+        try:
+            rows = await self._messages.recent_in_thread(
+                state.request.chat_id, state.request.thread_id, limit=12
+            )
+        except Exception:
+            logger.warning("Failed loading recent lines for web search query")
+            rows = []
+        user_lines = [row.content for row in rows if row.role == "user"]
+        return topic_from_recent_user_lines(user_lines, current_text=state.text)
+
+    async def _prefetch_web(self, state: _TurnState) -> None:
+        query = (state.query or "").strip() or contentful_search_query(state.text)
+        if not query:
+            state.tool_context = WEB_SEARCH_EMPTY_QUERY
+            return
+        if self._web is None:
+            state.tool_context = WEB_SEARCH_UNAVAILABLE
+            return
+        try:
+            block = await self._web.context(query)
+        except Exception:
+            logger.warning("Web search failed for chat %s", state.request.chat_id)
+            state.tool_context = WEB_SEARCH_UNAVAILABLE
+            return
+        state.query = query
+        body = (block or "").strip() or "[Web search found no clear results]"
+        state.tool_context = f"{body}\n{WEB_GROUNDING_NOTE}"
 
     async def run_tools(self, state: _TurnState) -> None:
         state.steps.append("run_tools")
@@ -1065,10 +1132,8 @@ class TurnService:
                     MetricName.TOOL_FRANCHISE,
                     self._prefetch_franchise_for_vision(state, today=today),
                 )
-            elif state.intent == "web_search" and state.query and self._web is not None:
-                state.tool_context = await timed(
-                    self._metrics, MetricName.TOOL_WEB, self._web.context(state.query)
-                )
+            elif state.intent == "web_search":
+                await timed(self._metrics, MetricName.TOOL_WEB, self._prefetch_web(state))
         except Exception:
             logger.warning("Tool prefetch failed for chat %s", state.request.chat_id)
 

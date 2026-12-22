@@ -62,6 +62,7 @@ class _StatusResponse:
 def test_normalize_query_strips_search_command_words() -> None:
     assert normalize_query("погугли Mezha DDR5 news") == "mezha ddr5 news"
     assert normalize_query("google please find Mushishi") == "please mushishi"
+    assert normalize_query("Погугли") == ""
 
 
 @pytest.mark.asyncio

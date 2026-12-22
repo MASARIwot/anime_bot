@@ -42,12 +42,14 @@ class FakeReply:
         self.error = error
         self.calls = 0
         self.last_user_text = ""
+        self.last_system = ""
         self.last_images: tuple = ()
         self.last_image_mime = None
 
     async def generate(self, **kwargs) -> ReplyDraft:
         self.calls += 1
         self.last_user_text = str(kwargs.get("user_text") or "")
+        self.last_system = str(kwargs.get("system") or "")
         self.last_images = tuple(kwargs.get("images") or ())
         self.last_image_mime = kwargs.get("image_mime")
         if self.error:
