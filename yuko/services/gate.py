@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 
 from yuko.domain.catalog_browse import looks_like_catalog_browse
 from yuko.domain.turn import TurnRequest
-from yuko.services.cafe_flirt import looks_like_addressed_flirt
+from yuko.services.cafe_flirt import decide_group_flirt_reply, looks_like_addressed_flirt
 
 
 NAME_TRIGGER_KEYWORDS = (
@@ -82,6 +82,9 @@ _BOT_NAME_NOISE = re.compile(
 )
 
 KEYWORD_COOLDOWN = timedelta(seconds=45)
+# Unnamed group flirt answers are capped per chat. A few minutes is long
+# enough to stop a pile-on, short enough that a later fresh come-on can land.
+GROUP_FLIRT_COOLDOWN = timedelta(minutes=3)
 GROUP_TYPES = {"group", "supergroup"}
 _VISUAL_KINDS = frozenset({"photo", "video", "animation"})
 _VISUAL_MARKERS = ("[photo]", "[video]", "[animation]")
@@ -96,10 +99,18 @@ class GateDecision:
 
 
 class ReplyClock:
-    """Per-chat cooldown for keyword chime-in, kept in process memory."""
+    """Per-chat reply memory, kept in process memory.
+
+    Keyword chime-in uses the last reply stamp. Unnamed group flirts use a
+    separate last-flirt stamp plus the tease she already answered, so a
+    catalog menu or name ping does not swallow the next real ask, and a
+    repeat of the same flirt can be recognised as a repeat.
+    """
 
     def __init__(self) -> None:
         self._last: dict[int, datetime] = {}
+        self._last_group_flirt: dict[int, datetime] = {}
+        self._last_group_flirt_text: dict[int, str] = {}
 
     def within(self, chat_id: int, window: timedelta = KEYWORD_COOLDOWN, *, now: datetime | None = None) -> bool:
         last = self._last.get(chat_id)
@@ -110,6 +121,27 @@ class ReplyClock:
 
     def mark(self, chat_id: int, *, now: datetime | None = None) -> None:
         self._last[chat_id] = now or datetime.now()
+
+    def group_flirt_cooling(
+        self,
+        chat_id: int,
+        window: timedelta = GROUP_FLIRT_COOLDOWN,
+        *,
+        now: datetime | None = None,
+    ) -> bool:
+        last = self._last_group_flirt.get(chat_id)
+        if last is None:
+            return False
+        current = now or datetime.now()
+        return current - last <= window
+
+    def last_group_flirt_text(self, chat_id: int) -> str | None:
+        return self._last_group_flirt_text.get(chat_id)
+
+    def mark_group_flirt(self, chat_id: int, text: str, *, now: datetime | None = None) -> None:
+        stamp = now or datetime.now()
+        self._last_group_flirt[chat_id] = stamp
+        self._last_group_flirt_text[chat_id] = text
 
 
 def _mentions_bot(request: TurnRequest) -> bool:
@@ -212,8 +244,19 @@ def decide(
 
     # Unnamed flirt / come-on that is still spoken *to* her (ти, любчику…).
     # Skip the 45s keyword cooldown: this is directed address, like a name ping.
+    # The flirt decision is about the line: a fresh addressed come-on replies;
+    # a repeat, the same tease, or a pile-on stays silent. Name, mention,
+    # reply-to-bot, and catalog asks already returned above.
     if looks_like_addressed_flirt(request.text or ""):
-        return GateDecision(True, "flirt")
+        last_answered = clock.last_group_flirt_text(request.chat_id) if clock is not None else None
+        cooling = clock.group_flirt_cooling(request.chat_id, now=now) if clock is not None else False
+        if decide_group_flirt_reply(
+            request.text or "",
+            last_answered=last_answered,
+            cooling=cooling,
+        ):
+            return GateDecision(True, "flirt")
+        return GateDecision(False, "silent")
 
     # Only clear directed asks (recommend / search / news…), not ambient topic nouns.
     has_trigger = any(keyword in lower for keyword in DIRECTED_ASK_KEYWORDS)

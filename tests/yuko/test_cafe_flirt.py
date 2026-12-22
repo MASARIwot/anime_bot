@@ -8,12 +8,14 @@ from tests.yuko.helpers import build_turns, turn
 from yuko.domain.turn import Mention
 from yuko.repositories.users import PostgresUserRepository
 from yuko.services.cafe_flirt import (
+    decide_group_flirt_reply,
     flirt_reply_pool,
     group_flirt_reply_is_pg17,
     looks_like_addressed_flirt,
     pick_cafe_flirt_reply,
+    same_group_flirt_tease,
 )
-from yuko.services.gate import ReplyClock, decide
+from yuko.services.gate import GROUP_FLIRT_COOLDOWN, ReplyClock, decide
 from yuko.domain.turn import TurnRequest
 
 
@@ -94,6 +96,108 @@ def test_flirt_bypasses_keyword_cooldown() -> None:
     assert keyword.should_reply is False
 
 
+def test_fresh_addressed_flirt_replies() -> None:
+    clock = ReplyClock()
+    from datetime import datetime
+
+    now = datetime(2026, 12, 22, 12, 0, 0)
+    decision = decide(_group(text="ти така гарна"), clock=clock, now=now)
+    assert decision.should_reply is True
+    assert decision.reason == "flirt"
+    assert decide_group_flirt_reply("ти така гарна") is True
+
+
+def test_same_or_another_flirt_immediately_after_stays_silent() -> None:
+    clock = ReplyClock()
+    from datetime import datetime, timedelta
+
+    now = datetime(2026, 12, 22, 12, 0, 0)
+    first = decide(_group(text="ти така гарна"), clock=clock, now=now)
+    assert first.should_reply is True
+    clock.mark_group_flirt(-100, "ти така гарна", now=now)
+
+    same = decide(
+        _group(text="Ти така гарна!"),
+        clock=clock,
+        now=now + timedelta(seconds=20),
+    )
+    assert same.should_reply is False
+    assert same_group_flirt_tease("ти така гарна", "Ти така гарна!") is True
+
+    pile_on = decide(
+        _group(text="люблю тебе", user_id=8),
+        clock=clock,
+        now=now + timedelta(seconds=25),
+    )
+    assert pile_on.should_reply is False
+    assert decide_group_flirt_reply(
+        "люблю тебе",
+        last_answered="ти така гарна",
+        cooling=True,
+    ) is False
+
+
+def test_addressed_flirt_replies_again_after_the_cap() -> None:
+    clock = ReplyClock()
+    from datetime import datetime, timedelta
+
+    now = datetime(2026, 12, 22, 12, 0, 0)
+    clock.mark_group_flirt(-100, "ти така гарна", now=now)
+    later = decide(
+        _group(text="ти така гарна"),
+        clock=clock,
+        now=now + GROUP_FLIRT_COOLDOWN + timedelta(seconds=1),
+    )
+    assert later.should_reply is True
+    assert later.reason == "flirt"
+
+
+def test_group_flirt_cap_is_independent_per_chat() -> None:
+    clock = ReplyClock()
+    from datetime import datetime, timedelta
+
+    now = datetime(2026, 12, 22, 12, 0, 0)
+    clock.mark_group_flirt(-100, "ти така гарна", now=now)
+    other = decide(
+        _group(chat_id=-200, text="ти така гарна"),
+        clock=clock,
+        now=now + timedelta(seconds=15),
+    )
+    assert other.should_reply is True
+    assert other.reason == "flirt"
+
+
+def test_real_ask_during_flirt_cap_still_opens() -> None:
+    clock = ReplyClock()
+    from datetime import datetime, timedelta
+
+    now = datetime(2026, 12, 22, 12, 0, 0)
+    clock.mark_group_flirt(-100, "ти така гарна", now=now)
+    soon = now + timedelta(seconds=30)
+
+    named = decide(_group(text="Юко, що взяти?"), clock=clock, now=soon)
+    assert named.should_reply is True
+    assert named.reason == "name"
+
+    catalog = decide(_group(text="Меню для геншин"), clock=clock, now=soon)
+    assert catalog.should_reply is True
+    assert catalog.reason == "catalog"
+
+    reply = decide(
+        _group(text="а далі?", reply_to_message_id=55, reply_to_user_id=99),
+        clock=clock,
+        now=soon,
+        replied_to_bot_message=True,
+    )
+    assert reply.should_reply is True
+    assert reply.reason == "reply"
+
+    chatter = decide(_group(text="привіт усім"), clock=clock, now=soon)
+    assert chatter.should_reply is False
+    gossip = decide(_group(text="вона така гарна"), clock=clock, now=soon)
+    assert gossip.should_reply is False
+
+
 def test_picker_varies_and_stays_pg17() -> None:
     ua_pool = flirt_reply_pool("uk")
     en_pool = flirt_reply_pool("en")
@@ -133,12 +237,18 @@ async def test_group_flirt_replies_vary_across_messages(sessions) -> None:
     users = PostgresUserRepository(sessions)
     turns, reply, _intent, _vibe = await build_turns(sessions)
     texts = []
-    # Stay under the group flood threshold (5 / 10s) while rotating seeds.
+    # Same-chat repeats stay quiet; rotate chats so each first flirt can answer.
     for i in range(4):
         user_id = 70 + i
+        chat_id = -100 - i
         await users.upsert(user_id=user_id, first_name="Оля")
         result = await turns.handle(
-            turn(text="ти така гарна", user_id=user_id, telegram_message_id=20 + i)
+            turn(
+                text="ти така гарна",
+                user_id=user_id,
+                chat_id=chat_id,
+                telegram_message_id=20 + i,
+            )
         )
         assert result.kind == "reply"
         texts.append(result.messages[0].text)
@@ -147,6 +257,45 @@ async def test_group_flirt_replies_vary_across_messages(sessions) -> None:
     }
     assert len(set(texts) | extra_seeds) >= 2
     assert reply.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_second_group_flirt_in_same_chat_does_not_spam(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    await users.upsert(user_id=8, first_name="Іра")
+    turns, reply, _intent, _vibe = await build_turns(sessions)
+
+    first = await turns.handle(turn(text="ти така гарна", telegram_message_id=40))
+    assert first.kind == "reply"
+    assert first.messages[0].text in flirt_reply_pool("uk")
+
+    same = await turns.handle(turn(text="ти така гарна", telegram_message_id=41))
+    assert same.kind == "silence"
+    assert same.messages == ()
+
+    pile_on = await turns.handle(
+        turn(text="люблю тебе", user_id=8, telegram_message_id=42)
+    )
+    assert pile_on.kind == "silence"
+    assert reply.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_named_ask_during_flirt_cap_still_replies(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    turns, reply, _intent, _vibe = await build_turns(sessions)
+
+    first = await turns.handle(turn(text="ти така гарна", telegram_message_id=50))
+    assert first.kind == "reply"
+
+    named = await turns.handle(turn(text="Юко, що взяти?", telegram_message_id=51))
+    assert named.kind == "reply"
+    assert reply.calls == 1
+
+    chatter = await turns.handle(turn(text="привіт усім", telegram_message_id=52))
+    assert chatter.kind == "silence"
 
 
 @pytest.mark.asyncio

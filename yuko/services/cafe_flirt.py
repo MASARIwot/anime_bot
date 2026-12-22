@@ -149,6 +149,39 @@ def _stable_index(seed: str, size: int) -> int:
     return int(digest[:8], 16) % size
 
 
+def group_flirt_fingerprint(text: str) -> str:
+    """Stable tease key. Case, spacing, and trailing punctuation do not count."""
+    return _normalize(text).strip(" .,!?…~")
+
+
+def same_group_flirt_tease(current: str, previous: str) -> bool:
+    """True when two lines are the same tease, not a new come-on."""
+    left = group_flirt_fingerprint(current)
+    right = group_flirt_fingerprint(previous)
+    return bool(left) and left == right
+
+
+def decide_group_flirt_reply(
+    text: str,
+    *,
+    last_answered: str | None = None,
+    cooling: bool = False,
+) -> bool:
+    """Decide whether an unnamed group flirt deserves a short PG-17 answer.
+
+    A fresh addressed flirt replies. Repeats, the same tease again, and a
+    pile-on while this chat is still on the last flirt answer stay quiet.
+    Room chatter and lines that are not addressed to her stay quiet too.
+    """
+    if not looks_like_addressed_flirt(text):
+        return False
+    if last_answered and same_group_flirt_tease(text, last_answered) and cooling:
+        return False
+    if cooling:
+        return False
+    return True
+
+
 def looks_like_addressed_flirt(text: str) -> bool:
     """True when the line is a flirt clearly spoken *to* Yuko, without her name.
 
