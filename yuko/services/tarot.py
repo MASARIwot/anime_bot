@@ -68,8 +68,10 @@ class TarotSpreadService:
         if positions is None:
             positions = tuple(str(index) for index in range(1, parsed.count + 1))
         messages: list[OutgoingMessage] = []
+        dealt_cards: list[tuple[str, TarotCard, DealtCard]] = []
         for position, hit in zip(positions, dealt, strict=True):
             card = cards[hit.key]
+            dealt_cards.append((position, card, hit))
             messages.append(
                 OutgoingMessage(
                     text=self._caption(card, hit, position=position, english=english),
@@ -77,6 +79,12 @@ class TarotSpreadService:
                     photo_path=self._photo_path(card),
                 )
             )
+        messages.append(
+            OutgoingMessage(
+                text=self._spread_meaning(dealt_cards, english=english),
+                html=True,
+            )
+        )
         return tuple(messages)
 
     def _photo_path(self, card: TarotCard) -> str | None:
@@ -92,12 +100,12 @@ class TarotSpreadService:
         english: bool,
     ) -> str:
         title = card.title_en if english else card.title_uk
-        blurb = card.blurb_en if english else card.blurb_uk
         if hit.reversed:
             title = f"{title} · reversed" if english else f"{title} · перевернута"
         lines = [f"<b>{escape(position)} — {escape(title)}</b>"]
-        if blurb:
-            lines.append(escape(blurb))
+        meaning = self._card_meaning(card, hit, english=english)
+        if meaning:
+            lines.append(escape(meaning))
         if not Path(card.image_path).is_file():
             lines.append(
                 "Card image is missing from the deck."
@@ -105,3 +113,30 @@ class TarotSpreadService:
                 else "Зображення карти немає в колоді."
             )
         return "\n".join(lines)
+
+    def _card_meaning(self, card: TarotCard, hit: DealtCard, *, english: bool) -> str:
+        blurb = (card.blurb_en if english else card.blurb_uk).strip()
+        if not blurb:
+            return ""
+        if not hit.reversed:
+            return blurb
+        softened = blurb[0].lower() + blurb[1:] if blurb else blurb
+        if english:
+            return f"Reversed: weaker or opposite — {softened}"
+        return f"Перевернута: слабше або навпаки — {softened}"
+
+    def _spread_meaning(
+        self,
+        dealt_cards: list[tuple[str, TarotCard, DealtCard]],
+        *,
+        english: bool,
+    ) -> str:
+        bits: list[str] = []
+        for position, card, hit in dealt_cards:
+            meaning = self._card_meaning(card, hit, english=english).rstrip(".")
+            bits.append(f"{position.lower()} — {meaning}")
+        if english:
+            lead = "The spread:" if len(dealt_cards) > 1 else "This card:"
+        else:
+            lead = "Разом:" if len(dealt_cards) > 1 else "Ця карта:"
+        return f"<b>{escape(lead)}</b> {escape('; '.join(bits))}."

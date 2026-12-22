@@ -143,7 +143,7 @@ flowchart TB
 
 Live sets today: Primarchs (`warhammer40k:primarchs`), Genshin characters (`genshin:characters`), Tarot Major Arcana (`tarot:cards`). Portrait/egress quirks stay under [Live UX / ops debt](#live-ux--ops-debt-pointer).
 
-Tarot spreads (`domain/tarot.py`, `services/tarot.py`) deal from the same `TarotDeck` (`yuko/data/tarot.py`). The full 78-card 1909 Rider–Waite–Smith faces live under `yuko/data/tarot/` (public domain; source and license in `SOURCE.md`). A spread ask is not a poll. The seed is SHA-256 of the replied-to message text when the ask is a reply, otherwise of the asking message; that digest seeds a shuffle, and each dealt card is reversed only when the next hash bit says so. Default deal is three cards (Past / Now / Next); «одна карта» deals one. Group captions stay short.
+Tarot spreads (`domain/tarot.py`, `services/tarot.py`) deal from the same `TarotDeck` (`yuko/data/tarot.py`). The full 78-card 1909 Rider–Waite–Smith faces live under `yuko/data/tarot/` (public domain; source and license in `SOURCE.md`). A spread ask is not a poll. The seed is SHA-256 of the replied-to message text when the ask is a reply, otherwise of the asking message; that digest seeds a shuffle, and each dealt card is reversed only when the next hash bit says so. Default deal is three cards (Past / Now / Next); «одна карта» deals one. Each photo caption names the card and gives a one-line meaning; a short closing line reads the spread. Group copy stays brief.
 
 ## Operator command gate
 

@@ -110,15 +110,25 @@ def test_spread_service_uses_committed_images_and_short_uk_captions() -> None:
     request = turn(text=SPREAD_ASK)
     messages = TarotSpreadService().messages_for(request, language="uk")
     assert messages is not None
-    assert len(messages) == 3
-    assert messages[0].text.startswith("<b>Минуле — ")
-    assert messages[1].text.startswith("<b>Зараз — ")
-    assert messages[2].text.startswith("<b>Далі — ")
-    for message in messages:
+    assert len(messages) == 4
+    photos = messages[:3]
+    closing = messages[3]
+    assert photos[0].text.startswith("<b>Минуле — ")
+    assert photos[1].text.startswith("<b>Зараз — ")
+    assert photos[2].text.startswith("<b>Далі — ")
+    for message in photos:
         assert message.photo_path
         assert Path(message.photo_path).is_file()
         assert "fortune" not in message.text.lower()
         assert len(message.text) < 220
+        body = message.text.split("\n", 1)
+        assert len(body) == 2 and body[1].strip()
+    assert closing.photo_path is None
+    assert closing.text.startswith("<b>Разом:</b> ")
+    assert "минуле — " in closing.text
+    assert "зараз — " in closing.text
+    assert "далі — " in closing.text
+    assert len(closing.text) < 420
 
 
 async def _wired(sessions, *, intent: str = "poll_create"):
@@ -160,10 +170,12 @@ async def test_spread_ask_deals_cards_not_a_poll(sessions) -> None:
     assert result.screen is None
     assert "tarot_spread" in result.steps
     assert "catalog_browse" not in result.steps
-    assert len(result.messages) == 3
-    assert all(message.photo_path for message in result.messages)
+    assert len(result.messages) == 4
+    assert all(message.photo_path for message in result.messages[:3])
+    assert result.messages[3].photo_path is None
     joined = "\n".join(message.text for message in result.messages)
     assert "Минуле" in joined
+    assert "Разом:" in joined
     assert "Опитування скасовано." not in joined
     assert "Чернетка опитування" not in joined
     assert drafter.calls == 0
