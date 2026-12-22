@@ -160,6 +160,7 @@ def test_capabilities_telegraph_payload_stays_under_64kb() -> None:
     assert payload
     assert len(payload) < 64 * 1024
     assert "/capabilities" in markdown
+    assert "/taro" in markdown
     assert "tarot spread" in markdown
     assert "розклади карти таро" in markdown.lower()
 

@@ -38,7 +38,7 @@ Live sets today:
 
 ## Tarot spreads
 
-«Розклади карти таро» / «tarot spread» deals cards from the full 78-card 1909 Rider–Waite–Smith deck. In groups this works without her name. The default deal is three cards (Минуле / Зараз / Далі). «одна карта» deals one.
+`/taro` is the public slash path in any chat. It always deals three cards (Минуле / Зараз / Далі). «Розклади карти таро» / «tarot spread» deals from the same full 78-card 1909 Rider–Waite–Smith deck. In groups the phrase ask works without her name. The phrase default is also three cards; «одна карта» deals one.
 
 The deal is seeded from the replied-to message when the ask is a reply, otherwise from the asking message, so the same seed deals the same cards and orientations. Each photo caption names the card and gives a one-line meaning. A short closing line reads the spread. Group copy stays brief.
 
@@ -101,7 +101,8 @@ Ask her to watch, follow, or periodically check a subject. She clarifies an uncl
 | `/moderate` | Send a member's message to Support (reply) |
 | `/docs` | Architecture page on Telegraph (any chat) |
 | `/capabilities` | This capabilities page on Telegraph (any chat) |
-| `/stats` | Operator metrics. `ADMIN_IDS` in `MAINTENANCE_CHAT_ID` only |
+| `/taro` | Three-card tarot spread (any chat) |
+| `/stats` | Operator metrics table (last 6h, 🟢 / 🟡 / 🔴). `ADMIN_IDS` in `MAINTENANCE_CHAT_ID` only |
 | `/menu_add` `/menu_remove` `/menu_price` `/menu_show_admin` | Café menu edits. `ADMIN_IDS` only |
 
 ## Moderation and staff
