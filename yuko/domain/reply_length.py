@@ -1,7 +1,8 @@
-"""Match reply length to the ask.
+"""Match reply length to the ask and to the room.
 
-A short question or reaction is a request for a brief take. A real request
-can still get a fuller answer. Domain only — no I/O.
+A short question or reaction is a request for a brief take. In a group, ordinary
+chat stays brief too: a short answer, a light joke or flirt when it fits, then
+stop. A real request can still get a fuller answer. Domain only — no I/O.
 """
 
 from __future__ import annotations
@@ -82,8 +83,26 @@ _CAVEAT = re.compile(
     re.IGNORECASE,
 )
 
+_APOLOGY = re.compile(
+    r"(?:"
+    r"вибач\w*|пробач\w*|перепрош\w*|мені\s+шкода|"
+    r"sorry|i\s+apologi[sz]e|my\s+bad"
+    r")",
+    re.IGNORECASE,
+)
+
+_PROMISE = re.compile(
+    r"(?:"
+    r"обіцяю|більше\s+не\s+(?:буду|вигадуватиму|вигадую)|"
+    r"i\s+promise|won'?t\s+(?:invent|make\s+that\s+up)|"
+    r"will\s+not\s+(?:invent|make\s+that\s+up)"
+    r")",
+    re.IGNORECASE,
+)
+
 BRIEF_MAX_SENTENCES = 2
 BRIEF_MAX_CHARS = 280
+_GROUP_TYPES = frozenset({"group", "supergroup"})
 
 
 class ReplyLength(Enum):
@@ -108,32 +127,55 @@ def split_sentences(text: str) -> list[str]:
     return chunks
 
 
+def is_group_chat(chat_type: str | None) -> bool:
+    return (chat_type or "").strip().lower() in _GROUP_TYPES
+
+
 class ReplyLengthPolicy:
     """Classify the ask, write the prompt hint, and fit a lecture down."""
 
-    def classify(self, text: str) -> ReplyLength:
+    def classify(self, text: str, *, chat_type: str | None = None) -> ReplyLength:
         body = ask_body(text)
         if not body:
             return ReplyLength.OPEN
-        if _FULL_ASK.search(body) or _DIRECTED_ASK.search(body):
+        if _FULL_ASK.search(body):
             return ReplyLength.OPEN
-        words = body.rstrip("?").split()
-        if _BRIEF_CUE.search(body) and len(words) <= 8:
+        # Groups stay short unless the person asked for a real explanation.
+        # Mentioning Steam or news is not a license for a lecture.
+        if is_group_chat(chat_type):
             return ReplyLength.BRIEF
-        if _SHORT_QUESTION.search(body) and len(words) <= 6:
-            return ReplyLength.BRIEF
-        if body.endswith("?") and len(words) <= 4:
+        if _DIRECTED_ASK.search(body):
+            return ReplyLength.OPEN
+        if self.is_short_reaction(text):
             return ReplyLength.BRIEF
         return ReplyLength.OPEN
+
+    def is_short_reaction(self, text: str) -> bool:
+        """True for a bare short question or reaction such as «чого так»."""
+        body = ask_body(text)
+        if not body or _FULL_ASK.search(body) or _DIRECTED_ASK.search(body):
+            return False
+        words = body.rstrip("?").split()
+        if _BRIEF_CUE.search(body) and len(words) <= 8:
+            return True
+        if _SHORT_QUESTION.search(body) and len(words) <= 6:
+            return True
+        if body.endswith("?") and len(words) <= 4:
+            return True
+        return False
 
     def instruction(self, length: ReplyLength) -> str:
         if length is ReplyLength.BRIEF:
             return (
-                "The latest message is a short question or reaction. "
-                "Reply with a brief take in one or two short sentences. "
+                "The latest message wants a brief take. "
+                "Reply with a brief take in one or two short sentences: "
+                "answer, then a light joke or light flirt when it fits, then stop. "
                 "Keep the useful fact. Do not lecture. "
-                "Do not add topic switches, process talk, or extra caveats. "
-                "Stay on the asked topic; do not pivot to anime, Steam, or the café menu unless they asked."
+                "Do not add topic switches, process talk, extra caveats, "
+                "stacked apologies, or extra promises. "
+                "If you misread a word, correct it in one short line. "
+                "Stay on the asked topic; do not pivot to anime, Steam, or the café menu unless they asked. "
+                "Do not invent news, votes, awards, or other facts."
             )
         return (
             "This is a real request. A fuller answer is fine when the question needs it. "
@@ -148,21 +190,39 @@ class ReplyLengthPolicy:
         sentences = split_sentences(text)
         if not sentences:
             return text
-        kept = [
+        kept = [sentences[0]]
+        kept.extend(
             sentence
-            for sentence in sentences
+            for sentence in sentences[1:]
             if not self._is_padding(sentence, ask=ask, remaining=len(sentences))
-        ]
-        if not kept:
-            kept = [sentences[0]]
+        )
+        kept = self._drop_stacked_apology(kept)
         if len(kept) > BRIEF_MAX_SENTENCES:
             kept = kept[:BRIEF_MAX_SENTENCES]
         fitted = " ".join(kept).strip()
-        if len(fitted) > BRIEF_MAX_CHARS and kept:
-            first = kept[0]
-            if len(first) <= BRIEF_MAX_CHARS:
-                fitted = first
+        if len(fitted) > BRIEF_MAX_CHARS:
+            fitted = self._clip(fitted, kept[0] if kept else fitted)
         return fitted or text
+
+    def _drop_stacked_apology(self, sentences: list[str]) -> list[str]:
+        useful = [
+            sentence
+            for sentence in sentences
+            if not _APOLOGY.search(sentence) and not _PROMISE.search(sentence)
+        ]
+        if useful:
+            return useful
+        # One short apology is enough; drop the extra promises after it.
+        first = sentences[0]
+        return [first]
+
+    def _clip(self, fitted: str, first: str) -> str:
+        if len(first) <= BRIEF_MAX_CHARS:
+            return first
+        clipped = first[:BRIEF_MAX_CHARS].rstrip()
+        if " " in clipped:
+            clipped = clipped.rsplit(" ", 1)[0].rstrip(".,;:—-")
+        return clipped or first[:BRIEF_MAX_CHARS]
 
     def _is_padding(self, sentence: str, *, ask: str, remaining: int) -> bool:
         if remaining <= 1:

@@ -26,6 +26,8 @@ def test_search_ask_helpers_ukrainian_follow_up() -> None:
     assert contentful_search_query("Погугли") == ""
     assert contentful_search_query("Юко, погугли пружини під пірамідами") == "пружини під пірамідами"
     assert looks_like_current_info_ask("останні відкриття про піраміди")
+    assert looks_like_current_info_ask("хто виграв Steam Awards 2026?")
+    assert looks_like_current_info_ask("чи Elden Ring взяв голосування Steam?")
     topic = topic_from_recent_user_lines(
         [
             "Погугли",
