@@ -12,6 +12,7 @@ from yuko.domain.metrics import (
     DEFAULT_STATS_HOURS,
     HOURLY_RETENTION_DAYS,
     MINUTE_KEEP_HOURS,
+    RAW_ROLLUP_SECONDS,
     MetricName,
     MetricSample,
 )
@@ -105,6 +106,36 @@ async def test_rollup_raw_to_minute_and_aggregate(sessions) -> None:
     assert reply.max_ms == 400.0
     assert reply.p50_ms is not None
     assert reply.p95_ms is not None
+
+
+@pytest.mark.asyncio
+async def test_aggregate_window_ignores_stale_raw_outside_tip(sessions) -> None:
+    """Stale unrolled raws must not inflate /stats once minutes cover the window."""
+    repo = PostgresMetricsRepository(sessions)
+    now = datetime.now(timezone.utc)
+    # Outside the raw tip (~90s) — would wrongly double-count under a hours-wide scan.
+    stale = now - timedelta(seconds=RAW_ROLLUP_SECONDS + 30)
+    await repo.insert_sample_at(
+        MetricSample(MetricName.HANDLER_TURN, 999.0, ok=True), created_at=stale
+    )
+    await repo.insert_minute_at(
+        name=MetricName.HANDLER_TURN,
+        bucket=now.replace(second=0, microsecond=0),
+        count=5,
+        errors=0,
+        sum_ms=500.0,
+        min_ms=80.0,
+        max_ms=120.0,
+        p50_ms=100.0,
+        p95_ms=115.0,
+    )
+    await repo.insert_samples([MetricSample(MetricName.HANDLER_TURN, 42.0)])
+
+    rows = await repo.aggregate_window(hours=6)
+    by_name = {row.name: row for row in rows}
+    turn = by_name[MetricName.HANDLER_TURN]
+    assert turn.count == 6  # 5 minute + 1 tip; stale raw excluded
+    assert turn.max_ms == 120.0  # not 999 from stale raw
 
 
 @pytest.mark.asyncio

@@ -9,7 +9,7 @@ from typing import Protocol
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from yuko.domain.metrics import MetricAggregate, MetricSample
+from yuko.domain.metrics import RAW_ROLLUP_SECONDS, MetricAggregate, MetricSample
 from yuko.repositories._session import SessionOwner
 
 
@@ -64,7 +64,12 @@ class PostgresMetricsRepository(SessionOwner):
             return len(rows)
 
     async def aggregate_window(self, *, hours: int = 24) -> list[MetricAggregate]:
-        """Read rolled-up minute buckets (+ any still-raw tip) for Support /stats."""
+        """Read minute rollups + the still-raw tip (~RAW_ROLLUP_SECONDS) for /stats.
+
+        Raw samples outside the tip window belong in ``metric_minute`` after rollup.
+        Scanning the full hours window of ``metric_samples`` double-counts when
+        rollup lags (or never ran) and is wasted work once the tip is rolled.
+        """
         async with self.session_scope() as session:
             result = await session.execute(
                 text(
@@ -92,7 +97,8 @@ class PostgresMetricsRepository(SessionOwner):
                             duration_ms AS p50_ms,
                             duration_ms AS p95_ms
                         FROM metric_samples
-                        WHERE created_at >= now() - CAST(:hours AS integer) * interval '1 hour'
+                        WHERE created_at >= now()
+                            - CAST(:tip_seconds AS integer) * interval '1 second'
                     )
                     SELECT
                         name,
@@ -114,7 +120,7 @@ class PostgresMetricsRepository(SessionOwner):
                     ORDER BY name
                     """
                 ),
-                {"hours": int(hours)},
+                {"hours": int(hours), "tip_seconds": int(RAW_ROLLUP_SECONDS)},
             )
             return [_row_to_aggregate(row) for row in result.mappings()]
 
