@@ -15,8 +15,9 @@ from yuko.settings import ConfigLoader
 
 
 def test_doc_catalog_files_exist_on_disk() -> None:
-    """Runtime /docs reads these paths; the Docker image must ship the same tree."""
-    assert DOC_CATALOG, "DOC_CATALOG must list at least one published doc"
+    """Runtime /docs and /capabilities read these paths; the Docker image must ship the same tree."""
+    assert DOC_CATALOG["architecture"] == Path("docs/architecture.md")
+    assert DOC_CATALOG["capabilities"] == Path("docs/capabilities.md")
     for doc_id, relative in DOC_CATALOG.items():
         path = (REPO_ROOT / relative).resolve()
         assert path.is_file(), f"{doc_id}: missing {relative} under {REPO_ROOT}"
@@ -151,6 +152,18 @@ def test_mermaid_with_image_url_becomes_figure() -> None:
     assert image["attrs"]["src"] == url
 
 
+def test_capabilities_telegraph_payload_stays_under_64kb() -> None:
+    markdown = (REPO_ROOT / "docs" / "capabilities.md").read_text(encoding="utf-8")
+    title, nodes = markdown_title_and_nodes(markdown)
+    payload = json.dumps(nodes, ensure_ascii=False).encode("utf-8")
+    assert title.startswith("Yuko capabilities")
+    assert payload
+    assert len(payload) < 64 * 1024
+    assert "/capabilities" in markdown
+    assert "tarot spread" in markdown
+    assert "розклади карти таро" in markdown.lower()
+
+
 def test_architecture_telegraph_payload_stays_under_64kb() -> None:
     markdown = (REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
     blocks = extract_mermaid_blocks(markdown)
@@ -271,3 +284,61 @@ async def test_publish_embeds_mermaid_diagram_images(
     assert figures[0]["children"][0]["attrs"]["src"] == url
     assert "flowchart TB" not in str(content)
     assert diagrams.seen
+
+
+@pytest.mark.asyncio
+async def test_publish_capabilities_uses_its_own_page(
+    monkeypatch: pytest.MonkeyPatch, settings: ConfigLoader, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("TELEGRAPH_ACCESS_TOKEN", "configured-token")
+    monkeypatch.setenv("TELEGRAPH_DOCS_PATH", "Stable-Arch-Path")
+    monkeypatch.setenv("TELEGRAPH_CAPABILITIES_PATH", "Stable-Caps-Path")
+    configured = ConfigLoader.from_environment(_env_file=None)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text("# Arch\n\nArchitecture body.\n", encoding="utf-8")
+    (tmp_path / "docs" / "capabilities.md").write_text(
+        "# Yuko capabilities\n\nOpen with /capabilities.\n",
+        encoding="utf-8",
+    )
+    client = FakeTelegraph()
+    docs = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams()
+    )
+
+    architecture = await docs.publish("architecture")
+    capabilities = await docs.publish("capabilities")
+
+    assert architecture.mode == "edit"
+    assert architecture.path == "Stable-Arch-Path"
+    assert capabilities.mode == "edit"
+    assert capabilities.path == "Stable-Caps-Path"
+    assert capabilities.doc_id == "capabilities"
+    assert [item["path"] for item in client.edited] == ["Stable-Arch-Path", "Stable-Caps-Path"]
+    assert "Architecture body" in str(client.edited[0]["content"])
+    assert "Open with /capabilities" in str(client.edited[1]["content"])
+    assert client.accounts == 0
+
+
+@pytest.mark.asyncio
+async def test_publish_capabilities_does_not_reuse_architecture_path(
+    monkeypatch: pytest.MonkeyPatch, settings: ConfigLoader, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("TELEGRAPH_ACCESS_TOKEN", "configured-token")
+    monkeypatch.setenv("TELEGRAPH_DOCS_PATH", "Stable-Arch-Path")
+    configured = ConfigLoader.from_environment(_env_file=None)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text("# Arch\n\nArchitecture body.\n", encoding="utf-8")
+    (tmp_path / "docs" / "capabilities.md").write_text(
+        "# Yuko capabilities\n\nLive list.\n",
+        encoding="utf-8",
+    )
+    client = FakeTelegraph()
+    docs = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams()
+    )
+
+    result = await docs.publish("capabilities")
+    assert result.mode == "create"
+    assert result.path != "Stable-Arch-Path"
+    assert client.edited == []
+    assert "Live list" in str(client.created[0]["content"])

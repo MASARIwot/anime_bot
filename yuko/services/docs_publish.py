@@ -1,9 +1,10 @@
 """Public /docs: publish in-repo Markdown to Telegraph.
 
 Always reads the current file from disk on each call so a deploy that updates
-``docs/architecture.md`` is reflected immediately. Prefers ``editPage`` when an
-access token and page path are known (stable telegra.ph URL); otherwise creates
-a page (and remembers path/token in-process for later edits).
+``docs/architecture.md`` or ``docs/capabilities.md`` is reflected immediately.
+Prefers ``editPage`` when an access token and page path are known (stable
+telegra.ph URL); otherwise creates a page (and remembers path/token in-process
+for later edits).
 """
 
 from __future__ import annotations
@@ -30,9 +31,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_AUTHOR = "Yuko"
 DEFAULT_SHORT_NAME = "YukoDocs"
 
-# Operator catalog: id → relative path under the repo root.
+# Public catalog: id → relative path under the repo root.
 DOC_CATALOG: dict[str, Path] = {
     "architecture": Path("docs/architecture.md"),
+    "capabilities": Path("docs/capabilities.md"),
 }
 
 
@@ -46,7 +48,7 @@ class DocsPublishResult:
 
 
 class DocsPublishService:
-    """Public /docs: any chat, any user. Telegraph publish of ``docs/architecture.md``."""
+    """Public /docs and /capabilities: any chat, any user. Telegraph publish of catalog Markdown."""
 
     def __init__(
         self,
@@ -70,6 +72,9 @@ class DocsPublishService:
         configured_path = (config.telegraph_docs_path or "").strip()
         if configured_path:
             self._paths["architecture"] = configured_path
+        capabilities_path = (config.telegraph_capabilities_path or "").strip()
+        if capabilities_path:
+            self._paths["capabilities"] = capabilities_path
 
     def resolve_path(self, doc_id: str = "architecture") -> Path:
         relative = DOC_CATALOG.get(doc_id)

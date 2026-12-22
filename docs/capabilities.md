@@ -1,14 +1,14 @@
 # Yuko capabilities (code on `main`)
 
-Living list of what Yuko can do today. Prefer this file over `/help` when they disagree. Module boundaries live in [`architecture.md`](architecture.md). Update this file in the same change that adds, removes, or changes user-visible behavior.
+Living list of what Yuko can do today. Prefer this file over `/help` when they disagree. Module boundaries live in `docs/architecture.md`. Update this file in the same change that adds, removes, or changes user-visible behavior.
 
-`/docs` publishes [`architecture.md`](architecture.md) to Telegraph. This file is the capabilities list in git.
+Open this page in any Telegram chat with `/capabilities`. Yuko publishes this file through the same Telegraph path as `/docs` and replies with the page URL. `/docs` publishes the architecture page.
 
 ## Who she is
 
 Yuko is a multi-chat anime café Telegram bot. She speaks Ukrainian and English. Live traffic is mostly Ukrainian; slash commands in groups default to Ukrainian unless the user saved English.
 
-She answers every private message. In groups she answers when someone names her, @mentions her, replies to her, asks a directed café question (recommend a drink, search, news, poll, named catalog menu), or clearly flirts with her. Ordinary unnamed chatter stays quiet.
+She answers every private message. In groups she answers when someone names her, @mentions her, replies to her, asks a directed café question (recommend a drink, search, news, poll, named catalog menu, tarot spread), or clearly flirts with her. Ordinary unnamed chatter stays quiet.
 
 Group tone is short café chat, PG-17. Private chats can be freer when the user steers that way. She may attach a sticker when the mood fits.
 
@@ -34,7 +34,13 @@ Live sets today:
 
 - Primarchs — «меню примархів» / Primarch menu
 - Genshin characters — «меню genshin» / «меню персонажів геншин»
-- Tarot Major Arcana — «Зроби меню карток таро» / «меню таро». Opens a card pick grid from the in-process Rider–Waite deck.
+- Tarot Major Arcana — «Зроби меню карток таро» / «меню таро». Opens a card pick grid from the Rider–Waite deck.
+
+## Tarot spreads
+
+«Розклади карти таро» / «tarot spread» deals cards from the full 78-card 1909 Rider–Waite–Smith deck. In groups this works without her name. The default deal is three cards (Минуле / Зараз / Далі). «одна карта» deals one.
+
+The deal is seeded from the replied-to message when the ask is a reply, otherwise from the asking message, so the same seed deals the same cards and orientations. Each photo caption names the card and gives a one-line meaning. A short closing line reads the spread. Group copy stays brief.
 
 ## Lookups
 
@@ -55,7 +61,7 @@ Ask in plain language. A photo or poster ask attaches catalog or anime art when 
 
 ## Polls and button menus
 
-«зроби опитування» drafts a question and 2–6 options, then **Надіслати** / **Виправити** / **Скасувати**. «меню з кнопочками» uses the same draft. Named catalog menus stay on catalog browse. The native poll goes out after confirm, unless the ask already gave the exact question and options.
+«зроби опитування» drafts a question and 2–6 options, then **Надіслати** / **Виправити** / **Скасувати**. «меню з кнопочками» uses the same draft. Named catalog menus and tarot spreads stay on their own paths. The native poll goes out after confirm, unless the ask already gave the exact question and options.
 
 ## Memory, settings, privacy
 
@@ -94,6 +100,7 @@ Ask her to watch, follow, or periodically check a subject. She clarifies an uncl
 | `/report` | Report a message (reply) |
 | `/moderate` | Send a member's message to Support (reply) |
 | `/docs` | Architecture page on Telegraph (any chat) |
+| `/capabilities` | This capabilities page on Telegraph (any chat) |
 | `/stats` | Operator metrics. `ADMIN_IDS` in `MAINTENANCE_CHAT_ID` only |
 | `/menu_add` `/menu_remove` `/menu_price` `/menu_show_admin` | Café menu edits. `ADMIN_IDS` only |
 

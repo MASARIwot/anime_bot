@@ -199,6 +199,7 @@ anime_bot/
 | `/privacy` | Privacy policy |
 | `/report` | Report a message for moderation |
 | `/docs` | Publish architecture docs to Telegraph (any chat) |
+| `/capabilities` | Publish what Yuko can do to Telegraph (any chat) |
 
 Admin menu CRUD (`/menu_add`, `/menu_remove`, `/menu_price`, …) is limited to `ADMIN_IDS`. Operator `/stats` is limited to `ADMIN_IDS` inside `MAINTENANCE_CHAT_ID`.
 
@@ -207,7 +208,7 @@ Admin menu CRUD (`/menu_add`, `/menu_remove`, `/menu_price`, …) is limited to 
 ## Deeper docs
 
 - [`docs/architecture.md`](docs/architecture.md) — rewrite intent, stack defaults, module boundaries. `/docs` publishes this file to Telegraph from any chat; Mermaid fences become Instant View images.
-- [`docs/capabilities.md`](docs/capabilities.md) — what Yuko can do today: commands, menus, lookups, moderation, memory, café, tarot menu.
+- [`docs/capabilities.md`](docs/capabilities.md) — what Yuko can do today: commands, menus, lookups, moderation, memory, café, tarot menu and spreads. `/capabilities` publishes this file to Telegraph from any chat.
 - [`AGENTS.md`](AGENTS.md) — short pointer for coding agents
 - `.env.example` — full env template with comments
 - `yuko/settings.py` — validated settings and `ConfigLoader`

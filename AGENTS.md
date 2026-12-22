@@ -2,7 +2,7 @@
 
 Read **[`docs/architecture.md`](docs/architecture.md)** for product intent, stack defaults, and module boundaries (accurate to code on `main`).
 
-Read **[`docs/capabilities.md`](docs/capabilities.md)** for what Yuko can do today (accurate to code on `main`).
+Read **[`docs/capabilities.md`](docs/capabilities.md)** for what Yuko can do today (accurate to code on `main`). `/capabilities` publishes that file to Telegraph in any chat, the same way `/docs` publishes architecture.
 
 When you change a **boundary** (new layer dependency, new injected collaborator in `app.build_runtime`, new browse/metrics module), update `docs/architecture.md` in the same PR.
 
