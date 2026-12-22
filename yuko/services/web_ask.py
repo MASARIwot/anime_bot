@@ -30,7 +30,12 @@ _CURRENT_INFO_RE = re.compile(
     r"нов\w*\s+відкритт|"
     r"recent\s+discover|"
     r"latest\s+discover|"
-    r"що\s+нового\s+дізнал"
+    r"що\s+нового\s+дізнал|"
+    r"steam\s*awards|стім\s*awards|стим\s*awards|"
+    r"нагороди?\s+(?:steam|стім|стим)|"
+    r"(?:steam|стім|стим)\s+нагород|"
+    r"голосуван\w*.{0,24}(?:steam|стім|стим|awards)|"
+    r"(?:steam|стім|стим|awards).{0,24}голосуван"
     r")",
     re.IGNORECASE,
 )

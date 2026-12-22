@@ -51,6 +51,12 @@ def test_live_short_question_is_brief_and_control_stays_open() -> None:
     assert POLICY.classify("Юко, що таке реєстр рахунків?") is ReplyLength.OPEN
     assert POLICY.classify("Юко, погугли реєстр рахунків") is ReplyLength.OPEN
     assert POLICY.classify("Юко, новини") is ReplyLength.OPEN
+    assert POLICY.classify("говіркою", chat_type="supergroup") is ReplyLength.BRIEF
+    assert POLICY.classify("Юко, як там вечір?", chat_type="supergroup") is ReplyLength.BRIEF
+    assert POLICY.classify("Юко, хто виграв Steam Awards?", chat_type="group") is ReplyLength.BRIEF
+    assert POLICY.classify(CONTROL_ASK, chat_type="supergroup") is ReplyLength.OPEN
+    assert POLICY.is_short_reaction("Юко чого так")
+    assert not POLICY.is_short_reaction("Юко, хто виграв Steam Awards?")
 
 
 def test_brief_fit_keeps_the_fact_and_drops_the_lecture() -> None:
@@ -65,6 +71,17 @@ def test_brief_fit_keeps_the_fact_and_drops_the_lecture() -> None:
     assert kept == FULLER_ANSWER
     already_short = POLICY.fit(BRIEF_TAKE, ask=LIVE_ASK, length=ReplyLength.BRIEF)
     assert already_short == BRIEF_TAKE
+    apology_wall = (
+        "А, говіркою — це говірка, не гірка кава. "
+        "Вибач, будь ласка, я знову помилилась. "
+        "Обіцяю більше не вигадувати новини Steam і говорити коротше. "
+        "Можемо ще поговорити про аніме, якщо хочеш."
+    )
+    corrected = POLICY.fit(apology_wall, ask="говіркою", length=ReplyLength.BRIEF)
+    assert "говіркою" in corrected.lower() or "говірка" in corrected.lower()
+    assert "обіцяю" not in corrected.lower()
+    assert "аніме" not in corrected.lower()
+    assert corrected.count(".") + corrected.count("!") + corrected.count("?") <= 2
 
 
 @pytest.mark.asyncio
@@ -95,6 +112,8 @@ async def test_group_persona_asks_for_a_brief_take_on_a_short_question(sessions)
     )
     assert "fuller answer is fine" in fuller.lower()
     assert "brief take in one or two" not in fuller.lower()
+    assert "light joke or light flirt" in brief.lower()
+    assert "do not invent news" in brief.lower()
 
 
 @pytest.mark.asyncio
@@ -159,3 +178,53 @@ async def test_real_request_still_gets_the_fuller_answer(sessions) -> None:
     assert "fuller answer is fine" in fake.last_system.lower()
     assert "brief take in one or two" not in fake.last_system.lower()
     assert "reply_length" not in result.steps
+
+
+GROUP_WALL = (
+    "Ну, вечір у кафе спокійний, можна трохи пофліртувати з постійними гостями. "
+    "Кава вже майже закінчилась, але я все одно тримаю стійку. "
+    "Вибач, що так довго думала над відповіддю. "
+    "Обіцяю наступного разу писати коротше і не розтягувати розмову. "
+    "Якщо хочеш, можемо ще поговорити про аніме і Steam."
+)
+
+
+@pytest.mark.asyncio
+async def test_ordinary_group_chat_stays_short(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    reply = FakeReply(ReplyDraft(text=GROUP_WALL, language="uk"))
+    turns, fake, _intent, _vibe = await build_turns(sessions, reply=reply)
+    result = await turns.handle(turn(text="Юко, як там вечір?", display_name="Оля"))
+    assert result.kind == "reply"
+    delivered = result.messages[0].text
+    assert "вечір" in delivered.lower() or "кафе" in delivered.lower()
+    assert "обіцяю" not in delivered.lower()
+    assert "аніме" not in delivered.lower()
+    assert delivered.count(".") <= 2
+    assert len(delivered) < len(GROUP_WALL)
+    assert "brief take" in fake.last_system.lower()
+    assert "reply_length" in result.steps
+
+
+MISREAD_WALL = (
+    "Гоіркою? Це ж гірка кава, зараз наллю еспресо без цукру. "
+    "Вибач, я неправильно прочитала слово. "
+    "Обіцяю більше не вигадувати Steam Awards і писати як людина, а не як довідник."
+)
+
+
+@pytest.mark.asyncio
+async def test_misread_word_is_corrected_without_a_second_speech(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    reply = FakeReply(ReplyDraft(text=MISREAD_WALL, language="uk"))
+    turns, _fake, _intent, _vibe = await build_turns(sessions, reply=reply)
+    result = await turns.handle(turn(text="Юко, говіркою", display_name="Оля"))
+    assert result.kind == "reply"
+    delivered = result.messages[0].text
+    assert "обіцяю" not in delivered.lower()
+    assert "вибач" not in delivered.lower()
+    assert delivered.count(".") <= 2
+    assert len(delivered) < len(MISREAD_WALL)
+    assert "reply_length" in result.steps
