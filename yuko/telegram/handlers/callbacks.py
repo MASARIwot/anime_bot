@@ -16,7 +16,11 @@ from yuko.services.catalog_browse_busy import CatalogBrowseBusyHold
 from yuko.services.reports import ReportService
 from yuko.telegram.context import BotIdentity, thread_id_of
 from yuko.telegram.handlers.staff import apply_staff_callback
-from yuko.telegram.presenters.callback_delivery import deliver_media, edit_or_replace_text
+from yuko.telegram.presenters.callback_delivery import (
+    deliver_media,
+    deliver_reply,
+    edit_or_replace_text,
+)
 from yuko.telegram.presenters.escaping import prepared_text
 from yuko.telegram.presenters.keyboards import force_reply_for, markup_for
 from yuko.telegram.presenters.send import stored_message_id, try_ephemeral
@@ -213,6 +217,11 @@ async def handle_callback(
                 thread_id=thread_id_of(query.message) or None,
                 images=image_cache,
             )
+        if outcome.reply is not None:
+            if query.message is not None:
+                await deliver_reply(query.message, outcome.reply)
+            elif outcome.reply.settle is not None:
+                await outcome.reply.settle(None)
         if image_cache is not None and outcome.prefetch_urls:
             asyncio.create_task(
                 _prefetch_catalog_images(image_cache, outcome.prefetch_urls),

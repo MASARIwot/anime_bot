@@ -19,6 +19,8 @@ from yuko.agents.reply import PydanticReplyAgent
 from yuko.agents.sensitivity import PydanticSensitivityAgent
 from yuko.agents.translate import PydanticTranslateAgent
 from yuko.agents.summarize import PydanticSummarizer
+from yuko.agents.tarot_analysis import PydanticTarotAnalysisAgent
+from yuko.data.tarot import TarotDeck
 from yuko.agents.vibe import PydanticVibeAgent
 from yuko.integrations.anilist import AniListClient
 from yuko.integrations.anime import AnimeLookup
@@ -79,6 +81,7 @@ from yuko.services.privacy import PrivacyService
 from yuko.services.recall import RecallService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
 from yuko.services.tarot import TarotSpreadService
+from yuko.services.tarot_analysis import TarotAnalysisGuard, TarotAnalysisService
 from yuko.services.turn import TurnService
 from yuko.settings import ConfigLoader
 from yuko.telegram.context import BotIdentity
@@ -262,7 +265,23 @@ async def build_runtime(
         triage=PydanticTriageAgent(models),
         privacy=privacy,
     )
-    tarot_spread = TarotSpreadService(pending=pending)
+    # «Аналіз Юко» exists only with a reply model; dealing itself never calls one.
+    analysis_enabled = bool(config.chat_model)
+    tarot_deck = TarotDeck()
+    tarot_spread = TarotSpreadService(
+        pending=pending, deck=tarot_deck, analysis_enabled=analysis_enabled
+    )
+    tarot_analysis = (
+        TarotAnalysisService(
+            PydanticTarotAnalysisAgent(models),
+            spreads=tarot_spread,
+            pending=pending,
+            messages=messages_repo,
+            guard=TarotAnalysisGuard(tarot_deck.cards()),
+        )
+        if analysis_enabled
+        else None
+    )
     turns = TurnService(
         messages=messages_repo,
         users=users,
@@ -318,6 +337,7 @@ async def build_runtime(
         watch=watch_service,
         polls=poll_service,
         tarot_spread=tarot_spread,
+        tarot_analysis=tarot_analysis,
     )
     summary_service = SummaryService(
         messages_repo,

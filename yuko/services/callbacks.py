@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from yuko.domain.tarot import TAROT_ANALYSIS_VERB, TAROT_SPREAD_KIND
 from yuko.domain.view import CallbackOutcome
 from yuko.i18n import catalog
 from yuko.repositories.pending_actions import PendingActionRepository
@@ -21,6 +22,7 @@ from yuko.services.catalog_browse_busy import (
 from yuko.services.picker import AnimePickerService
 from yuko.services.privacy import PrivacyService
 from yuko.services.steam_news import SteamNewsPickerService
+from yuko.services.tarot_analysis import TarotAnalysisService
 
 
 def parse_callback(data: str | None) -> tuple[str, str] | None:
@@ -57,6 +59,7 @@ class CallbackService:
         watch: object | None = None,
         polls: object | None = None,
         tarot_spread: object | None = None,
+        tarot_analysis: TarotAnalysisService | None = None,
     ) -> None:
         self._pending = pending
         self._memory = memory
@@ -70,6 +73,7 @@ class CallbackService:
         self._watch = watch
         self._polls = polls
         self._tarot_spread = tarot_spread
+        self._tarot_analysis = tarot_analysis
 
     async def begin_catalog_callback(
         self,
@@ -299,10 +303,19 @@ class CallbackService:
             payload = dict(action.payload)
             payload["language"] = browse_language
             return await self._catalog_browse.open(payload, where_chat, where_thread)
-        if action.kind == "tarot_spread" and self._tarot_spread is not None:
+        if action.kind == TAROT_SPREAD_KIND and self._tarot_spread is not None:
             spread_language = str(action.payload.get("language") or language)
             if spread_language not in {"uk", "en"}:
                 spread_language = language
+            if verb == TAROT_ANALYSIS_VERB:
+                if self._tarot_analysis is None:
+                    return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
+                return await self._tarot_analysis.analyze(
+                    action,
+                    language=spread_language,
+                    actor_id=actor_id,
+                    message_id=message_id,
+                )
             return await self._tarot_spread.flip(
                 action.payload,
                 verb,

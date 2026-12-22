@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import secrets
 from datetime import datetime
 from typing import Any, Protocol
@@ -38,6 +39,8 @@ class PendingActionRepository(Protocol):
     ) -> PendingAction | None: ...
 
     async def set_prompt_message_id(self, action_id: str, prompt_message_id: int) -> None: ...
+
+    async def merge_payload(self, action_id: str, patch: dict[str, Any]) -> None: ...
 
     async def list_open_for_owner(self, owner_user_id: int, kind: str | None = None) -> list[PendingAction]: ...
 
@@ -207,6 +210,18 @@ class PostgresPendingActionRepository(SessionOwner):
             await session.execute(
                 text("UPDATE pending_actions SET prompt_message_id = :prompt WHERE id = :id"),
                 {"id": action_id, "prompt": prompt_message_id},
+            )
+
+    async def merge_payload(self, action_id: str, patch: dict[str, Any]) -> None:
+        """Add or replace top-level payload keys in one statement; other keys stay."""
+        async with self.session_scope() as session:
+            await session.execute(
+                text(
+                    "UPDATE pending_actions "
+                    "SET payload = COALESCE(payload, '{}'::jsonb) || CAST(:patch AS jsonb) "
+                    "WHERE id = :id"
+                ),
+                {"id": action_id, "patch": json.dumps(patch)},
             )
 
     async def list_open_for_owner(self, owner_user_id: int, kind: str | None = None) -> list[PendingAction]:

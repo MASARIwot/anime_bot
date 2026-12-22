@@ -102,6 +102,9 @@ from yuko.services.stickers import StickerCatalog
 logger = logging.getLogger(__name__)
 _REPLY_LENGTH = ReplyLengthPolicy()
 _NEWS_CLAIM = NewsClaimPolicy()
+REPLY_SNIPPET_MAX_CHARS = 200
+# A whole three-card spread with question and answer fits well under this.
+REPLY_CONTEXT_MAX_CHARS = 2000
 
 VISION_HINTS = (
     "що на фото",
@@ -1496,12 +1499,19 @@ class TurnService:
         message_id: int,
         user_id: int,
         snippet: str,
+        reply_context: str = "",
     ) -> None:
+        """Keep what a reply to this message should see: the full context, or the first lines."""
+        stored = (
+            reply_context[:REPLY_CONTEXT_MAX_CHARS]
+            if reply_context.strip()
+            else snippet[:REPLY_SNIPPET_MAX_CHARS]
+        )
         await self._messages.add_bot_message(
             chat_id=chat_id,
             message_id=message_id,
             user_id=user_id,
-            snippet=snippet[:200],
+            snippet=stored,
         )
 
     async def _embed_one(self, text: str) -> list[float] | None:
