@@ -5,8 +5,9 @@ Living map for humans and coding agents. Prefer this file over older planning no
 ## Product intent
 
 - **Yuko** is a multi-chat anime café Telegram bot (Ukrainian + English).
-- Milder persona in groups, freer in DMs; public tone roughly PG-13 unless the user steers it.
+- Milder persona in groups, freer in DMs. Group tone is PG-17 (bolder than PG-13, not explicit). DMs may use unrestricted adult tone when the user steers; group replies stay on the group rail.
 - Café voice stays light and funny (sometimes flirty); public auto-moderation is rare — hard line for spam/abuse/bots only.
+- In groups, a flirt or personal come-on that is clearly addressed to Yuko (second-person or a direct address such as «ти» / «любчику») opens the reply gate even without her name or @. The unnamed path answers from a rotating PG-17 café pool (`services/cafe_flirt.py`), not a new model call. Ambient chat, third-person gossip, and a bare «привіт» stay silent. Name, mention, reply-to-bot, and catalog-menu gates are unchanged.
 - Hard auto-nudges stay one short café line (UA-first pool, light recent-chat flavor, optional shy / warn-light / clown sticker); 30-minute per-user cooldown still applies.
 - Durable state is **chat-scoped** (personal state is chat + user).
 - Postgres is the production store for the rewrite. The legacy SQLite bot (`main.py`) remains until cutover.

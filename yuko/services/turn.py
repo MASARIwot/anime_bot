@@ -39,6 +39,7 @@ from yuko.repositories.messages import MessageRepository
 from yuko.repositories.moderation import ModerationRepository
 from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.repositories.users import UserRepository
+from yuko.services.cafe_flirt import pick_cafe_flirt_reply
 from yuko.services.entity_lookup import (
     EntityLookupChain,
     _BOT_NOISE,
@@ -562,6 +563,9 @@ class TurnService:
         early = await self.gate(state)
         if early is not None:
             return early
+        early = await self.cafe_flirt(state)
+        if early is not None:
+            return early
         await self._note_capability_ask(state)
         await self.recall(state)
         await self.classify_vibe(state)
@@ -784,6 +788,29 @@ class TurnService:
         if not decision.should_reply:
             return self._result(state, "silence")
         return None
+
+    async def cafe_flirt(self, state: _TurnState) -> TurnResult | None:
+        """Unnamed group flirt: canned PG-17 pool, no reply-model call.
+
+        Named, mentioned, and reply-to-bot flirts stay on the ordinary directed
+        path. DMs never enter this pool — private turns keep reason ``private``.
+        """
+        if state.gate_reason != "flirt":
+            return None
+        if state.request.chat_type not in {"group", "supergroup"}:
+            return None
+        state.steps.append("cafe_flirt")
+        seed = (
+            f"{state.request.user_id}|"
+            f"{state.request.telegram_message_id}|"
+            f"{state.text}"
+        )
+        state.draft = ReplyDraft(
+            text=pick_cafe_flirt_reply(state.language, seed=seed),
+            language=state.language,
+        )
+        await self.persist(state)
+        return self.present(state)
 
     async def recall(self, state: _TurnState) -> None:
         state.steps.append("recall")
