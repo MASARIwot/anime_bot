@@ -1,22 +1,28 @@
-# Manual deploy of the Yuko rewrite stack to the OVH *test* VPS.
+# Deploy the Yuko rewrite stack to the OVH *test* VPS.
 #
-# Safety gates (no silent production deploy):
-#   1. workflow_dispatch only — never on push/PR.
-#   2. Repository variable ENABLE_OVH_DEPLOY must equal "true"
+# Triggers:
+#   1. Automatic: after Docker Publish succeeds for a push to main.
+#      That workflow already runs pytest, then pushes
+#      oleksandrtretiak/anime-bot with :latest and a short SHA tag.
+#      This deploy waits until the SHA tag exists, then pulls that tag
+#      (not :latest) so the VPS cannot race an unpublished image.
+#   2. Manual: workflow_dispatch with confirm_target=ovh-test.
+#
+# Safety gates (OVH test only; DigitalOcean production is out of scope):
+#   1. Repository variable ENABLE_OVH_DEPLOY must equal "true"
 #      (Settings → Secrets and variables → Actions → Variables).
-#   3. GitHub Environment "ovh-test" — add required reviewers / wait timer
+#   2. GitHub Environment "ovh-test" — add required reviewers / wait timer
 #      in Settings → Environments before first real use.
-#   4. Dispatch input confirm_target must be exactly "ovh-test".
+#   3. Manual dispatch input confirm_target must be exactly "ovh-test".
 #
 # Target today: OVH VPS test bot at /home/ubuntu/anime_bot (docker compose).
-# DigitalOcean production is out of scope for this workflow.
 #
-# Deploy model: pull the published Docker Hub image and recreate the compose
-# service. The VPS keeps its own .env (never written by CI). A private-repo
-# git clone is not required for routine deploys; optionally sync
-# docker-compose.yml from this ref over SCP.
+# Deploy model: pull the published Docker Hub image for this commit and
+# recreate compose service yuko. The VPS keeps its own .env (never written
+# by CI). A private-repo git clone is not required; optionally sync
+# docker-compose.yml from the deployed SHA over SCP.
 #
-# Required secrets (prefer Environment "ovh-test" secrets):
+# Required secrets (repository or Environment "ovh-test"):
 #   OVH_SSH_HOST          — VPS hostname or IPv4
 #   OVH_SSH_USER          — SSH user (ubuntu)
 #   OVH_SSH_KEY           — deploy private key (ed25519/RSA), no passphrase preferred
@@ -39,27 +45,85 @@ on:
         description: 'Type "ovh-test" to confirm (guards misclicks)'
         required: true
         type: string
+  workflow_run:
+    workflows: ["Docker Publish"]
+    types: [completed]
 
 concurrency:
   group: deploy-ovh-test
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   guard:
-    name: check feature flag
+    name: check trigger and feature flag
     runs-on: ubuntu-latest
     outputs:
       enabled: ${{ steps.flag.outputs.enabled }}
+      deploy_sha: ${{ steps.flag.outputs.deploy_sha }}
+      image_tag: ${{ steps.flag.outputs.image_tag }}
+      sync_compose: ${{ steps.flag.outputs.sync_compose }}
     steps:
-      - name: Confirm target and feature flag
+      - name: Confirm trigger, target, and feature flag
         id: flag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CONFIRM_TARGET: ${{ inputs.confirm_target }}
+          DISPATCH_SYNC_COMPOSE: ${{ inputs.sync_compose }}
+          DISPATCH_SHA: ${{ github.sha }}
+          PUBLISH_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          PUBLISH_EVENT: ${{ github.event.workflow_run.event }}
+          PUBLISH_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          PUBLISH_SHA: ${{ github.event.workflow_run.head_sha }}
+          ENABLE_OVH_DEPLOY: ${{ vars.ENABLE_OVH_DEPLOY }}
         run: |
           set -euo pipefail
-          if [ "${{ inputs.confirm_target }}" != "ovh-test" ]; then
-            echo "Refusing deploy: confirm_target must be exactly ovh-test"
+
+          skip() {
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "$1"
+            exit 0
+          }
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$CONFIRM_TARGET" != "ovh-test" ]; then
+              echo "Refusing deploy: confirm_target must be exactly ovh-test"
+              exit 1
+            fi
+            deploy_sha="$DISPATCH_SHA"
+            if [ "$DISPATCH_SYNC_COMPOSE" = "true" ]; then
+              sync_compose=true
+            else
+              sync_compose=false
+            fi
+          elif [ "$EVENT_NAME" = "workflow_run" ]; then
+            if [ "$PUBLISH_CONCLUSION" != "success" ]; then
+              skip "Docker Publish conclusion is ${PUBLISH_CONCLUSION}; skip OVH deploy."
+            fi
+            if [ "$PUBLISH_EVENT" != "push" ] || [ "$PUBLISH_BRANCH" != "main" ]; then
+              skip "Docker Publish was not a push to main; skip OVH deploy."
+            fi
+            deploy_sha="$PUBLISH_SHA"
+            sync_compose=true
+          else
+            echo "Refusing deploy: unsupported event ${EVENT_NAME}"
             exit 1
           fi
-          if [ "${{ vars.ENABLE_OVH_DEPLOY }}" = "true" ]; then
+
+          if ! [[ "$deploy_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Refusing deploy: deploy SHA is not a full git commit id"
+            exit 1
+          fi
+
+          image_tag="${deploy_sha:0:7}"
+          echo "deploy_sha=${deploy_sha}" >> "$GITHUB_OUTPUT"
+          echo "image_tag=${image_tag}" >> "$GITHUB_OUTPUT"
+          echo "sync_compose=${sync_compose}" >> "$GITHUB_OUTPUT"
+          echo "Deploy SHA ${deploy_sha} (image tag ${image_tag})."
+
+          if [ "$ENABLE_OVH_DEPLOY" = "true" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
@@ -68,7 +132,7 @@ jobs:
           fi
 
   deploy:
-    name: pull image and restart compose
+    name: pull published image and restart compose
     needs: guard
     if: ${{ needs.guard.outputs.enabled == 'true' }}
     runs-on: ubuntu-latest
@@ -78,11 +142,34 @@ jobs:
 
     env:
       DEPLOY_PATH: ${{ vars.OVH_DEPLOY_PATH || '/home/ubuntu/anime_bot' }}
+      DEPLOY_SHA: ${{ needs.guard.outputs.deploy_sha }}
+      IMAGE_REPO: oleksandrtretiak/anime-bot
+      IMAGE_TAG: ${{ needs.guard.outputs.image_tag }}
 
     steps:
-      - name: Checkout (for optional compose sync)
-        if: ${{ inputs.sync_compose }}
+      - name: Checkout deployed SHA
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.guard.outputs.deploy_sha }}
+
+      - name: Wait for published SHA image
+        run: |
+          set -euo pipefail
+          if ! [[ "$IMAGE_TAG" =~ ^[0-9a-f]{7,40}$ ]]; then
+            echo "Refusing deploy: image tag is not a git SHA prefix"
+            exit 1
+          fi
+          url="https://hub.docker.com/v2/repositories/${IMAGE_REPO}/tags/${IMAGE_TAG}"
+          for attempt in $(seq 1 48); do
+            if curl -fsS "$url" >/dev/null; then
+              echo "Published image ${IMAGE_REPO}:${IMAGE_TAG} is available."
+              exit 0
+            fi
+            echo "Waiting for ${IMAGE_REPO}:${IMAGE_TAG} on Docker Hub (attempt ${attempt}/48)..."
+            sleep 15
+          done
+          echo "Timed out waiting for published image ${IMAGE_REPO}:${IMAGE_TAG}"
+          exit 1
 
       - name: Start ssh-agent
         uses: webfactory/ssh-agent@v0.9.0
@@ -102,7 +189,7 @@ jobs:
           test -s ~/.ssh/known_hosts
 
       - name: Sync docker-compose.yml
-        if: ${{ inputs.sync_compose }}
+        if: ${{ needs.guard.outputs.sync_compose == 'true' }}
         env:
           SSH_HOST: ${{ secrets.OVH_SSH_HOST }}
           SSH_USER: ${{ secrets.OVH_SSH_USER }}
@@ -112,19 +199,30 @@ jobs:
             docker-compose.yml \
             "${SSH_USER}@${SSH_HOST}:${DEPLOY_PATH}/docker-compose.yml"
 
-      - name: Pull image and recreate stack
+      - name: Pull SHA image and recreate yuko
         env:
           SSH_HOST: ${{ secrets.OVH_SSH_HOST }}
           SSH_USER: ${{ secrets.OVH_SSH_USER }}
         run: |
           set -euo pipefail
+          if ! [[ "$IMAGE_TAG" =~ ^[0-9a-f]{7,40}$ ]]; then
+            echo "Refusing deploy: image tag is not a git SHA prefix"
+            exit 1
+          fi
+          if ! [[ "$DEPLOY_PATH" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
+            echo "Refusing deploy: OVH_DEPLOY_PATH is not a simple absolute path"
+            exit 1
+          fi
           # Remote commands only. Do not print env files or secret values.
+          # Pull the commit SHA tag, retag as :latest for compose, then
+          # recreate only yuko. Leave postgres and the VPS .env untouched.
           ssh -o IdentitiesOnly=yes "${SSH_USER}@${SSH_HOST}" \
             "set -euo pipefail
              cd '${DEPLOY_PATH}'
              test -f docker-compose.yml
              test -f .env
-             docker compose pull yuko
-             docker compose up -d
+             docker pull '${IMAGE_REPO}:${IMAGE_TAG}'
+             docker tag '${IMAGE_REPO}:${IMAGE_TAG}' '${IMAGE_REPO}:latest'
+             docker compose up -d --no-build --force-recreate --no-deps yuko
              docker compose ps
              docker compose logs --tail=40 yuko"
