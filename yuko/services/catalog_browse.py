@@ -41,6 +41,19 @@ PICK_TTL = timedelta(days=7)
 GENSHIN_MENU_LIMIT = 12
 MENU_COLUMNS = 2
 
+
+def _adjacent_image_urls(cards: tuple[CatalogCard, ...], index: int) -> tuple[str, ...]:
+    """Next then previous card portraits for disk-cache warm after deliver."""
+    if len(cards) < 2:
+        return ()
+    current = cards[index % len(cards)].image_url
+    urls: list[str] = []
+    for offset in (1, -1):
+        url = cards[(index + offset) % len(cards)].image_url
+        if url and url != current and url not in urls:
+            urls.append(url)
+    return tuple(urls)
+
 # Sourced faction labels for UA café cards (Wahapedia English → café UA).
 _FACTION_UA: dict[str, str] = {
     "Space Marines": "Космодесант",
@@ -338,6 +351,7 @@ class CatalogBrowseService:
         # Caption lives on the photo; post carries the keyboard. REPLACE prefers
         # editMessageMedia / edit text; presenter falls back to delete+send.
         post = Screen(text=caption, rows=nav, html=True)
+        warm = _adjacent_image_urls(cards, index)
         if card.image_url:
             return CallbackOutcome(
                 post=post,
@@ -346,9 +360,10 @@ class CatalogBrowseService:
                 changed=True,
                 present=PresentMode.REPLACE,
                 cache_key=f"catalog-browse:{browse_set.set_id}:{card.key}",
+                prefetch_urls=warm,
             )
         # No portrait — replace the menu / prior text card in place.
-        return CallbackOutcome(edit=post, changed=True, present=PresentMode.REPLACE)
+        return CallbackOutcome(edit=post, changed=True, present=PresentMode.REPLACE, prefetch_urls=warm)
 
     async def _load_primarchs(self, *, language: str) -> CatalogBrowseSet | None:
         client = self._warhammer
