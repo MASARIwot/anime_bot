@@ -544,7 +544,9 @@ class TurnService:
         self._steam_news = steam_news
         self._steam_news_tool = steam_news_tool
         self._catalog_browse = catalog_browse
-        self._tarot_spread = tarot_spread if tarot_spread is not None else TarotSpreadService()
+        self._tarot_spread = (
+            tarot_spread if tarot_spread is not None else TarotSpreadService(pending=pending)
+        )
         self._ops = ops
         self._watch = watch
         self._reports = reports
@@ -908,24 +910,33 @@ class TurnService:
         ask = parse_tarot_spread_ask(state.text)
         if ask is None:
             return None
-        messages = self._tarot_spread.messages_for(
-            request, language=state.language, ask=ask
+        view = await self._tarot_spread.open_view(
+            request,
+            language=state.language,
+            ask=ask,
+            chat_id=state.request.chat_id,
+            thread_id=state.request.thread_id,
         )
-        if not messages:
+        if view is None:
             return None
+        messages = (view.message,)
         state.steps.append("tarot_spread")
         state.intent = "tarot_spread"
         self._clock.mark(state.request.chat_id)
-        summary = "\n".join(message.text for message in messages if message.text)
-        if summary:
+        if view.message.text:
             await self._messages.add(
                 chat_id=state.request.chat_id,
                 thread_id=state.request.thread_id,
                 user_id=state.request.user_id,
                 role="assistant",
-                content=plain_screen_text(summary),
+                content=plain_screen_text(view.message.text),
             )
-        return self._result(state, "reply", messages)
+        extra: dict[str, object] = {}
+        if view.screen is not None:
+            extra["screen"] = view.screen
+        if view.prompt is not None:
+            extra["tarot_prompt"] = view.prompt
+        return self._result(state, "reply", messages, **extra)
 
     async def catalog_browse(self, state: _TurnState) -> TurnResult | None:
         """Named catalog menu: parse the ask and open the set before recall or models.

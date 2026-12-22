@@ -98,6 +98,7 @@ class CallbackOutcome:
     post: Screen | None = None
     photo_url: str | None = None
     photo_file_id: str | None = None
+    photo_path: str | None = None
     photo_caption: str | None = None
     follow_up: str | None = None
     cache_key: str | None = None
@@ -110,3 +111,5 @@ class CallbackOutcome:
     notice_thread_id: int = 0
     # Warm disk cache for likely next media (e.g. catalog Далі) after deliver.
     prefetch_urls: tuple[str, ...] = ()
+    # Tarot pager: never send a replacement message if the edit fails.
+    edit_only: bool = False

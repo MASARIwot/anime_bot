@@ -18,13 +18,30 @@ _MENU_NOISE = re.compile(r"\b(?:меню|каталог|список|menu|list|b
 _SPREAD_CUE = re.compile(
     r"(?:"
     r"розклад\w*|розклади|розкласти|"
+    r"розкид\w*|розкинь|"
     r"витягн\w*|тягн\w*|"
     r"погада\w*|ворож\w*|"
     r"spread|reading|\bdeal\b|\bdraw\b"
     r")",
     re.IGNORECASE,
 )
-_TAROT_OR_CARDS = re.compile(r"(?:таро|tarot|карт\w*|cards?)", re.IGNORECASE)
+# «картинка» is a picture, not a card.
+_TAROT_OR_CARDS = re.compile(r"(?:таро|tarot|карт(?!ин)\w*|cards?)", re.IGNORECASE)
+_TAROT_WORD = re.compile(r"(?:таро|tarot)", re.IGNORECASE)
+# Short asks that only make sense as a deal when tarot is named.
+_TAROT_REQUEST = re.compile(
+    r"(?:"
+    r"\b(?:кинь|кидай|кинути|зроби|зробиш|давай|дай|хочу|глянь|подивись)\b|"
+    r"\bна\s+(?:сьогодні|завтра|день|тиждень|місяць|рік|ніч)\b|"
+    r"\b(?:for\s+today|do\s+(?:a\s+)?tarot|pull)\b"
+    r")",
+    re.IGNORECASE,
+)
+_TAROT_LORE = re.compile(
+    r"(?:історі\w*|що\s+таке|чому|звідки|як\s+працю\w*|значенн\w*|означа\w*|"
+    r"\bhistory\b|what\s+is|\bwhy\b|\bmeaning\b)",
+    re.IGNORECASE,
+)
 _ONE_CARD = re.compile(
     r"(?:"
     r"одн\w*\s+карт\w*|"
@@ -38,6 +55,15 @@ _ONE_CARD = re.compile(
 
 THREE_CARD_COUNT = 3
 ONE_CARD_COUNT = 1
+
+# Used by the summary builder (spreads are hash-seeded, not model-written).
+SPREAD_READING_GUIDANCE = (
+    "Read Past / Now / Next together. Name the tension and the next step. "
+    "Do not repeat each card gloss. Keep Ukrainian. Keep it short."
+)
+
+SPREAD_TTL_DAYS = 7
+TAROT_SPREAD_KIND = "tarot_spread"
 
 # Bare /taro or /taro@username, with optional trailing args.
 _TARO_COMMAND = re.compile(r"^/taro(?:@[A-Za-z0-9_]+)?(?:\s|$)", re.IGNORECASE)
@@ -55,6 +81,13 @@ class DealtCard:
     reversed: bool
 
 
+@dataclass(frozen=True, slots=True)
+class TarotSpreadPrompt:
+    """Buttons bound to one dealt spread message."""
+
+    action_id: str
+
+
 def _clean_ask(text: str) -> str:
     cleaned = _BOT_NOISE.sub(" ", text or "")
     return " ".join(cleaned.split()).strip()
@@ -70,7 +103,13 @@ def parse_tarot_spread_ask(text: str) -> TarotSpreadAsk | None:
         return None
     if _POLL_NOISE.search(cleaned) or _MENU_NOISE.search(cleaned):
         return None
-    if not _SPREAD_CUE.search(cleaned) or not _TAROT_OR_CARDS.search(cleaned):
+    spread = _SPREAD_CUE.search(cleaned) and _TAROT_OR_CARDS.search(cleaned)
+    named = (
+        _TAROT_WORD.search(cleaned)
+        and _TAROT_REQUEST.search(cleaned)
+        and not _TAROT_LORE.search(cleaned)
+    )
+    if not spread and not named:
         return None
     count = ONE_CARD_COUNT if _ONE_CARD.search(cleaned) else THREE_CARD_COUNT
     return TarotSpreadAsk(count=count, raw_text=cleaned)

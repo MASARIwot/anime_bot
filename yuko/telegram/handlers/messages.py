@@ -75,6 +75,7 @@ async def handle_message(
     reports: ReportService | None = None,
     watch=None,
     polls=None,
+    tarot_spread=None,
     ops_service: OpsService | None = None,
     config: ConfigLoader | None = None,
 ) -> None:
@@ -160,6 +161,7 @@ async def handle_message(
         bot_username=bot_identity.username,
         watch=watch,
         polls=polls,
+        tarot=tarot_spread,
     )
 
 

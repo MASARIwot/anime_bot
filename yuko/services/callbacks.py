@@ -56,6 +56,7 @@ class CallbackService:
         catalog_busy: CatalogBrowseBusyLock | None = None,
         watch: object | None = None,
         polls: object | None = None,
+        tarot_spread: object | None = None,
     ) -> None:
         self._pending = pending
         self._memory = memory
@@ -68,6 +69,7 @@ class CallbackService:
         self._catalog_busy = catalog_busy
         self._watch = watch
         self._polls = polls
+        self._tarot_spread = tarot_spread
 
     async def begin_catalog_callback(
         self,
@@ -139,6 +141,7 @@ class CallbackService:
         language_code: str | None = None,
         chat_id: int | None = None,
         thread_id: int = 0,
+        message_id: int | None = None,
     ) -> CallbackOutcome:
         parsed = parse_callback(data)
         if parsed is None:
@@ -159,6 +162,7 @@ class CallbackService:
                     "steam_pick",
                     "steam_news_action",
                     "catalog_browse",
+                    "tarot_spread",
                     "poll_send",
                     "poll_fix",
                     "poll_cancel",
@@ -181,7 +185,9 @@ class CallbackService:
             return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
 
         if action.owner_user_id is None:
-            return await self._public(action, verb, actor_id, language, chat_id, thread_id)
+            return await self._public(
+                action, verb, actor_id, language, chat_id, thread_id, message_id
+            )
 
         consumed = await self._pending.consume_if_owner(token, actor_id)
         if consumed is None:
@@ -248,6 +254,7 @@ class CallbackService:
         language: str,
         chat_id: int | None,
         thread_id: int,
+        message_id: int | None = None,
     ) -> CallbackOutcome:
         strings = catalog(language)
         where_chat = chat_id if chat_id is not None else action.chat_id
@@ -292,6 +299,18 @@ class CallbackService:
             payload = dict(action.payload)
             payload["language"] = browse_language
             return await self._catalog_browse.open(payload, where_chat, where_thread)
+        if action.kind == "tarot_spread" and self._tarot_spread is not None:
+            spread_language = str(action.payload.get("language") or language)
+            if spread_language not in {"uk", "en"}:
+                spread_language = language
+            return await self._tarot_spread.flip(
+                action.payload,
+                verb,
+                action_id=action.id,
+                language=spread_language,
+                message_id=message_id,
+                prompt_message_id=action.prompt_message_id,
+            )
         return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
 
     async def _settings(self, payload: dict, actor_id: int, language: str, verb: str) -> CallbackOutcome:

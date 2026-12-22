@@ -470,6 +470,7 @@ async def send_turn_result(
     bot_username: str = "",
     watch=None,
     polls=None,
+    tarot=None,
 ) -> None:
     if result.poll_prompt is not None:
         await send_poll_prompt(
@@ -548,7 +549,7 @@ async def send_turn_result(
             reply_kwargs = dict(send_kwargs)
             if result.screen is not None:
                 reply_kwargs["reply_markup"] = markup_for(result.screen, bot_username=bot_username)
-            if private and len(outgoing.text) >= DRAFT_MIN_CHARS:
+            if private and len(outgoing.text) >= DRAFT_MIN_CHARS and not outgoing.photo_path:
                 await show_draft(
                     bot,
                     message.chat.id,
@@ -591,6 +592,8 @@ async def send_turn_result(
                         continue
                 else:
                     continue
+            if result.tarot_prompt is not None and tarot is not None:
+                await tarot.bind(result.tarot_prompt.action_id, stored_message_id(sent))
             if result.kind in {"reply", "fallback"} and result.user_id is not None:
                 await turns.record_sent_reply(
                     chat_id=message.chat.id,

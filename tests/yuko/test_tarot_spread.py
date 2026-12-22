@@ -10,7 +10,10 @@ from tests.yuko.fakes import FakeIntent, FakePollClient, FakePollDrafter, FakeRe
 from tests.yuko.helpers import build_turns, turn
 from yuko.data.tarot import FULL_DECK, TAROT_IMAGE_DIR, TarotDeck
 from yuko.domain.catalog_browse import parse_catalog_browse_ask
+from yuko.data.tarot_reading import SPREAD_CUES
 from yuko.domain.tarot import (
+    SPREAD_READING_GUIDANCE,
+    DealtCard,
     deal_from_seed,
     looks_like_tarot_spread,
     parse_tarot_spread_ask,
@@ -35,6 +38,31 @@ def test_spread_ask_is_not_a_poll_or_catalog_menu() -> None:
     parsed = parse_tarot_spread_ask(SPREAD_ASK)
     assert parsed is not None and parsed.count == 3
     assert parse_tarot_spread_ask("Юко, зроби розклад таро") is not None
+    scatter = parse_tarot_spread_ask("Юко розкидай таро")
+    assert scatter is not None and scatter.count == 3
+    assert parse_tarot_spread_ask("розкинь карти таро") is not None
+    assert looks_like_tarot_spread("Юко розкидай таро")
+    for live in (
+        "кинь таро",
+        "Юко, кинь карти таро",
+        "зроби таро",
+        "Юко зроби мені таро",
+        "таро на сьогодні",
+        "погадай на таро",
+        "tarot for today",
+    ):
+        hit = parse_tarot_spread_ask(live)
+        assert hit is not None and hit.count == 3, live
+    for not_a_deal in (
+        "кинь картинку",
+        "розкидай картинки",
+        "що таке таро",
+        "я хочу знати історію таро",
+        "чому таро таке популярне",
+    ):
+        assert parse_tarot_spread_ask(not_a_deal) is None, not_a_deal
+    one_named = parse_tarot_spread_ask("дай мені одну карту таро")
+    assert one_named is not None and one_named.count == 1
     assert parse_tarot_spread_ask("tarot spread please") is not None
     one = parse_tarot_spread_ask("витягни одну карту таро")
     assert one is not None and one.count == 1
@@ -112,29 +140,43 @@ def test_committed_deck_images_are_the_1909_rws_faces() -> None:
     assert Path(TAROT_IMAGE_DIR / "00-fool.jpg").is_file()
 
 
+def test_spread_cues_cover_the_full_deck() -> None:
+    assert set(SPREAD_CUES) == {card.key for card in FULL_DECK}
+    assert "Past / Now / Next together" in SPREAD_READING_GUIDANCE
+    assert "tension" in SPREAD_READING_GUIDANCE
+    assert "next step" in SPREAD_READING_GUIDANCE
+    assert "Do not repeat each card gloss" in SPREAD_READING_GUIDANCE
+    assert "Keep Ukrainian" in SPREAD_READING_GUIDANCE
+    assert "Keep it short" in SPREAD_READING_GUIDANCE
+
+
 def test_spread_service_uses_committed_images_and_short_uk_captions() -> None:
     request = turn(text=SPREAD_ASK)
-    messages = TarotSpreadService().messages_for(request, language="uk")
+    service = TarotSpreadService()
+    messages = service.messages_for(request, language="uk")
     assert messages is not None
-    assert len(messages) == 4
-    photos = messages[:3]
-    closing = messages[3]
-    assert photos[0].text.startswith("<b>Минуле — ")
-    assert photos[1].text.startswith("<b>Зараз — ")
-    assert photos[2].text.startswith("<b>Далі — ")
-    for message in photos:
-        assert message.photo_path
-        assert Path(message.photo_path).is_file()
-        assert "fortune" not in message.text.lower()
-        assert len(message.text) < 220
-        body = message.text.split("\n", 1)
-        assert len(body) == 2 and body[1].strip()
-    assert closing.photo_path is None
-    assert closing.text.startswith("<b>Разом:</b> ")
-    assert "минуле — " in closing.text
-    assert "зараз — " in closing.text
-    assert "далі — " in closing.text
-    assert len(closing.text) < 420
+    assert len(messages) == 1
+    page = messages[0]
+    assert page.photo_path
+    assert Path(page.photo_path).is_file()
+    assert page.text.startswith("<b>Минуле — ")
+    assert "Зараз — " not in page.text.split("<b>Разом:</b>")[0]
+    assert "<b>Разом:</b> " in page.text
+    assert "Напруга між ними:" in page.text
+    assert "Наступний крок:" in page.text
+    assert "минуле — " not in page.text
+    assert "; зараз — " not in page.text
+    assert "; далі — " not in page.text
+    ask = parse_tarot_spread_ask(SPREAD_ASK)
+    assert ask is not None
+    dealt = service.deal_for_request(request, ask)
+    cards = {card.key: card for card in FULL_DECK}
+    for hit in dealt:
+        blurb = cards[hit.key].blurb_uk.rstrip(".")
+        summary = page.text.split("<b>Разом:</b> ", 1)[1]
+        assert blurb not in summary
+    assert "fortune" not in page.text.lower()
+    assert len(page.text) < 1024
 
 
 async def _wired(sessions, *, intent: str = "poll_create"):
@@ -154,7 +196,7 @@ async def _wired(sessions, *, intent: str = "poll_create"):
     )
     turns._polls = polls
     turns._catalog_browse = browse
-    turns._tarot_spread = TarotSpreadService()
+    turns._tarot_spread = TarotSpreadService(pending=pending)
     return turns, polls, browse, drafter, reply, intent_agent, pending
 
 
@@ -173,15 +215,17 @@ async def test_spread_ask_deals_cards_not_a_poll(sessions) -> None:
     )
     assert result.kind == "reply"
     assert result.poll_prompt is None
-    assert result.screen is None
+    assert result.screen is not None
     assert "tarot_spread" in result.steps
     assert "catalog_browse" not in result.steps
-    assert len(result.messages) == 4
-    assert all(message.photo_path for message in result.messages[:3])
-    assert result.messages[3].photo_path is None
-    joined = "\n".join(message.text for message in result.messages)
-    assert "Минуле" in joined
+    assert len(result.messages) == 1
+    assert result.messages[0].photo_path
+    assert result.screen is not None
+    assert result.tarot_prompt is not None
+    joined = result.messages[0].text
+    assert joined.startswith("<b>Минуле — ")
     assert "Разом:" in joined
+    assert "Напруга між ними:" in joined
     assert "Опитування скасовано." not in joined
     assert "Чернетка опитування" not in joined
     assert drafter.calls == 0
@@ -189,6 +233,33 @@ async def test_spread_ask_deals_cards_not_a_poll(sessions) -> None:
     assert intent.calls == 0
     open_polls = await pending.list_open_for_owner(7, kind="poll_draft")
     assert open_polls == []
+
+
+@pytest.mark.asyncio
+async def test_scatter_phrase_deals_the_spread_not_model_prose(sessions) -> None:
+    turns, _polls, _browse, drafter, reply, intent, _pending = await _wired(
+        sessions, intent="none"
+    )
+    result = await turns.handle(
+        turn(
+            text="Юко розкидай таро",
+            chat_id=-1001393208724,
+            chat_type="supergroup",
+            display_name="Owner",
+        )
+    )
+    assert result.kind == "reply"
+    assert "tarot_spread" in result.steps
+    assert len(result.messages) == 1
+    assert result.messages[0].photo_path
+    assert result.messages[0].text.startswith("<b>Минуле — ")
+    assert "<b>Разом:</b> " in result.messages[0].text
+    assert result.screen is not None
+    assert result.tarot_prompt is not None
+    assert "MODEL_REPLY" not in result.messages[0].text
+    assert reply.calls == 0
+    assert intent.calls == 0
+    assert drafter.calls == 0
 
 
 @pytest.mark.asyncio
@@ -202,6 +273,9 @@ async def test_same_ask_deals_the_same_spread_twice(sessions) -> None:
     assert [message.photo_path for message in first.messages] == [
         message.photo_path for message in second.messages
     ]
+    first_summary = first.messages[0].text.split("<b>Разом:</b> ", 1)[1]
+    second_summary = second.messages[0].text.split("<b>Разом:</b> ", 1)[1]
+    assert first_summary == second_summary
 
 
 @pytest.mark.asyncio
@@ -269,8 +343,8 @@ async def test_taro_command_deals_the_same_reply_seed_as_the_phrase(sessions) ->
     assert [message.text for message in command.messages] == [
         message.text for message in phrase.messages
     ]
-    assert len(group.messages) == 4
-    assert group.messages[3].text.startswith("<b>Разом:</b> ")
+    assert len(group.messages) == 1
+    assert "<b>Разом:</b> " in group.messages[0].text
 
 
 @pytest.mark.asyncio
@@ -301,3 +375,76 @@ async def test_spread_ask_does_not_cancel_copy_as_poll_when_a_draft_is_open(
     leftover = await pending.list_open_for_owner(7, kind="poll_draft")
     assert leftover == []
     assert drafter.calls == 1
+
+
+def test_one_card_spread_is_not_a_three_card_pager() -> None:
+    request = turn(text="витягни одну карту таро")
+    view = TarotSpreadService().view_for(request, language="uk")
+    assert view is not None
+    assert view.screen is None
+    assert view.prompt is None
+    assert view.message.photo_path
+    assert view.message.text.startswith("<b>Карта — ")
+    assert "<b>Ця карта:</b> " in view.message.text
+    assert "Минуле" not in view.message.text
+    assert "Попередня" not in view.message.text
+
+
+def test_live_sample_summary_is_a_synthesis_not_three_glosses() -> None:
+    service = TarotSpreadService()
+    dealt = (
+        DealtCard(key="wands-10", reversed=False),
+        DealtCard(key="pentacles-09", reversed=False),
+        DealtCard(key="pentacles-13", reversed=True),
+    )
+    summary = service.synthesis_for(dealt, language="uk")
+    assert summary.startswith("<b>Разом:</b> ")
+    assert "Напруга між ними:" in summary
+    assert "Наступний крок:" in summary
+    assert "минуле — " not in summary
+    assert "Важкий вантаж, який уже час скласти" not in summary
+    assert "Свій сад і самостійний достаток" not in summary
+    assert "практична турбота і вміння облаштувати" not in summary
+    assert summary == service.synthesis_for(dealt, language="uk")
+    assert len(summary) < 320
+    assert "а зараз ти маєш " in summary
+    assert "поступається" not in summary
+
+
+def test_synthesis_copy_stays_case_safe_across_many_deals() -> None:
+    service = TarotSpreadService()
+    for index in range(200):
+        dealt = deal_from_seed(f"case-{index}", KEYS, count=3)
+        summary = service.synthesis_for(dealt, language="uk")
+        assert summary.startswith("<b>Разом:</b> Минуле ще тримає ")
+        assert " а зараз ти маєш " in summary
+        assert "Напруга між ними: " in summary
+        assert "Наступний крок: " in summary
+        assert "поступається" not in summary
+        assert "«" not in summary
+        assert len(summary) < 360
+        english = service.synthesis_for(dealt, language="en")
+        assert english.startswith("<b>The spread:</b> The past still holds ")
+        assert "Next step: " in english
+
+
+@pytest.mark.asyncio
+async def test_persona_forbids_model_written_spreads(sessions) -> None:
+    from yuko.repositories.menu import PostgresMenuRepository
+    from yuko.repositories.prompt_rules import PostgresPromptRuleRepository
+    from yuko.services.persona import PersonaBuilder
+    from yuko.services.stickers import StickerCatalog
+
+    builder = PersonaBuilder(
+        PostgresPromptRuleRepository(sessions),
+        PostgresMenuRepository(sessions),
+        StickerCatalog.load(),
+    )
+    prompt = await builder.build(
+        chat_type="supergroup",
+        language="uk",
+        vibe=None,
+        context="(none)",
+    )
+    assert "Never write out a tarot spread or invent drawn cards" in prompt
+    assert "/taro" in prompt
