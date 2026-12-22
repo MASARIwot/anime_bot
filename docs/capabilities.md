@@ -38,9 +38,9 @@ Live sets today:
 
 ## Tarot spreads
 
-`/taro` is the public slash path in any chat. It always deals three cards (Минуле / Зараз / Далі). «Розклади карти таро» / «tarot spread» deals from the same full 78-card 1909 Rider–Waite–Smith deck. In groups the phrase ask works without her name. The phrase default is also three cards; «одна карта» deals one.
+`/taro` is the public slash path in any chat. It always deals three cards (Минуле / Зараз / Далі). Phrase asks such as «Розклади карти таро», «Юко розкидай таро», «кинь таро», «зроби мені таро», «таро на сьогодні», and «tarot spread» deal from the same full 78-card 1909 Rider–Waite–Smith deck, with the same photos, flip menu, and «Разом:». In groups the phrase ask works without her name. Questions about tarot («що таке таро», «історія таро») and pictures («розкидай картинки») are not deals. The reply model is told never to write a spread or invent drawn cards; it points to `/taro` instead. The phrase default is also three cards; «одна карта» deals one.
 
-The deal is seeded from the replied-to message when the ask is a reply, otherwise from the asking message, so the same seed deals the same cards and orientations. Each photo caption names the card and gives a one-line meaning. A short closing line reads the spread. Group copy stays brief.
+The deal is seeded from the replied-to message when the ask is a reply, otherwise from the asking message, so the same seed deals the same cards and orientations. A three-card spread is one photo message. The caption names the current card, gives a one-line meaning, and always keeps the «Разом:» synthesis, including while you flip. **Попередня** / **Наступна** and the position buttons edit that same message. Those buttons work only on that spread. «Разом:» reads Past / Now / Next together, names the tension and the next step, and does not repeat each card line. The same cards always give the same summary. «Одна карта» stays one photo with «Ця карта:» and no three-card pager. Group copy stays brief.
 
 ## Lookups
 
