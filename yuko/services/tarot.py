@@ -70,6 +70,8 @@ class TarotSpreadService:
         ask: TarotSpreadAsk,
     ) -> tuple[DealtCard, ...]:
         seed = spread_seed(
+            chat_id=request.chat_id,
+            message_id=request.telegram_message_id,
             ask_text=request.text,
             reply_text=request.reply_text,
             reply_to_message_id=request.reply_to_message_id,

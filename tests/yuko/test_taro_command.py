@@ -134,6 +134,7 @@ def _message(
     chat_type: str,
     reply_text: str | None = None,
     language_code: str = "en",
+    message_id: int = 41,
 ) -> Message:
     reply = None
     if reply_text is not None:
@@ -145,7 +146,7 @@ def _message(
             text=reply_text,
         )
     return Message(
-        message_id=41,
+        message_id=message_id,
         date=datetime.now(timezone.utc),
         chat=Chat(id=chat_id, type=chat_type, title="Кафе"),
         from_user=User(id=7, is_bot=False, first_name="Оля", language_code=language_code),
@@ -221,6 +222,25 @@ async def test_live_mention_deals_and_foreign_mention_stays_silent(
     )
     assert foreign_photos == []
     assert foreign_texts == []
+
+
+@pytest.mark.asyncio
+async def test_each_bare_taro_deals_a_new_spread(dispatcher: Dispatcher, bot: Bot) -> None:
+    captions = []
+    for message_id in (61, 62, 63):
+        photos, texts = await _feed(
+            dispatcher,
+            bot,
+            _message(
+                text="/taro",
+                chat_id=-1001393208724,
+                chat_type="supergroup",
+                message_id=message_id,
+            ),
+        )
+        _assert_uk_spread(photos, texts)
+        captions.append(photos[0])
+    assert len(set(captions)) == 3
 
 
 @pytest.mark.asyncio

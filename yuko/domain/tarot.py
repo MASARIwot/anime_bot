@@ -134,18 +134,41 @@ def normalize_seed(text: str) -> str:
     return " ".join((text or "").split()).strip()
 
 
-def spread_seed(
+def spread_question(
     *,
     ask_text: str,
     reply_text: str = "",
     reply_to_message_id: int | None = None,
 ) -> str:
-    """Hash the replied-to message when the ask is a reply; otherwise the ask."""
+    """The text a spread reads: the replied-to message for a reply, otherwise the ask."""
     if reply_to_message_id is not None:
         replied = normalize_seed(reply_text)
         if replied:
             return replied
     return normalize_seed(ask_text)
+
+
+def spread_seed(
+    *,
+    chat_id: int,
+    message_id: int | None,
+    ask_text: str,
+    reply_text: str = "",
+    reply_to_message_id: int | None = None,
+) -> str:
+    """Key one deal to the asking message, so a repeated ask deals a new spread.
+
+    Telegram message ids are unique per chat, so ``chat_id:message_id`` names one
+    request. Without a message id (synthetic turns) only the question is hashed.
+    """
+    question = spread_question(
+        ask_text=ask_text,
+        reply_text=reply_text,
+        reply_to_message_id=reply_to_message_id,
+    )
+    if message_id is None:
+        return question
+    return f"{chat_id}:{message_id}|{question}"
 
 
 def deal_from_seed(

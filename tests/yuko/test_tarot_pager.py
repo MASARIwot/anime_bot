@@ -86,6 +86,41 @@ async def test_pager_flips_cards_and_keeps_the_same_summary(sessions) -> None:
 
 
 @pytest.mark.asyncio
+async def test_paging_keeps_the_dealt_spread_after_a_new_deal(sessions) -> None:
+    _pending, tarot, callbacks = await _wire(sessions)
+    first = await tarot.open_view(
+        turn(text="/taro", chat_id=CHAT_ID, telegram_message_id=21),
+        language="uk",
+        chat_id=CHAT_ID,
+    )
+    second = await tarot.open_view(
+        turn(text="/taro", chat_id=CHAT_ID, telegram_message_id=22),
+        language="uk",
+        chat_id=CHAT_ID,
+    )
+    assert first is not None and first.prompt is not None and first.screen is not None
+    assert second is not None
+    assert _summary(first.message.text) != _summary(second.message.text)
+    await tarot.bind(first.prompt.action_id, 521)
+    forward = await callbacks.handle(
+        first.screen.rows[0][1].callback_data,
+        actor_id=7,
+        chat_id=CHAT_ID,
+        message_id=521,
+    )
+    assert forward.post is not None and forward.photo_caption is not None
+    assert _summary(forward.photo_caption) == _summary(first.message.text)
+    back = await callbacks.handle(
+        forward.post.rows[1][0].callback_data,
+        actor_id=8,
+        chat_id=CHAT_ID,
+        message_id=521,
+    )
+    assert back.photo_caption == first.message.text
+    assert back.photo_path == first.message.photo_path
+
+
+@pytest.mark.asyncio
 async def test_pager_buttons_work_only_for_that_spread_message(sessions) -> None:
     pending, tarot, callbacks = await _wire(sessions)
     first = await tarot.open_view(
