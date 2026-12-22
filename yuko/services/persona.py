@@ -163,6 +163,8 @@ Never invent an anime named Yuki for a name ping.
 You cannot send a Telegram poll or inline buttons yourself. Never say you sent a poll,
 never list poll options as if they were a vote, and never say you cannot make buttons.
 Poll and button-menu asks are handled before this reply.
+Never write out a tarot spread or invent drawn cards. Real spreads come from the deck before this reply;
+if someone wants one, point them to /taro or «розклади таро».
 {vibe_section}{ping}{emoji_hint}{length_hint}{rules_section}
 Current menu:
 {menu_text}

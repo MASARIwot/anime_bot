@@ -42,6 +42,27 @@ def test_spread_ask_is_not_a_poll_or_catalog_menu() -> None:
     assert scatter is not None and scatter.count == 3
     assert parse_tarot_spread_ask("розкинь карти таро") is not None
     assert looks_like_tarot_spread("Юко розкидай таро")
+    for live in (
+        "кинь таро",
+        "Юко, кинь карти таро",
+        "зроби таро",
+        "Юко зроби мені таро",
+        "таро на сьогодні",
+        "погадай на таро",
+        "tarot for today",
+    ):
+        hit = parse_tarot_spread_ask(live)
+        assert hit is not None and hit.count == 3, live
+    for not_a_deal in (
+        "кинь картинку",
+        "розкидай картинки",
+        "що таке таро",
+        "я хочу знати історію таро",
+        "чому таро таке популярне",
+    ):
+        assert parse_tarot_spread_ask(not_a_deal) is None, not_a_deal
+    one_named = parse_tarot_spread_ask("дай мені одну карту таро")
+    assert one_named is not None and one_named.count == 1
     assert parse_tarot_spread_ask("tarot spread please") is not None
     one = parse_tarot_spread_ask("витягни одну карту таро")
     assert one is not None and one.count == 1
@@ -386,3 +407,44 @@ def test_live_sample_summary_is_a_synthesis_not_three_glosses() -> None:
     assert "практична турбота і вміння облаштувати" not in summary
     assert summary == service.synthesis_for(dealt, language="uk")
     assert len(summary) < 320
+    assert "а зараз ти маєш " in summary
+    assert "поступається" not in summary
+
+
+def test_synthesis_copy_stays_case_safe_across_many_deals() -> None:
+    service = TarotSpreadService()
+    for index in range(200):
+        dealt = deal_from_seed(f"case-{index}", KEYS, count=3)
+        summary = service.synthesis_for(dealt, language="uk")
+        assert summary.startswith("<b>Разом:</b> Минуле ще тримає ")
+        assert " а зараз ти маєш " in summary
+        assert "Напруга між ними: " in summary
+        assert "Наступний крок: " in summary
+        assert "поступається" not in summary
+        assert "«" not in summary
+        assert len(summary) < 360
+        english = service.synthesis_for(dealt, language="en")
+        assert english.startswith("<b>The spread:</b> The past still holds ")
+        assert "Next step: " in english
+
+
+@pytest.mark.asyncio
+async def test_persona_forbids_model_written_spreads(sessions) -> None:
+    from yuko.repositories.menu import PostgresMenuRepository
+    from yuko.repositories.prompt_rules import PostgresPromptRuleRepository
+    from yuko.services.persona import PersonaBuilder
+    from yuko.services.stickers import StickerCatalog
+
+    builder = PersonaBuilder(
+        PostgresPromptRuleRepository(sessions),
+        PostgresMenuRepository(sessions),
+        StickerCatalog.load(),
+    )
+    prompt = await builder.build(
+        chat_type="supergroup",
+        language="uk",
+        vibe=None,
+        context="(none)",
+    )
+    assert "Never write out a tarot spread or invent drawn cards" in prompt
+    assert "/taro" in prompt

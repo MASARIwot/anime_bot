@@ -237,7 +237,7 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 
 - Available in any chat, including café, moderation, maintenance, groups, and DMs. No `ADMIN_IDS` or `MAINTENANCE_CHAT_ID` check.
 - Deals the same hash-seeded three-card spread as «Розклади карти таро»: one photo message with Past / Now / Next paging, short Ukrainian meanings by default, and the «Разом» synthesis always on the caption. English copy is used only when the saved or DM language is English.
-- A reply plus `/taro` seeds from the replied-to message, same as the phrase ask. Phrase asks stay on the turn pipeline and use the same deal, photos, flip menu, and «Разом» — including «Юко розкидай таро».
+- A reply plus `/taro` seeds from the replied-to message, same as the phrase ask. Phrase asks stay on the turn pipeline and use the same deal, photos, flip menu, and «Разом» — including «Юко розкидай таро», «кинь таро», «зроби мені таро», and «таро на сьогодні» (`parse_tarot_spread_ask`; lore questions and «картинки» stay out). The persona forbids model-written spreads, so a parser miss never becomes fake prose cards.
 - `/taro@mvsyukobot` runs. A mention of another bot stays silent, matching the other public commands.
 - Handler: `telegram/handlers/commands.py`. The composition root injects the same `TarotSpreadService` used by phrase asks.
 

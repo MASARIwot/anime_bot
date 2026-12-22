@@ -37,10 +37,15 @@ class _RecordingSession:
         self.photos: list[str] = []
         self.texts: list[str] = []
         self.markups: list[object] = []
+        self.methods: list[str] = []
+        self.drafts: list[str] = []
         self._next_id = 100
 
     async def __call__(self, bot, method, timeout=None):
         self._next_id += 1
+        self.methods.append(type(method).__name__)
+        if type(method).__name__ == "SendMessageDraft":
+            self.drafts.append(getattr(method, "text", None) or "")
         chat_id = int(getattr(method, "chat_id", 0) or 0)
         chat_type = "private" if chat_id > 0 else "supergroup"
         chat = Chat(id=chat_id, type=chat_type, title="Кафе")
@@ -254,8 +259,17 @@ async def test_reply_taro_seeds_from_the_replied_message(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("phrase", "chat_id", "chat_type"),
+    [
+        ("Юко розкидай таро", -1001393208724, "supergroup"),
+        ("Юко, кинь таро", -1001393208724, "supergroup"),
+        ("Юко зроби мені таро", -1001393208724, "supergroup"),
+        ("розкидай таро", 7, "private"),
+    ],
+)
 async def test_ukrainian_scatter_phrase_sends_the_spread_not_free_text(
-    sessions, bot: Bot
+    sessions, bot: Bot, phrase: str, chat_id: int, chat_type: str
 ) -> None:
     _detach_routers()
     users = PostgresUserRepository(sessions)
@@ -280,9 +294,9 @@ async def test_ukrainian_scatter_phrase_sends_the_spread_not_free_text(
         dp,
         bot,
         _message(
-            text="Юко розкидай таро",
-            chat_id=-1001393208724,
-            chat_type="supergroup",
+            text=phrase,
+            chat_id=chat_id,
+            chat_type=chat_type,
             language_code="uk",
         ),
     )
@@ -290,6 +304,7 @@ async def test_ukrainian_scatter_phrase_sends_the_spread_not_free_text(
     _assert_uk_spread(photos, texts)
     recorder: _RecordingSession = bot._session_recorder  # type: ignore[attr-defined]
     assert recorder.markups and recorder.markups[0] is not None
+    assert not any(draft.strip() for draft in recorder.drafts)
     assert "MODEL_FAKE_SPREAD" not in "".join(photos + texts)
     assert reply.calls == 0
     assert intent.calls == 0

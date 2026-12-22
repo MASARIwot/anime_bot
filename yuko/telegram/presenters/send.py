@@ -549,7 +549,7 @@ async def send_turn_result(
             reply_kwargs = dict(send_kwargs)
             if result.screen is not None:
                 reply_kwargs["reply_markup"] = markup_for(result.screen, bot_username=bot_username)
-            if private and len(outgoing.text) >= DRAFT_MIN_CHARS:
+            if private and len(outgoing.text) >= DRAFT_MIN_CHARS and not outgoing.photo_path:
                 await show_draft(
                     bot,
                     message.chat.id,

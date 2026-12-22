@@ -390,15 +390,16 @@ class TarotSpreadService:
         now_hold = self._hold(dealt[1], now, english=english)
         step = self._step(dealt[2], nxt, english=english)
         tension = self._tension(past.motif, now.motif, nxt.motif, english=english)
+        # Hold cues are accusative («важку ношу»), so both clauses take a transitive verb.
         if english:
             body = (
-                f"The past still holds {past_hold}, and now is {now_hold}. "
-                f"The tension sits between them: {tension}. "
+                f"The past still holds {past_hold}, and now you have {now_hold}. "
+                f"The tension: {tension}. "
                 f"Next step: {step}."
             )
             return f"<b>The spread:</b> {escape(body)}"
         body = (
-            f"Минуле ще тримає {past_hold}, а зараз — {now_hold}. "
+            f"Минуле ще тримає {past_hold}, а зараз ти маєш {now_hold}. "
             f"Напруга між ними: {tension}. "
             f"Наступний крок: {step}."
         )
@@ -429,14 +430,15 @@ class TarotSpreadService:
         past_label = labels.get(past, past)
         now_label = labels.get(now, now)
         next_label = labels.get(nxt, nxt)
+        # Motif labels are nominative, so every slot here is a subject.
         if english:
             if past == now == nxt:
-                return f"the same {past_label} is still running through the spread"
+                return f"{past_label} runs through the whole spread"
             if past == now:
-                return f"{past_label} has not let go, while {next_label} waits ahead"
-            return f"{past_label} is giving way to {now_label}, with {next_label} ahead"
+                return f"{past_label} has not let go yet, and {next_label} waits ahead"
+            return f"{past_label} and {now_label} pull in different directions, and {next_label} waits ahead"
         if past == now == nxt:
-            return f"та сама тема «{past_label}» ще не відпустила розклад"
+            return f"{past_label} тягнеться крізь увесь розклад"
         if past == now:
-            return f"«{past_label}» ще тримається, а попереду вже «{next_label}»"
-        return f"«{past_label}» поступається «{now_label}», а попереду «{next_label}»"
+            return f"{past_label} ще не відпускає, а далі чекає {next_label}"
+        return f"{past_label} і {now_label} тягнуть у різні боки, а далі чекає {next_label}"

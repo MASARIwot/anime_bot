@@ -25,7 +25,23 @@ _SPREAD_CUE = re.compile(
     r")",
     re.IGNORECASE,
 )
-_TAROT_OR_CARDS = re.compile(r"(?:таро|tarot|карт\w*|cards?)", re.IGNORECASE)
+# «картинка» is a picture, not a card.
+_TAROT_OR_CARDS = re.compile(r"(?:таро|tarot|карт(?!ин)\w*|cards?)", re.IGNORECASE)
+_TAROT_WORD = re.compile(r"(?:таро|tarot)", re.IGNORECASE)
+# Short asks that only make sense as a deal when tarot is named.
+_TAROT_REQUEST = re.compile(
+    r"(?:"
+    r"\b(?:кинь|кидай|кинути|зроби|зробиш|давай|дай|хочу|глянь|подивись)\b|"
+    r"\bна\s+(?:сьогодні|завтра|день|тиждень|місяць|рік|ніч)\b|"
+    r"\b(?:for\s+today|do\s+(?:a\s+)?tarot|pull)\b"
+    r")",
+    re.IGNORECASE,
+)
+_TAROT_LORE = re.compile(
+    r"(?:історі\w*|що\s+таке|чому|звідки|як\s+працю\w*|значенн\w*|означа\w*|"
+    r"\bhistory\b|what\s+is|\bwhy\b|\bmeaning\b)",
+    re.IGNORECASE,
+)
 _ONE_CARD = re.compile(
     r"(?:"
     r"одн\w*\s+карт\w*|"
@@ -87,7 +103,13 @@ def parse_tarot_spread_ask(text: str) -> TarotSpreadAsk | None:
         return None
     if _POLL_NOISE.search(cleaned) or _MENU_NOISE.search(cleaned):
         return None
-    if not _SPREAD_CUE.search(cleaned) or not _TAROT_OR_CARDS.search(cleaned):
+    spread = _SPREAD_CUE.search(cleaned) and _TAROT_OR_CARDS.search(cleaned)
+    named = (
+        _TAROT_WORD.search(cleaned)
+        and _TAROT_REQUEST.search(cleaned)
+        and not _TAROT_LORE.search(cleaned)
+    )
+    if not spread and not named:
         return None
     count = ONE_CARD_COUNT if _ONE_CARD.search(cleaned) else THREE_CARD_COUNT
     return TarotSpreadAsk(count=count, raw_text=cleaned)
