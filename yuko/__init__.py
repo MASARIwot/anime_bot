@@ -1,5 +1,1 @@
-"""Yuko rewrite package.
-
-Added beside the current bot so the live process can keep starting from
-``main.py`` until a later step replaces it.
-"""
+"""Yuko bot package. Start it with ``python -m yuko.main``."""

@@ -10,11 +10,8 @@ dependencies = [
     "aiogram>=3.34",
     "openai>=1.0",
     "aiohttp",
-    "python-dotenv",
     "pymorphy3",
     "pymorphy3-dicts-uk",
-    "aiosqlite>=0.20",
-    "langgraph>=0.2",
     "sqlalchemy[asyncio]>=2",
     "asyncpg>=0.29",
     "alembic>=1.13",
@@ -33,7 +30,7 @@ dev = [
 dev = "watchfiles:run_process"
 
 [tool.setuptools.packages.find]
-include = ["yuko*", "agent*", "handlers*", "services*"]
+include = ["yuko*"]
 
 [tool.setuptools.package-data]
 "yuko.db" = ["migrations/*.py", "migrations/*.mako", "migrations/versions/*.py"]
