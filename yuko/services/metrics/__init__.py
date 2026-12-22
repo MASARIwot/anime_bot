@@ -1,10 +1,10 @@
-"""Operator metrics package: recorder, timing, retention, Support /stats.
+"""Operator metrics package: recorder, timing, retention, maintenance /stats.
 
 Boundaries:
 - ``recorder`` — non-blocking writes (queue → Postgres samples)
 - ``timing`` — ``span`` / ``timed`` helpers (SampleSink only)
 - ``retention`` — age TTL + minute/hour downsample
-- ``stats`` — Support gate + aggregate render (read path)
+- ``stats`` — maintenance gate + aggregate render (read path)
 """
 
 from yuko.services.metrics.recorder import MetricsRecorder, SampleSink

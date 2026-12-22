@@ -1,4 +1,4 @@
-"""Support-chat /docs: gate + publish in-repo Markdown to Telegraph.
+"""Operator /docs: gate + publish in-repo Markdown to Telegraph.
 
 Always reads the current file from disk on each call so a deploy that updates
 ``docs/architecture.md`` is reflected immediately. Prefers ``editPage`` when an
@@ -22,6 +22,7 @@ from yuko.integrations.telegraph import (
 )
 from yuko.services.docs_diagrams import DocsDiagramService, DocsDiagramServiceProtocol
 from yuko.services.docs_markdown import markdown_title_and_nodes
+from yuko.services.operator_gate import MaintenanceOperatorGate
 from yuko.settings import ConfigLoader
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_AUTHOR = "Yuko"
 DEFAULT_SHORT_NAME = "YukoDocs"
 
-# Support catalog: id → relative path under the repo root.
+# Operator catalog: id → relative path under the repo root.
 DOC_CATALOG: dict[str, Path] = {
     "architecture": Path("docs/architecture.md"),
 }
@@ -46,7 +47,7 @@ class DocsPublishResult:
 
 
 class DocsPublishService:
-    """Support-chat /docs: ADMIN_IDS only inside MODERATION_CHAT_ID."""
+    """Operator /docs: ADMIN_IDS only inside MAINTENANCE_CHAT_ID."""
 
     def __init__(
         self,
@@ -56,8 +57,10 @@ class DocsPublishService:
         repo_root: Path | None = None,
         diagrams: DocsDiagramServiceProtocol | None = None,
         session: aiohttp.ClientSession | None = None,
+        gate: MaintenanceOperatorGate | None = None,
     ) -> None:
         self._config = config
+        self._gate = gate or MaintenanceOperatorGate(config)
         self._client: TelegraphClientProtocol = client or TelegraphClient(
             api_base=config.telegraph_api_base,
         )
@@ -72,9 +75,7 @@ class DocsPublishService:
             self._paths["architecture"] = configured_path
 
     def allowed(self, *, user_id: int, chat_id: int) -> bool:
-        if user_id not in self._config.admin_ids:
-            return False
-        return int(chat_id) == int(self._config.moderation_chat_id)
+        return self._gate.allowed(user_id=user_id, chat_id=chat_id)
 
     def resolve_path(self, doc_id: str = "architecture") -> Path:
         relative = DOC_CATALOG.get(doc_id)

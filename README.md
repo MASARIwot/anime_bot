@@ -70,7 +70,7 @@ Copy `.env.example` → `.env`. **Chat titles/names are free-form and ignored fo
 | `OPENAI_API_KEY` | OpenAI API key |
 | `ADMIN_IDS` | Comma-separated Telegram **user** IDs (admins) |
 | `MODERATION_CHAT_ID` | Numeric chat ID for `/report` cases |
-| `MAINTENANCE_CHAT_ID` | Numeric chat ID for maintenance notices |
+| `MAINTENANCE_CHAT_ID` | Numeric chat ID for maintenance notices and operator `/stats` / `/docs` |
 | `ALARM_CHAT_ID` | Numeric chat ID for alarm / membership notices |
 
 ### Optional

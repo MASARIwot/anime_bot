@@ -1,4 +1,4 @@
-"""Operator metrics: non-blocking record, rollup retention, Support /stats."""
+"""Operator metrics: non-blocking record, rollup retention, maintenance /stats."""
 
 from __future__ import annotations
 
@@ -207,13 +207,15 @@ async def test_retention_ttl_and_stats_render(sessions, settings: ConfigLoader) 
 
 
 @pytest.mark.asyncio
-async def test_stats_gated_to_support_admins(settings: ConfigLoader, sessions) -> None:
+async def test_stats_gated_to_maintenance_admins(settings: ConfigLoader, sessions) -> None:
     repo = PostgresMetricsRepository(sessions)
     stats = StatsService(repo, settings)
     admin = settings.admin_ids[0]
-    assert stats.allowed(user_id=admin, chat_id=settings.moderation_chat_id)
-    assert not stats.allowed(user_id=admin, chat_id=settings.maintenance_chat_id)
-    assert not stats.allowed(user_id=999999, chat_id=settings.moderation_chat_id)
+    cafe_chat_id = -2004
+    assert stats.allowed(user_id=admin, chat_id=settings.maintenance_chat_id)
+    assert not stats.allowed(user_id=admin, chat_id=settings.moderation_chat_id)
+    assert not stats.allowed(user_id=admin, chat_id=cafe_chat_id)
+    assert not stats.allowed(user_id=999999, chat_id=settings.maintenance_chat_id)
 
 
 @pytest.mark.asyncio
