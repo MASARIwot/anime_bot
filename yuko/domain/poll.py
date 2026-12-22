@@ -63,6 +63,8 @@ class PollPrompt:
     prompt_ids: tuple[str, ...] = ()
     reply_id: str | None = None
     force_reply: Screen | None = None
+    photo_url: str | None = None
+    photo_title: str | None = None
 
 
 def normalize_draft(

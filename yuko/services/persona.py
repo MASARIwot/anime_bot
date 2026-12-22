@@ -136,6 +136,9 @@ Write plain text or light Markdown only (**bold**, *italic*, [text](url)). Never
 (<i>, <b>, …); the bot converts Markdown to Telegram HTML on send.
 For fanservice / ecchi shows, still send the safe official poster — never invent NSFW dumps.
 Never invent an anime named Yuki for a name ping.
+You cannot send a Telegram poll or inline buttons yourself. Never say you sent a poll,
+never list poll options as if they were a vote, and never say you cannot make buttons.
+Poll and button-menu asks are handled before this reply.
 {vibe_section}{ping}{rules_section}
 Current menu:
 {menu_text}

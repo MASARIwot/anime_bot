@@ -328,9 +328,44 @@ async def send_poll_prompt(
     user_id: int | None,
     bot_username: str,
     privacy: PrivacyService | None = None,
+    photo_url: str | None = None,
+    poster_lookup=None,
 ) -> None:
     screen = prompt.screen
-    sent = await send_screen(message, screen, bot_username=bot_username)
+    photo = photo_url or prompt.photo_url
+    sent = None
+    if photo:
+        body = prepared_text(screen.text, already_html=screen.html)[:1024]
+        markup = markup_for(screen, bot_username=bot_username)
+        try:
+            sent = await message.answer_photo(
+                photo,
+                caption=body,
+                parse_mode=ParseMode.HTML,
+                reply_markup=markup,
+            )
+        except Exception:
+            logger.warning("Poll photo send failed for chat %s", message.chat.id)
+            sent = None
+        if sent is None and poster_lookup is not None and prompt.photo_title:
+            try:
+                anime = await poster_lookup(prompt.photo_title)
+            except Exception:
+                anime = None
+            image_url = (anime or {}).get("image_url")
+            if image_url:
+                try:
+                    sent = await message.answer_photo(
+                        image_url,
+                        caption=body,
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=markup,
+                    )
+                except Exception:
+                    logger.warning("Poll photo lookup send failed for chat %s", message.chat.id)
+                    sent = None
+    if sent is None:
+        sent = await send_screen(message, screen, bot_username=bot_username)
     if sent is None:
         return
     reply_message_id = None
@@ -443,6 +478,8 @@ async def send_turn_result(
             user_id=result.user_id,
             bot_username=bot_username,
             privacy=privacy,
+            photo_url=result.poster_url or result.poll_prompt.photo_url,
+            poster_lookup=poster_lookup,
         )
         return
     if result.watch_prompt is not None:

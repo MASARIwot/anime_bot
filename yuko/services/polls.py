@@ -68,6 +68,22 @@ _CONFIRM_WORDS = frozenset(
 _CANCEL_WORDS = frozenset(
     {"ні", "не треба", "скасуй", "скасувати", "cancel", "no", "stop", "reject"}
 )
+_MENU_WORD = re.compile(r"\b(?:меню|menu)\b", re.IGNORECASE)
+_BUTTON_WORD = re.compile(r"\b(?:кнопк\w*|кнопочк\w*|buttons?)\b", re.IGNORECASE)
+_PHOTO_WORD = re.compile(
+    r"\b(?:фото|фотк\w*|картинк\w*|зображен\w*|photos?|pictures?|images?|постери?|posters?)\b",
+    re.IGNORECASE,
+)
+_OPTION_ADD = re.compile(
+    r"^(?:а\s+як\s+же|а\s+як\s+щодо|а\s+що\s+(?:з|про|щодо)|"
+    r"додай(?:те)?|додати|ще\s+(?:варіант|опці\w*)|"
+    r"what about|how about|add)\s+(.+)$",
+    re.IGNORECASE,
+)
+_POLL_SENT_CLAIM = re.compile(
+    r"(?:надіслала опитування|poll sent|i sent (?:the |a )?poll)",
+    re.IGNORECASE,
+)
 
 POLL_KINDS = frozenset({"poll_draft", "poll_send", "poll_fix", "poll_cancel", "poll_fix_reply"})
 
@@ -110,6 +126,8 @@ def looks_like_poll_ask(text: str) -> bool:
         return True
     if _VOTE_ASK.search(cleaned):
         return True
+    if looks_like_button_menu_ask(cleaned):
+        return True
     if not _POLL_NOUN.search(cleaned):
         return False
     if _ASK_VERB.search(cleaned):
@@ -117,6 +135,46 @@ def looks_like_poll_ask(text: str) -> bool:
     if "будь ласка" in lower or "please" in lower:
         return True
     return cleaned.endswith("?") and len(cleaned) <= 80
+
+
+def looks_like_button_menu_ask(text: str) -> bool:
+    """True when the user wants a chat menu with inline buttons, not the café drink list."""
+    cleaned = _clean_ask(text)
+    if not cleaned:
+        return False
+    if not _MENU_WORD.search(cleaned) or not _BUTTON_WORD.search(cleaned):
+        return False
+    if _ASK_VERB.search(cleaned) or _PHOTO_WORD.search(cleaned) or "текст" in cleaned.casefold():
+        return True
+    return "button" in cleaned.casefold() or "кноп" in cleaned.casefold()
+
+
+def wants_poll_photo(text: str) -> bool:
+    return bool(_PHOTO_WORD.search(_clean_ask(text) or text or ""))
+
+
+def looks_like_poll_option_add(text: str) -> bool:
+    """True when a follow-up adds one more choice to an open poll or button menu."""
+    cleaned = _clean_ask(text)
+    if not cleaned:
+        return False
+    return _OPTION_ADD.match(cleaned) is not None
+
+
+def added_poll_option(text: str) -> str | None:
+    cleaned = _clean_ask(text)
+    match = _OPTION_ADD.match(cleaned)
+    if match is None:
+        return None
+    option = match.group(1).strip(" \t.?!…")
+    option = " ".join(option.split())
+    if not option or len(option) > OPTION_MAX:
+        return None
+    return option
+
+
+def claims_poll_sent(text: str) -> bool:
+    return bool(_POLL_SENT_CLAIM.search(text or ""))
 
 
 def parse_exact_poll(text: str, *, language: str = "uk") -> PollDraft | None:
@@ -281,7 +339,14 @@ class PollService:
             stored_ask = _payload_ask_key(open_action.payload)
             if open_draft is not None and stored_ask and stored_ask == ask_key:
                 await self._close_open(request.chat_id, request.user_id, request.thread_id)
-                prompt = await self._draft_prompt(request, open_draft, language, ask_key=ask_key)
+                prompt = await self._draft_prompt(
+                    request,
+                    open_draft,
+                    language,
+                    ask_key=ask_key,
+                    wants_photo=wants_poll_photo(request.text)
+                    or _payload_wants_photo(open_action.payload),
+                )
                 return self._prompt_result(request, language, prompt)
             await self._close_open(request.chat_id, request.user_id, request.thread_id)
         self._spam.note_ask(request.chat_id, ask_key)
@@ -297,7 +362,99 @@ class PollService:
         )
         if draft is None:
             return self._text_result(request, language, strings.POLL_NEED_OPTIONS, kind="poll")
-        prompt = await self._draft_prompt(request, draft, language, ask_key=ask_key)
+        prompt = await self._draft_prompt(
+            request,
+            draft,
+            language,
+            ask_key=ask_key,
+            wants_photo=wants_poll_photo(request.text),
+        )
+        return self._prompt_result(request, language, prompt)
+
+    async def chat_has_open_menu(self, chat_id: int, thread_id: int) -> bool:
+        return await self._open_chat_poll_action(chat_id, thread_id) is not None
+
+    async def menu_wants_photo(self, chat_id: int, thread_id: int) -> bool:
+        action = await self._open_chat_poll_action(chat_id, thread_id)
+        if action is not None and _payload_wants_photo(action.payload):
+            return True
+        return await self._recent_wants_photo(chat_id, thread_id)
+
+    async def recently_requested_menu(self, chat_id: int, thread_id: int) -> bool:
+        try:
+            rows = await self._messages.recent_in_thread(chat_id, thread_id or 0, limit=CONTEXT_LIMIT)
+        except Exception:
+            logger.exception("Failed loading recent poll requests")
+            return False
+        for row in rows:
+            if row.role == "user" and looks_like_poll_ask(row.content or ""):
+                return True
+            if row.role == "assistant" and "чернетка опитування" in (row.content or "").casefold():
+                return True
+        return False
+
+    async def _recent_wants_photo(self, chat_id: int, thread_id: int) -> bool:
+        try:
+            rows = await self._messages.recent_in_thread(chat_id, thread_id or 0, limit=CONTEXT_LIMIT)
+        except Exception:
+            return False
+        return any(row.role == "user" and wants_poll_photo(row.content or "") for row in rows)
+
+    async def apply_option_followup(
+        self,
+        request: TurnRequest,
+        *,
+        language: str,
+        deps: AgentDeps | None = None,
+    ) -> TurnResult | None:
+        """Publish an updated draft when someone adds an option in chat."""
+        if not looks_like_poll_option_add(request.text):
+            return None
+        open_action = await self._open_chat_poll_action(request.chat_id, request.thread_id)
+        requested = open_action is not None or await self.recently_requested_menu(
+            request.chat_id, request.thread_id
+        )
+        if not requested:
+            return None
+        current = PollDraft.from_payload(open_action.payload) if open_action is not None else None
+        owner_id = (
+            open_action.owner_user_id
+            if open_action is not None and open_action.owner_user_id is not None
+            else request.user_id
+        )
+        language = poll_copy_language(current, language)
+        recent = await self.recent_context(request.chat_id, request.thread_id)
+        draft = await self._make_draft(
+            ask=request.text,
+            context=recent,
+            language=language,
+            deps=deps or self._deps(request, language, recent),
+            correction=request.text,
+            current=current,
+        )
+        draft = _with_added_option(draft or current, request.text, language=language)
+        if draft is None:
+            if current is None:
+                return None
+            draft = current
+        wants_photo = (
+            wants_poll_photo(request.text)
+            or _payload_wants_photo(open_action.payload if open_action is not None else None)
+            or await self._recent_wants_photo(request.chat_id, request.thread_id)
+        )
+        if open_action is not None and open_action.owner_user_id is not None:
+            await self._close_open(request.chat_id, open_action.owner_user_id, request.thread_id)
+        else:
+            await self._close_chat(request.chat_id, request.thread_id)
+        prompt = await self._draft_prompt_ids(
+            chat_id=request.chat_id,
+            user_id=owner_id,
+            thread_id=request.thread_id,
+            draft=draft,
+            language=language,
+            ask_key=_payload_ask_key(open_action.payload if open_action is not None else None),
+            wants_photo=wants_photo,
+        )
         return self._prompt_result(request, language, prompt)
 
     async def recent_context(self, chat_id: int, thread_id: int) -> str:
@@ -368,6 +525,7 @@ class PollService:
                 language,
                 ask_key=_payload_ask_key(action.payload),
                 retry=True,
+                wants_photo=_payload_wants_photo(action.payload),
             )
             return self._prompt_result(request, language, prompt)
         prompt = await self._draft_prompt(
@@ -375,6 +533,7 @@ class PollService:
             exact,
             language,
             ask_key=_payload_ask_key(action.payload),
+            wants_photo=_payload_wants_photo(action.payload) or wants_poll_photo(request.text),
         )
         return self._prompt_result(request, language, prompt)
 
@@ -406,6 +565,7 @@ class PollService:
                 language=language,
                 ask_key=_payload_ask_key(payload),
                 ask_fix=True,
+                wants_photo=_payload_wants_photo(payload),
             )
             return CallbackOutcome(
                 edit=Screen(text=strings.POLL_FIX_WAIT),
@@ -507,6 +667,7 @@ class PollService:
         *,
         ask_key: str = "",
         retry: bool = False,
+        wants_photo: bool = False,
     ) -> PollPrompt:
         return await self._draft_prompt_ids(
             chat_id=request.chat_id,
@@ -516,6 +677,7 @@ class PollService:
             language=language,
             ask_key=ask_key,
             retry=retry,
+            wants_photo=wants_photo,
         )
 
     async def _draft_prompt_ids(
@@ -529,12 +691,15 @@ class PollService:
         ask_key: str = "",
         retry: bool = False,
         ask_fix: bool = False,
+        wants_photo: bool = False,
     ) -> PollPrompt:
         strings = catalog(language)
         expires = datetime.now(timezone.utc) + ACTION_TTL
         payload = draft.as_payload()
         if ask_key:
             payload["ask_key"] = ask_key
+        if wants_photo:
+            payload["wants_photo"] = True
         send = await self._pending.add(
             kind="poll_send",
             chat_id=chat_id,
@@ -614,11 +779,26 @@ class PollService:
         found.sort(key=lambda action: action.created_at)
         return found[0]
 
+    async def _open_chat_poll_action(self, chat_id: int, thread_id: int) -> PendingAction | None:
+        found: list[PendingAction] = []
+        for kind in POLL_KINDS:
+            found.extend(await self._pending.list_open_in_chat(chat_id, thread_id, kind=kind))
+        if not found:
+            return None
+        found.sort(key=lambda action: action.created_at)
+        drafts = [action for action in found if action.kind in {"poll_draft", "poll_fix_reply"}]
+        return (drafts or found)[0]
+
     async def _close_open(self, chat_id: int, user_id: int, thread_id: int) -> None:
         for kind in POLL_KINDS:
             for action in await self._pending.list_open_for_owner(user_id, kind=kind):
                 if action.chat_id == chat_id and action.thread_id == thread_id:
                     await self._pending.consume_if_owner(action.id, user_id)
+
+    async def _close_chat(self, chat_id: int, thread_id: int) -> None:
+        for kind in POLL_KINDS:
+            for action in await self._pending.list_open_in_chat(chat_id, thread_id, kind=kind):
+                await self._pending.consume(action.id)
 
     def _deps(self, request: TurnRequest, language: str, context: str) -> AgentDeps:
         return AgentDeps(
@@ -680,6 +860,29 @@ def _payload_ask_key(payload: dict[str, Any] | None) -> str:
     if not payload:
         return ""
     return str(payload.get("ask_key") or "")
+
+
+def _payload_wants_photo(payload: dict[str, Any] | None) -> bool:
+    return bool(payload and payload.get("wants_photo"))
+
+
+def _with_added_option(
+    draft: PollDraft | None,
+    followup: str,
+    *,
+    language: str,
+) -> PollDraft | None:
+    option = added_poll_option(followup)
+    if draft is None:
+        return None
+    if not option:
+        return draft
+    existing = {item.casefold() for item in draft.options}
+    if option.casefold() in existing:
+        return draft
+    if len(draft.options) >= 6:
+        return draft
+    return normalize_draft(draft.question, (*draft.options, option), language=language)
 
 
 def _fallback_draft(

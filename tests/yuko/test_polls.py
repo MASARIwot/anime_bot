@@ -40,6 +40,10 @@ def test_looks_like_poll_ask_and_exact_parse() -> None:
     assert looks_like_poll_ask("проголосуємо, що дивимось")
     assert not looks_like_poll_ask("опитування було цікаве")
     assert not looks_like_poll_ask("Юко, привіт")
+    assert looks_like_poll_ask("Зроби опитування хто з них краще")
+    assert looks_like_poll_ask("Зроби меню , з кнопочками і текстом , і фото")
+    assert not looks_like_poll_ask("меню")
+    assert not looks_like_poll_ask("меню кав'ярні")
     exact = parse_exact_poll(
         "Юко, зроби опитування:\nЩо дивимось сьогодні?\n1. Frieren\n2. Аптекарка\n3. Dungeon Meshi"
     )

@@ -108,6 +108,16 @@ def test_bare_cafe_menu_word_stays_silent_in_group() -> None:
     assert decide(_request(text="меню кав'ярні")).should_reply is False
 
 
+def test_poll_and_button_menu_asks_open_group_gate_without_name() -> None:
+    for text in (
+        "Зроби опитування хто з них краще",
+        "Зроби меню , з кнопочками і текстом , і фото",
+    ):
+        decision = decide(_request(chat_id=-5530821534, chat_type="group", text=text))
+        assert decision.should_reply is True, text
+        assert decision.reason == "poll", text
+
+
 def test_catalog_browse_ask_ignores_keyword_cooldown() -> None:
     clock = ReplyClock()
     now = datetime(2026, 12, 22, 10, 33, 0)
