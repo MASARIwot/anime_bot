@@ -48,7 +48,7 @@ HOURLY_RETENTION_DAYS: Final = 14
 SAMPLE_SAFETY_MAX_ROWS: Final = 20_000
 DEFAULT_STATS_HOURS: Final = 6
 
-# Display groups for Support /stats (order matters).
+# Display groups for operator /stats (order matters).
 STATS_GROUPS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     ("Handlers", (MetricName.HANDLER_TURN,)),
     ("LLM", (MetricName.LLM_VIBE, MetricName.LLM_INTENT, MetricName.LLM_REPLY)),

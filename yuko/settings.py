@@ -97,7 +97,7 @@ class Settings(BaseSettings):
         default="https://store.steampowered.com",
         alias="STEAM_STORE_BASE",
     )
-    # Optional Telegraph account for Support /docs (edit stable page when path set).
+    # Optional Telegraph account for operator /docs (edit stable page when path set).
     telegraph_access_token: str | None = Field(default=None, alias="TELEGRAPH_ACCESS_TOKEN")
     telegraph_docs_path: str | None = Field(default=None, alias="TELEGRAPH_DOCS_PATH")
     telegraph_author_name: str = Field(default="Yuko", alias="TELEGRAPH_AUTHOR_NAME")

@@ -1,4 +1,4 @@
-"""Support-chat /stats: gate + render aggregates. No writes, no retention."""
+"""Operator /stats: maintenance-chat gate + render aggregates. No writes, no retention."""
 
 from __future__ import annotations
 
@@ -16,11 +16,12 @@ from yuko.domain.metrics import (
 )
 from yuko.repositories.metrics import MetricsRepository
 from yuko.services.metrics.recorder import MetricsRecorder
+from yuko.services.operator_gate import MaintenanceOperatorGate
 from yuko.settings import ConfigLoader
 
 
 class StatsService:
-    """Support-chat /stats: ADMIN_IDS only inside MODERATION_CHAT_ID."""
+    """Operator /stats: ADMIN_IDS only inside MAINTENANCE_CHAT_ID."""
 
     def __init__(
         self,
@@ -28,15 +29,15 @@ class StatsService:
         config: ConfigLoader,
         *,
         recorder: MetricsRecorder | None = None,
+        gate: MaintenanceOperatorGate | None = None,
     ) -> None:
         self._repo = repo
         self._config = config
         self._recorder = recorder
+        self._gate = gate or MaintenanceOperatorGate(config)
 
     def allowed(self, *, user_id: int, chat_id: int) -> bool:
-        if user_id not in self._config.admin_ids:
-            return False
-        return int(chat_id) == int(self._config.moderation_chat_id)
+        return self._gate.allowed(user_id=user_id, chat_id=chat_id)
 
     async def render(self, *, hours: int = DEFAULT_STATS_HOURS) -> str:
         rows = await self._repo.aggregate_window(hours=hours)

@@ -69,7 +69,7 @@ flowchart TB
 | Layer | Package | Owns | Must not |
 |---|---|---|---|
 | **Presentation** | `yuko/telegram/` | aiogram handlers, middleware, presenters, send/delivery | Business rules, SQL, model prompts |
-| **Application** | `yuko/services/` | Turn pipeline, commands, callbacks, browse, metrics, Support `/docs` publish, scheduler | Import aiogram types; raw SQL |
+| **Application** | `yuko/services/` | Turn pipeline, commands, callbacks, browse, metrics, operator `/docs` publish, scheduler | Import aiogram types; raw SQL |
 | **Domain** | `yuko/domain/` | Plain dataclasses/enums (`turn`, `catalog_browse`, `metrics`, `view`, …) | I/O of any kind |
 | **Adapters** | `repositories/`, `agents/`, `integrations/` | Postgres, PydanticAI, external HTTP/media (incl. Telegraph and Mermaid PNG hosts) | Call each other sideways into handlers |
 
@@ -96,7 +96,7 @@ flowchart LR
   RT --> SCH[Scheduler]
 ```
 
-`build_runtime` is the only place that should `new` shared process-local collaborators (browse cache, browse busy lock, metrics recorder, catalog clients, outbound HTTP session, …) and pass them in. Handlers read collaborators from the dispatcher; they do not construct them.
+`build_runtime` is the only place that should `new` shared process-local collaborators (browse cache, browse busy lock, metrics recorder, operator gate, catalog clients, outbound HTTP session, …) and pass them in. Handlers read collaborators from the dispatcher; they do not construct them.
 
 **Outbound HTTP:** `integrations/http_session.create_outbound_session` builds one keep-alive `aiohttp.ClientSession` (bounded connector + DNS cache). It is injected into Jikan, AniList, franchise catalogs, Steam store/news, DuckDuckGo, Gallery40k (Primarch portraits), Fandom pageimages helper, Telegraph, Mermaid PNG hosts (mermaid.ink / Kroki), and `ImageDiskCache`, then closed in `yuko.main.close_runtime`. Clients still accept `session=None` for tests (ephemeral session per call). When a `MetricsRecorder` is passed in, `OutboundHttpSession` wraps that session and records each `get` / `post` / `head` (counts, latency including body read, HTTP ≥400 and transport errors) without awaiting Postgres.
 
@@ -138,9 +138,13 @@ flowchart TB
 
 Live sets today: Primarchs (`warhammer40k:primarchs`), Genshin characters (`genshin:characters`). Portrait/egress quirks stay under [Live UX / ops debt](#live-ux--ops-debt-pointer).
 
+## Operator command gate
+
+`/stats` and `/docs` share `services/operator_gate.py` (`MaintenanceOperatorGate`): `ADMIN_IDS` and `chat_id == MAINTENANCE_CHAT_ID`. Any other chat, including moderation and café, stays a silent drop. The composition root builds one gate and injects it into `StatsService` and `DocsPublishService`.
+
 ## Metrics package
 
-Support `/stats` (no Prometheus). Hot-path timing writes samples; the scheduler rolls them up.
+Operator `/stats` (no Prometheus). Hot-path timing writes samples; the scheduler rolls them up.
 
 | Module | Responsibility |
 |---|---|
@@ -149,12 +153,12 @@ Support `/stats` (no Prometheus). Hot-path timing writes samples; the scheduler 
 | `services/metrics/recorder.py` | Non-blocking queue → Postgres samples |
 | `services/metrics/timing.py` | `span` / `timed` (talks to `SampleSink` only) |
 | `services/metrics/retention.py` | Age TTL + minute/hour downsample |
-| `services/metrics/stats.py` | Support gate + aggregate render |
+| `services/metrics/stats.py` | Maintenance gate + aggregate render |
 | `integrations/http_metrics.py` | Classify outbound URLs; meter the shared session |
 
-Wired in the composition root: `MetricsRecorder`, `MetricsRetentionService`, `StatsService`. Catalog browse records `catalog_browse.menu` / `catalog_browse.card` through the injected recorder. The shared outbound session records `api.*` samples (Jikan, AniList, Steam, DuckDuckGo, Gallery40k, Fandom, Telegraph, franchise catalogs, image fetches) through the same recorder.
+Wired in the composition root: `MetricsRecorder`, `MetricsRetentionService`, `StatsService`, `MaintenanceOperatorGate`. Catalog browse records `catalog_browse.menu` / `catalog_browse.card` through the injected recorder. The shared outbound session records `api.*` samples (Jikan, AniList, Steam, DuckDuckGo, Gallery40k, Fandom, Telegraph, franchise catalogs, image fetches) through the same recorder.
 
-## Docs publish (Support `/docs`)
+## Docs publish (operator `/docs`)
 
 | Module | Responsibility |
 |---|---|
@@ -163,7 +167,7 @@ Wired in the composition root: `MetricsRecorder`, `MetricsRetentionService`, `St
 | `services/docs_mermaid.py` | Extract and fingerprint Mermaid fences from `docs/architecture.md` |
 | `services/docs_diagrams.py` | Markdown diagrams → verified image URLs |
 | `services/docs_markdown.py` | Repo Markdown → Telegraph Node arrays; Mermaid → `figure`/`img` when a URL exists |
-| `services/docs_publish.py` | Support gate + disk read + diagram URLs + edit-or-create |
+| `services/docs_publish.py` | Maintenance gate + disk read + diagram URLs + edit-or-create |
 
 Wired in the composition root as `DocsPublishService`, with `TelegraphClient` on the shared outbound HTTP session. Always re-reads the catalog file from disk so deploys that change `docs/architecture.md` show up on the next `/docs`. The Docker image must include `docs/` (see Dockerfile); Compose only bind-mounts `./data`, so host `docs/` is not visible otherwise.
 
@@ -171,7 +175,7 @@ Wired in the composition root as `DocsPublishService`, with `TelegraphClient` on
 
 Required env: `BOT_TOKEN`, `OPENAI_API_KEY`, `DATABASE_URL` (Compose-provided), `ADMIN_IDS`, `MODERATION_CHAT_ID`, `MAINTENANCE_CHAT_ID`, `ALARM_CHAT_ID`.  
 `FEEDBACK_CHAT_ID` defaults to `MAINTENANCE_CHAT_ID`. Repeated honest gaps (catalog/Steam miss, English-only news asked in Ukrainian, repeated asks to add a capability) post a few short Ukrainian lines with a count and gap type to `FEEDBACK_CHAT_ID`. That is not moderation Support. The job does not change code, prompt rules, or deploy.  
-Optional Support `/docs` Telegraph: `TELEGRAPH_ACCESS_TOKEN`, `TELEGRAPH_DOCS_PATH` (stable `editPage` path), `TELEGRAPH_AUTHOR_NAME` (default `Yuko`), `TELEGRAPH_API_BASE` (default `https://api.telegra.ph`). Without token/path the bot creates an account and page per process.  
+Optional operator `/docs` Telegraph: `TELEGRAPH_ACCESS_TOKEN`, `TELEGRAPH_DOCS_PATH` (stable `editPage` path), `TELEGRAPH_AUTHOR_NAME` (default `Yuko`), `TELEGRAPH_API_BASE` (default `https://api.telegra.ph`). Without token/path the bot creates an account and page per process.  
 **Only numeric Telegram IDs matter**; chat display names are irrelevant to config.
 
 ## Tests and ops
@@ -200,15 +204,15 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 - A hello or a thanks gets one free `setMessageReaction` (🤗 / 🙏). Those are allowed `ReactionTypeEmoji` values.
 - Other messages stay without a reaction. Commands, bot messages, opted-out users, and staff chats are skipped.
 
-## Operator `/stats` (Support)
+## Operator `/stats` (maintenance)
 
-- `/stats` is Support-only: `ADMIN_IDS` inside `MODERATION_CHAT_ID`. Module map: [Metrics package](#metrics-package).
+- `/stats` is operator-only: `ADMIN_IDS` inside `MAINTENANCE_CHAT_ID`. Shared gate: [Operator command gate](#operator-command-gate). Module map: [Metrics package](#metrics-package).
 - Retention: raw → **minute** (~90s), minutes keep **48h** → **hourly**, hourly keep **14 days**. A raw-row cap is only an emergency backstop.
 - Display: last 6h handlers / LLM / external tools / catalog browse / outbound HTTP (`n`, `p50`, `p95`, `max`, optional `err`).
 
-## Operator `/docs` (Support)
+## Operator `/docs` (maintenance)
 
-- Same gate as `/stats`: `ADMIN_IDS` inside `MODERATION_CHAT_ID`.
+- Same gate as `/stats`: `ADMIN_IDS` inside `MAINTENANCE_CHAT_ID`.
 - Reads `docs/architecture.md` from disk on every call (fresh after deploy), publishes via Telegraph (`integrations/telegraph.py` + `services/docs_publish.py` + `services/docs_markdown.py`), replies with a plain `telegra.ph` URL (Instant View / page — not a Mini App).
 - Prefer `editPage` when `TELEGRAPH_ACCESS_TOKEN` + `TELEGRAPH_DOCS_PATH` are set (stable URL); otherwise create a page (token/path remembered in-process). Edit failure falls back to create.
 - Mermaid fences stay source in this file for GitHub. `/docs` asks mermaid.ink (Kroki if needed) for a PNG and embeds that HTTPS image on the Telegraph page. Telegraph does not run Mermaid. A render miss leaves the fence as a `pre` block.

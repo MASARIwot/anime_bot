@@ -1,4 +1,4 @@
-"""Menu administration and Support /stats + /docs. Allowed only for configured admin ids."""
+"""Menu administration and operator /stats + /docs. Allowed only for configured admin ids."""
 
 from __future__ import annotations
 
@@ -109,7 +109,7 @@ async def stats_command(
     bot_identity: BotIdentity,
     stats: StatsService,
 ) -> None:
-    """Latency/counters for Support chat only (ADMIN_IDS + MODERATION_CHAT_ID)."""
+    """Latency/counters for maintenance chat only (ADMIN_IDS + MAINTENANCE_CHAT_ID)."""
     if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
         return
     if not stats.allowed(user_id=message.from_user.id, chat_id=message.chat.id):
@@ -124,7 +124,7 @@ async def docs_command(
     bot_identity: BotIdentity,
     docs: DocsPublishService,
 ) -> None:
-    """Publish docs/architecture.md to Telegraph; Support-only (same gate as /stats)."""
+    """Publish docs/architecture.md to Telegraph; same maintenance gate as /stats."""
     if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
         return
     if not docs.allowed(user_id=message.from_user.id, chat_id=message.chat.id):
@@ -132,7 +132,7 @@ async def docs_command(
     try:
         result = await docs.publish("architecture")
     except Exception:
-        logger.exception("Support /docs publish failed")
+        logger.exception("Operator /docs publish failed")
         await message.reply("Не вдалося опублікувати docs на Telegraph.")
         return
     # Plain telegra.ph URL — Telegram opens Instant View / page (not a Mini App).

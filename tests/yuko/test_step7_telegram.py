@@ -69,6 +69,12 @@ async def test_command_scopes_cover_languages_and_tasks() -> None:
     assert "moderate" in {item.command for item in group_commands("uk")}
     assert any(item.command == "memory" and item.is_ephemeral for item in group_commands("en"))
     assert "menu_add" in {item.command for item in admin_commands("uk")}
+    uk_admin = {item.command: item.description for item in admin_commands("uk")}
+    en_admin = {item.command: item.description for item in admin_commands("en")}
+    assert uk_admin["stats"] == "Статистика (maintenance)"
+    assert uk_admin["docs"] == "Документація (maintenance)"
+    assert en_admin["stats"] == "Stats (maintenance)"
+    assert en_admin["docs"] == "Docs (maintenance)"
     assert any(call[0] == "menu" for call in bot.calls)
     descriptions = {item.description for item in private_commands("uk")}
     assert "Задачі" in descriptions

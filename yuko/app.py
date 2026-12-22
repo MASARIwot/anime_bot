@@ -64,6 +64,7 @@ from yuko.services.menu_seed import seed_menu_if_empty
 from yuko.services.docs_diagrams import DocsDiagramService
 from yuko.services.docs_publish import DocsPublishService
 from yuko.services.metrics import MetricsRecorder, MetricsRetentionService, StatsService
+from yuko.services.operator_gate import MaintenanceOperatorGate
 from yuko.services.ops import OpsService
 from yuko.services.picker import AnimePickerService
 from yuko.services.polls import PollService
@@ -158,7 +159,8 @@ async def build_runtime(
     metrics_repo = PostgresMetricsRepository(sessions)
     metrics_recorder = MetricsRecorder(metrics_repo)
     metrics_retention = MetricsRetentionService(metrics_repo)
-    stats = StatsService(metrics_repo, config, recorder=metrics_recorder)
+    operator_gate = MaintenanceOperatorGate(config)
+    stats = StatsService(metrics_repo, config, recorder=metrics_recorder, gate=operator_gate)
     # One keep-alive ClientSession for outbound catalog/poster HTTP (closed in main).
     # The session records each call into the metrics queue (fire-and-forget).
     http_session = create_outbound_session(metrics=metrics_recorder)
@@ -218,6 +220,7 @@ async def build_runtime(
         config,
         TelegraphClient(api_base=config.telegraph_api_base, session=http_session),
         diagrams=DocsDiagramService(MermaidImageClient(session=http_session)),
+        gate=operator_gate,
     )
     # Size-capped disk cache for catalog/poster bytes (Telegram file_id is primary).
     image_cache = ImageDiskCache(Path("data/image_cache"), session=http_session)

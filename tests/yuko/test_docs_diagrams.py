@@ -1,4 +1,4 @@
-"""Mermaid diagram image URLs for Support /docs Telegraph pages."""
+"""Mermaid diagram image URLs for operator /docs Telegraph pages."""
 
 from __future__ import annotations
 
