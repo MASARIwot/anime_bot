@@ -16,6 +16,7 @@ from yuko.agents.reply import ReplyGenerator
 from yuko.agents.vibe import VibeClassifier
 from yuko.domain.catalog_browse import CatalogBrowseAsk, parse_catalog_browse_ask
 from yuko.domain.gap import GapKind
+from yuko.domain.reply_style import omit_repeated_trailing_emoji
 from yuko.domain.steam import SteamNewsAsk, SteamNewsFeed
 from yuko.domain.turn import OutgoingMessage, ReplyDraft, TurnRequest, TurnResult
 from yuko.domain.view import ConfirmationPrompt, Screen
@@ -605,6 +606,7 @@ class TurnService:
         await self.run_tools(state)
         await self.respond(state)
         await self._collapse_duplicate_reply(state)
+        await self._soften_group_trailing_emoji(state)
         await self.persist(state)
         return self.present(state)
 
@@ -842,6 +844,7 @@ class TurnService:
             text=pick_cafe_flirt_reply(state.language, seed=seed),
             language=state.language,
         )
+        await self._soften_group_trailing_emoji(state)
         await self.persist(state)
         return self.present(state)
 
@@ -869,6 +872,7 @@ class TurnService:
             reply = pick_grammar_aside(state.language, fix)
         state.steps.append("cafe_aside")
         state.draft = ReplyDraft(text=reply, language=state.language)
+        await self._soften_group_trailing_emoji(state)
         await self.persist(state)
         return self.present(state)
 
@@ -1151,12 +1155,14 @@ class TurnService:
 
     async def respond(self, state: _TurnState) -> None:
         state.steps.append("respond")
+        previous_reply = await self._last_assistant_text(state)
         system = await self._persona.build(
             chat_type=state.request.chat_type,
             language=state.language,
             vibe=state.vibe,
             context=state.recalled_block,
             name_ping=state.name_ping and " ".join(state.text.lower().split()) in NAME_ONLY,
+            previous_reply=previous_reply,
         )
         parts = [state.recalled_block, state.tool_context, state.reply_context, state.text]
         user_text = "\n\n".join(part for part in parts if part)
@@ -1202,11 +1208,7 @@ class TurnService:
             language=state.language,
         )
 
-    async def _collapse_duplicate_reply(self, state: _TurnState) -> None:
-        """Avoid re-sending the same memory answer on 'так подивися' follow-ups."""
-        draft = state.draft
-        if draft is None or not (draft.text or "").strip():
-            return
+    async def _last_assistant_text(self, state: _TurnState) -> str:
         recent = await self._messages.recent_in_thread(
             state.request.chat_id, state.request.thread_id, limit=12
         )
@@ -1214,6 +1216,28 @@ class TurnService:
         last_text = (last_assistant.content or "").strip() if last_assistant else ""
         if not last_text:
             last_text = (state.bot_snippet or "").strip()
+        return last_text
+
+    async def _soften_group_trailing_emoji(self, state: _TurnState) -> None:
+        """Group replies may omit a closer emoji; they must not reuse the last one."""
+        if state.request.chat_type not in {"group", "supergroup"}:
+            return
+        draft = state.draft
+        if draft is None or not (draft.text or "").strip():
+            return
+        previous = await self._last_assistant_text(state)
+        softened = omit_repeated_trailing_emoji(draft.text, previous)
+        if softened == draft.text:
+            return
+        state.steps.append("emoji_style")
+        state.draft = replace(draft, text=softened)
+
+    async def _collapse_duplicate_reply(self, state: _TurnState) -> None:
+        """Avoid re-sending the same memory answer on 'так подивися' follow-ups."""
+        draft = state.draft
+        if draft is None or not (draft.text or "").strip():
+            return
+        last_text = await self._last_assistant_text(state)
         if not last_text:
             return
         # Live TEST: the model paraphrases ARIA on «так подивися», so a 0.82
