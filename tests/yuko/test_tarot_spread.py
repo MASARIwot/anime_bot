@@ -204,7 +204,7 @@ def test_spread_service_uses_committed_images_and_short_uk_captions() -> None:
     assert page.text.startswith("<b>Минуле — ")
     assert "Зараз — " not in page.text.split("<b>Разом:</b>")[0]
     assert "<b>Разом:</b> " in page.text
-    assert "Напруга між ними:" in page.text
+    assert " → " in page.text.split("<b>Разом:</b> ", 1)[1]
     assert "Наступний крок:" in page.text
     assert "минуле — " not in page.text
     assert "; зараз — " not in page.text
@@ -267,7 +267,7 @@ async def test_spread_ask_deals_cards_not_a_poll(sessions) -> None:
     joined = result.messages[0].text
     assert joined.startswith("<b>Минуле — ")
     assert "Разом:" in joined
-    assert "Напруга між ними:" in joined
+    assert " → " in joined.split("Разом:", 1)[1]
     assert "Опитування скасовано." not in joined
     assert "Чернетка опитування" not in joined
     assert drafter.calls == 0
@@ -457,8 +457,11 @@ def test_live_sample_summary_is_a_synthesis_not_three_glosses() -> None:
         DealtCard(key="pentacles-13", reversed=True),
     )
     summary = service.synthesis_for(dealt, language="uk")
-    assert summary.startswith("<b>Разом:</b> ")
-    assert "Напруга між ними:" in summary
+    assert summary.startswith(
+        "<b>Разом:</b> Десятка Жезлів → Дев'ятка Пентаклів → Королева Пентаклів. "
+    )
+    assert "тягнуть у різні боки" in summary
+    assert "Королева Пентаклів лежить перевернутою картою" in summary
     assert "Наступний крок:" in summary
     assert "минуле — " not in summary
     assert "Важкий вантаж, який уже час скласти" not in summary
@@ -466,7 +469,6 @@ def test_live_sample_summary_is_a_synthesis_not_three_glosses() -> None:
     assert "практична турбота і вміння облаштувати" not in summary
     assert summary == service.synthesis_for(dealt, language="uk")
     assert len(summary) < 320
-    assert "а зараз ти маєш " in summary
     assert "поступається" not in summary
 
 
@@ -475,15 +477,16 @@ def test_synthesis_copy_stays_case_safe_across_many_deals() -> None:
     for index in range(200):
         dealt = deal_from_seed(f"case-{index}", KEYS, count=3)
         summary = service.synthesis_for(dealt, language="uk")
-        assert summary.startswith("<b>Разом:</b> Минуле ще тримає ")
-        assert " а зараз ти маєш " in summary
-        assert "Напруга між ними: " in summary
+        assert summary.startswith("<b>Разом:</b> ")
+        assert summary.count(" → ") == 2
+        assert summary.endswith(".")
         assert "Наступний крок: " in summary
         assert "поступається" not in summary
         assert "«" not in summary
         assert len(summary) < 360
         english = service.synthesis_for(dealt, language="en")
-        assert english.startswith("<b>The spread:</b> The past still holds ")
+        assert english.startswith("<b>The spread:</b> ")
+        assert english.count(" → ") == 2
         assert "Next step: " in english
 
 

@@ -42,12 +42,33 @@ def escape(value: object) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class TarotPage:
+    """One dealt card on its page. Photo, caption and media cache key all come from it."""
+
+    index: int
+    position: str
+    hit: DealtCard
+    card: TarotCard
+    caption: str
+
+    @property
+    def photo_path(self) -> str | None:
+        path = self.card.image_path
+        return str(path) if path.is_file() else None
+
+    @property
+    def cache_key(self) -> str:
+        return f"tarot:{self.card.key}"
+
+
+@dataclass(frozen=True, slots=True)
 class TarotSpreadView:
     """One Telegram reply: current card photo, caption, optional pager."""
 
     message: OutgoingMessage
     screen: Screen | None = None
     prompt: TarotSpreadPrompt | None = None
+    page: TarotPage | None = None
 
 
 class TarotSpreadService:
@@ -60,6 +81,7 @@ class TarotSpreadService:
     ) -> None:
         self._pending = pending
         self._deck = deck if deck is not None else TarotDeck()
+        self._cards = {card.key: card for card in self._deck.cards()}
 
     def parse(self, text: str) -> TarotSpreadAsk | None:
         return parse_tarot_spread_ask(text)
@@ -104,7 +126,7 @@ class TarotSpreadService:
         if parsed is None:
             return None
         dealt = self.deal_for_request(request, parsed)
-        return self._view_from_dealt(
+        return self.view_for_dealt(
             dealt,
             language=language,
             page=page,
@@ -146,7 +168,7 @@ class TarotSpreadService:
                 },
             )
             action_id = stored.id
-        return self._view_from_dealt(
+        return self.view_for_dealt(
             dealt,
             language=language,
             page=0,
@@ -181,20 +203,19 @@ class TarotSpreadService:
         dealt = self._dealt_from_payload(payload)
         if not dealt:
             return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
-        view = self._view_from_dealt(
+        view = self.view_for_dealt(
             dealt,
             language=language,
             page=page,
             action_id=action_id,
         )
-        if view is None or view.screen is None:
+        if view is None or view.screen is None or view.page is None:
             return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
-        card = self._card_for(dealt[page])
         return CallbackOutcome(
             post=view.screen,
-            photo_path=view.message.photo_path,
-            photo_caption=view.message.text,
-            cache_key=f"tarot:{card.key}" if card is not None else None,
+            photo_path=view.page.photo_path,
+            photo_caption=view.page.caption,
+            cache_key=view.page.cache_key,
             changed=True,
             present=PresentMode.REPLACE,
             edit_only=True,
@@ -213,13 +234,13 @@ class TarotSpreadService:
             return self._one_card_summary(dealt[0], english=english)
         return self._three_card_synthesis(dealt, english=english)
 
-    def _view_from_dealt(
+    def view_for_dealt(
         self,
         dealt: tuple[DealtCard, ...],
         *,
         language: str,
-        page: int,
-        action_id: str | None,
+        page: int = 0,
+        action_id: str | None = None,
     ) -> TarotSpreadView | None:
         if not dealt:
             return None
@@ -227,50 +248,51 @@ class TarotSpreadService:
         positions = (_POSITIONS_EN if english else _POSITIONS_UK).get(len(dealt))
         if positions is None:
             positions = tuple(str(index) for index in range(1, len(dealt) + 1))
-        page = page % len(dealt)
-        hit = dealt[page]
-        card = self._card_for(hit)
-        if card is None:
+        current = self._page(dealt, page=page % len(dealt), positions=positions, english=english)
+        if current is None:
             return None
-        caption = self._page_caption(
-            dealt,
-            page=page,
-            positions=positions,
-            english=english,
-        )
         message = OutgoingMessage(
-            text=caption,
+            text=current.caption,
             html=True,
-            photo_path=self._photo_path(card),
+            photo_path=current.photo_path,
         )
         screen = None
         prompt = None
         if action_id and len(dealt) > 1:
             screen = self._pager_screen(
                 positions,
-                page=page,
+                page=current.index,
                 language=language,
                 action_id=action_id,
             )
             prompt = TarotSpreadPrompt(action_id=action_id)
-        return TarotSpreadView(message=message, screen=screen, prompt=prompt)
+        return TarotSpreadView(message=message, screen=screen, prompt=prompt, page=current)
 
-    def _page_caption(
+    def _page(
         self,
         dealt: tuple[DealtCard, ...],
         *,
         page: int,
         positions: tuple[str, ...],
         english: bool,
-    ) -> str:
+    ) -> TarotPage | None:
         hit = dealt[page]
         card = self._card_for(hit)
-        assert card is not None
+        if card is None:
+            return None
         lines = [self._caption(card, hit, position=positions[page], english=english)]
-        summary = self.synthesis_for(dealt, language="en" if english else "uk")
+        reading = self._position_reading(hit, page=page, count=len(dealt), english=english)
+        if reading:
+            lines.append(reading)
         lines.append("")
-        lines.append(summary)
-        return "\n".join(lines)
+        lines.append(self.synthesis_for(dealt, language="en" if english else "uk"))
+        return TarotPage(
+            index=page,
+            position=positions[page],
+            hit=hit,
+            card=card,
+            caption="\n".join(lines),
+        )
 
     def _pager_screen(
         self,
@@ -324,14 +346,7 @@ class TarotSpreadService:
         return tuple(dealt)
 
     def _card_for(self, hit: DealtCard) -> TarotCard | None:
-        for card in self._deck.cards():
-            if card.key == hit.key:
-                return card
-        return None
-
-    def _photo_path(self, card: TarotCard) -> str | None:
-        path = card.image_path
-        return str(path) if path.is_file() else None
+        return self._cards.get(hit.key)
 
     def _caption(
         self,
@@ -375,37 +390,49 @@ class TarotSpreadService:
         lead = "This card:" if english else "Ця карта:"
         return f"<b>{escape(lead)}</b> {escape(meaning)}."
 
+    def _position_reading(
+        self,
+        hit: DealtCard,
+        *,
+        page: int,
+        count: int,
+        english: bool,
+    ) -> str:
+        """This card read in its own slot, so every page says something of its own."""
+        cue = self._cue_for(hit)
+        if cue is None or count != 3:
+            return ""
+        hold = self._hold(hit, cue, english=english)
+        # Hold cues are accusative («важку ношу»), so every frame takes a transitive verb.
+        frames = _POSITION_FRAMES_EN if english else _POSITION_FRAMES_UK
+        return f"<i>{escape(frames[page].format(hold=hold))}</i>"
+
     def _three_card_synthesis(
         self,
         dealt: tuple[DealtCard, ...],
         *,
         english: bool,
     ) -> str:
-        """Read Past / Now / Next together: tension, then the next step."""
+        """Read Past / Now / Next together from the dealt cards: their names,
+        how their motifs relate, how many lie reversed, and the next step."""
+        lead = "The spread:" if english else "Разом:"
         cues = [self._cue_for(hit) for hit in dealt]
-        if any(cue is None for cue in cues) or len(cues) < 3:
-            lead = "The spread:" if english else "Разом:"
+        cards = [self._card_for(hit) for hit in dealt]
+        if len(dealt) != 3 or any(cue is None for cue in cues) or any(card is None for card in cards):
             return f"<b>{escape(lead)}</b>"
-        past, now, nxt = cues[0], cues[1], cues[2]
-        assert past is not None and now is not None and nxt is not None
-        past_hold = self._hold(dealt[0], past, english=english)
-        now_hold = self._hold(dealt[1], now, english=english)
+        past, now, nxt = (cue for cue in cues if cue is not None)
+        titles = [
+            (card.title_en if english else card.title_uk) for card in cards if card is not None
+        ]
+        chain = " → ".join(titles) + "."
+        theme = self._theme(past.motif, now.motif, nxt.motif, english=english)
+        orientation = self._orientation(dealt, titles, english=english)
         step = self._step(dealt[2], nxt, english=english)
-        tension = self._tension(past.motif, now.motif, nxt.motif, english=english)
-        # Hold cues are accusative («важку ношу»), so both clauses take a transitive verb.
-        if english:
-            body = (
-                f"The past still holds {past_hold}, and now you have {now_hold}. "
-                f"The tension: {tension}. "
-                f"Next step: {step}."
-            )
-            return f"<b>The spread:</b> {escape(body)}"
-        body = (
-            f"Минуле ще тримає {past_hold}, а зараз ти маєш {now_hold}. "
-            f"Напруга між ними: {tension}. "
-            f"Наступний крок: {step}."
+        advice = (
+            f"Next step: {step}." if english else f"Наступний крок: {step}."
         )
-        return f"<b>Разом:</b> {escape(body)}"
+        body = " ".join(part for part in (chain, theme, orientation, advice) if part)
+        return f"<b>{escape(lead)}</b> {escape(body)}"
 
     def _cue_for(self, hit: DealtCard) -> SpreadCue | None:
         return SPREAD_CUES.get(hit.key)
@@ -420,7 +447,7 @@ class TarotSpreadService:
             return cue.step_rev_en if english else cue.step_rev_uk
         return cue.step_en if english else cue.step_uk
 
-    def _tension(
+    def _theme(
         self,
         past: str,
         now: str,
@@ -428,19 +455,66 @@ class TarotSpreadService:
         *,
         english: bool,
     ) -> str:
+        """One sentence whose shape follows how the three motifs relate."""
         labels = MOTIF_EN if english else MOTIF_UK
-        past_label = labels.get(past, past)
-        now_label = labels.get(now, now)
-        next_label = labels.get(nxt, nxt)
-        # Motif labels are nominative, so every slot here is a subject.
+        p, n, x = (labels.get(motif, motif) for motif in (past, now, nxt))
+        # Motif labels are nominative, so every slot here is a subject; present tense
+        # keeps the verbs free of gender agreement.
         if english:
             if past == now == nxt:
-                return f"{past_label} runs through the whole spread"
+                return f"All three cards speak of one thing: {p} runs through the whole spread."
             if past == now:
-                return f"{past_label} has not let go yet, and {next_label} waits ahead"
-            return f"{past_label} and {now_label} pull in different directions, and {next_label} waits ahead"
+                return f"{_capital(p)} still holds both the past and the present, and {x} comes next."
+            if now == nxt:
+                return f"{_capital(p)} stays behind; from now on {n} leads."
+            if past == nxt:
+                return f"{_capital(n)} is only a breather: {p} from the past returns ahead."
+            return f"{_capital(p)} and {n} pull in different directions, and {x} waits ahead."
         if past == now == nxt:
-            return f"{past_label} тягнеться крізь увесь розклад"
+            return f"Усі три карти про одне: {p} тягнеться крізь увесь розклад."
         if past == now:
-            return f"{past_label} ще не відпускає, а далі чекає {next_label}"
-        return f"{past_label} і {now_label} тягнуть у різні боки, а далі чекає {next_label}"
+            return f"{_capital(p)} ще тримає і минуле, і теперішнє, а далі на зміну приходить {x}."
+        if now == nxt:
+            return f"{_capital(p)} лишається позаду: тепер і далі головне — {n}."
+        if past == nxt:
+            return f"{_capital(n)} зараз — лише перепочинок: {p} з минулого повертається далі."
+        return f"{_capital(p)} і {n} тягнуть у різні боки, а далі чекає {x}."
+
+    def _orientation(
+        self,
+        dealt: tuple[DealtCard, ...],
+        titles: list[str],
+        *,
+        english: bool,
+    ) -> str:
+        reversed_titles = [title for hit, title in zip(dealt, titles) if hit.reversed]
+        if not reversed_titles:
+            return ""
+        if len(reversed_titles) == 1:
+            title = reversed_titles[0]
+            if english:
+                return f"{title} lies reversed: its force is weaker for now."
+            return f"{title} лежить перевернутою картою: там сила поки слабша."
+        if len(reversed_titles) == 2:
+            if english:
+                return "Two cards lie reversed: do not force it, let the matter ripen."
+            return "Дві карти перевернуті: не форсуй, дай справі дозріти."
+        if english:
+            return "All three cards lie reversed: better to slow down than to push."
+        return "Усі три карти перевернуті: зараз краще пригальмувати, ніж тиснути."
+
+
+def _capital(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+_POSITION_FRAMES_UK = (
+    "Минуле ще тримає {hold}.",
+    "Зараз ти маєш {hold}.",
+    "Далі ти зустрінеш {hold}.",
+)
+_POSITION_FRAMES_EN = (
+    "The past still holds {hold}.",
+    "Now you have {hold}.",
+    "Ahead you meet {hold}.",
+)

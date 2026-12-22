@@ -170,7 +170,7 @@ def _assert_uk_spread(photos: list[str], texts: list[str]) -> None:
     assert len(photos) == 1
     assert photos[0].startswith("<b>Минуле — ")
     assert "<b>Разом:</b> " in photos[0]
-    assert "Напруга між ними:" in photos[0]
+    assert " → " in photos[0].split("<b>Разом:</b> ", 1)[1]
     assert "Наступний крок:" in photos[0]
     assert "минуле — " not in photos[0]
     assert texts == []
