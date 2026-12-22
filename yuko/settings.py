@@ -97,6 +97,14 @@ class Settings(BaseSettings):
         default="https://store.steampowered.com",
         alias="STEAM_STORE_BASE",
     )
+    # Optional Telegraph account for Support /docs (edit stable page when path set).
+    telegraph_access_token: str | None = Field(default=None, alias="TELEGRAPH_ACCESS_TOKEN")
+    telegraph_docs_path: str | None = Field(default=None, alias="TELEGRAPH_DOCS_PATH")
+    telegraph_author_name: str = Field(default="Yuko", alias="TELEGRAPH_AUTHOR_NAME")
+    telegraph_api_base: str = Field(
+        default="https://api.telegra.ph",
+        alias="TELEGRAPH_API_BASE",
+    )
 
     @field_validator("bot_token", "openai_api_key", mode="before")
     @classmethod
@@ -123,6 +131,17 @@ class Settings(BaseSettings):
         if value is None or (isinstance(value, str) and not value.strip()):
             return None
         return value
+
+    @field_validator(
+        "telegraph_access_token",
+        "telegraph_docs_path",
+        mode="before",
+    )
+    @classmethod
+    def _optional_telegraph(cls, value: Any) -> Any:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        return str(value).strip()
 
     @field_validator("import_origin_chat_id", mode="before")
     @classmethod
@@ -332,3 +351,19 @@ class ConfigLoader:
     @property
     def steam_store_base(self) -> str:
         return self._settings.steam_store_base
+
+    @property
+    def telegraph_access_token(self) -> str | None:
+        return self._settings.telegraph_access_token
+
+    @property
+    def telegraph_docs_path(self) -> str | None:
+        return self._settings.telegraph_docs_path
+
+    @property
+    def telegraph_author_name(self) -> str:
+        return self._settings.telegraph_author_name
+
+    @property
+    def telegraph_api_base(self) -> str:
+        return self._settings.telegraph_api_base

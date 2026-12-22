@@ -55,10 +55,10 @@ Startup (`yuko/main.py`): load `ConfigLoader` → open engine/pool → run Alemb
 | `settings.py` | Env validation; single `ConfigLoader` |
 | `domain/` | Plain dataclasses/enums; no I/O |
 | `repositories/` | SQLAlchemy sessions; SQL stays here |
-| `services/` | Turn pipeline, gate, memory, menu, reports, watch, polls, gap notes, metrics/stats, scheduler, entity lookup chain, … |
+| `services/` | Turn pipeline, gate, memory, menu, reports, watch, polls, gap notes, metrics/stats, Support `/docs` publisher, scheduler, entity lookup chain, … |
 | `agents/` | PydanticAI agents (reply, vibe, intent, triage, …) |
 | `telegram/` | Handlers, middleware, presenters, delivery |
-| `integrations/` | External HTTP / media / OpenAI client wrapper; `anime.py` + `anilist.py` fallback chain; `franchise.py` registry + `genshin.py` Project Amber catalog + `warhammer40k.py` Wahapedia 11e CSV catalog + `starrail.py` Project Yatta catalog; `steam.py` public Steam store game lookup; `steam_news.py` official per-app Steam store RSS; `catalog_names.py` UA Cyrillic→Latin name resolver |
+| `integrations/` | External HTTP / media / OpenAI client wrapper; `anime.py` + `anilist.py` fallback chain; `franchise.py` registry + `genshin.py` Project Amber catalog + `warhammer40k.py` Wahapedia 11e CSV catalog + `starrail.py` Project Yatta catalog; `steam.py` public Steam store game lookup; `steam_news.py` official per-app Steam store RSS; `telegraph.py` Support `/docs` publisher; `catalog_names.py` UA Cyrillic→Latin name resolver |
 | `db/` | Engine/pool, Alembic env, blocklist seed |
 | `importer/` | One-shot SQLite → Postgres cutover helper |
 | `i18n/` / `data/` | Strings and static menu/sticker data |
@@ -101,6 +101,7 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 - Small metrics module (`yuko/services/metrics/`): **recorder** (non-blocking queue writes), **timing** (`span`/`timed`), **retention** (age TTL + downsample), **stats** (Support gate + aggregate render). Domain names live in `yuko/domain/metrics.py`; SQL in `yuko/repositories/metrics.py`.
 - Retention is age TTL + downsample, not a crude max-row-only policy: raw → **minute** (~90s), minutes keep **48h** then → **hourly**, hourly keep **14 days**. A raw-row cap is only an emergency backstop.
 - `/stats` reads minute rollups (+ any still-raw tip) for the last 24h: handlers, LLM, external tools, catalog browse.
+- `/docs` is Support-only (same gate as `/stats`). It reads `docs/architecture.md` from disk on every call and publishes to Telegraph (`yuko/integrations/telegraph.py` + `yuko/services/docs_publish.py`), then replies with the plain `telegra.ph` URL (Instant View / page — not a Mini App). Prefer `editPage` when `TELEGRAPH_ACCESS_TOKEN` + `TELEGRAPH_DOCS_PATH` are set (stable URL); otherwise create a page (token/path remembered in-process for later edits). Fresh after deploy because the Markdown is always re-read from the repo file.
 
 ## Moderation → Support (`MODERATION_CHAT_ID`)
 
