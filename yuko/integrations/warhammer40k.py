@@ -26,7 +26,7 @@ from urllib.parse import quote
 
 import aiohttp
 
-from yuko.integrations.http_session import session_scope
+from yuko.integrations.http_session import request_timeout_kwargs, session_scope
 
 from yuko.domain.franchise import CatalogEntry
 from yuko.integrations.catalog_names import (
@@ -407,9 +407,7 @@ class Warhammer40kCatalogClient:
                     headers=_CSV_HEADERS,
                     session_cls=aiohttp.ClientSession,
                 ) as session:
-                    async with session.get(
-                        url, headers=_CSV_HEADERS, timeout=self._timeout
-                    ) as response:
+                    async with session.get(url, headers=_CSV_HEADERS, **request_timeout_kwargs(self._session, self._timeout)) as response:
                         if response.status == 404:
                             return None
                         text = await response.text(encoding="utf-8", errors="replace")

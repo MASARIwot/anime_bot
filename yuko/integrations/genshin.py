@@ -16,7 +16,7 @@ from urllib.parse import urlparse, quote
 
 import aiohttp
 
-from yuko.integrations.http_session import session_scope
+from yuko.integrations.http_session import request_timeout_kwargs, session_scope
 
 from yuko.domain.franchise import CatalogEntry
 from yuko.integrations.catalog_names import CatalogNameResolver, default_genshin_name_resolver
@@ -414,9 +414,7 @@ class GenshinCatalogClient:
                     timeout=self._timeout,
                     session_cls=aiohttp.ClientSession,
                 ) as session:
-                    async with session.head(
-                        url, allow_redirects=True, timeout=self._timeout
-                    ) as response:
+                    async with session.head(url, allow_redirects=True, **request_timeout_kwargs(self._session, self._timeout)) as response:
                         if response.status != 200:
                             return False
                         length = response.headers.get("Content-Length")
@@ -448,7 +446,7 @@ class GenshinCatalogClient:
                     timeout=self._timeout,
                     session_cls=aiohttp.ClientSession,
                 ) as session:
-                    async with session.get(url, timeout=self._timeout) as response:
+                    async with session.get(url, **request_timeout_kwargs(self._session, self._timeout)) as response:
                         if response.status == 404:
                             return None
                         try:

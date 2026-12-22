@@ -77,3 +77,10 @@ async def close_outbound_session(session: aiohttp.ClientSession | None) -> None:
     if session is None or session.closed:
         return
     await session.close()
+
+
+def request_timeout_kwargs(shared: aiohttp.ClientSession | None, timeout: aiohttp.ClientTimeout) -> dict[str, Any]:
+    """Attach timeout only when reusing a shared session (ephemeral already has one)."""
+    if shared is not None:
+        return {"timeout": timeout}
+    return {}

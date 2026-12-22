@@ -15,7 +15,7 @@ from typing import Any, Protocol
 
 import aiohttp
 
-from yuko.integrations.http_session import session_scope
+from yuko.integrations.http_session import request_timeout_kwargs, session_scope
 
 logger = logging.getLogger(__name__)
 
@@ -162,7 +162,7 @@ class JikanClient:
                     timeout=self._timeout,
                     session_cls=aiohttp.ClientSession,
                 ) as session:
-                    async with session.get(url, timeout=self._timeout) as response:
+                    async with session.get(url, **request_timeout_kwargs(self._session, self._timeout)) as response:
                         data = await response.json(content_type=None)
                         if response.status == 200:
                             return data

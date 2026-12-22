@@ -11,7 +11,7 @@ from typing import Any
 
 import aiohttp
 
-from yuko.integrations.http_session import session_scope
+from yuko.integrations.http_session import request_timeout_kwargs, session_scope
 
 logger = logging.getLogger(__name__)
 
@@ -236,9 +236,7 @@ class AniListClient:
                     timeout=self._timeout,
                     session_cls=aiohttp.ClientSession,
                 ) as session:
-                    async with session.post(
-                        self._endpoint, json=payload, timeout=self._timeout
-                    ) as response:
+                    async with session.post(self._endpoint, json=payload, **request_timeout_kwargs(self._session, self._timeout)) as response:
                         try:
                             data = await response.json(content_type=None)
                         except Exception:
