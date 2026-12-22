@@ -71,7 +71,7 @@ flowchart TB
 | **Presentation** | `yuko/telegram/` | aiogram handlers, middleware, presenters, send/delivery | Business rules, SQL, model prompts |
 | **Application** | `yuko/services/` | Turn pipeline, commands, callbacks, browse, metrics, Support `/docs` publish, scheduler | Import aiogram types; raw SQL |
 | **Domain** | `yuko/domain/` | Plain dataclasses/enums (`turn`, `catalog_browse`, `metrics`, `view`, …) | I/O of any kind |
-| **Adapters** | `repositories/`, `agents/`, `integrations/` | Postgres, PydanticAI, external HTTP/media (incl. Telegraph) | Call each other sideways into handlers |
+| **Adapters** | `repositories/`, `agents/`, `integrations/` | Postgres, PydanticAI, external HTTP/media (incl. Telegraph and Mermaid PNG hosts) | Call each other sideways into handlers |
 
 **Boundary rule:** handlers depend on services; services depend on repository protocols, agent facades, and clients. Layers below handlers should not import aiogram types.
 
@@ -98,7 +98,7 @@ flowchart LR
 
 `build_runtime` is the only place that should `new` shared process-local collaborators (browse cache, browse busy lock, metrics recorder, catalog clients, outbound HTTP session, …) and pass them in. Handlers read collaborators from the dispatcher; they do not construct them.
 
-**Outbound HTTP:** `integrations/http_session.create_outbound_session` builds one keep-alive `aiohttp.ClientSession` (bounded connector + DNS cache). It is injected into Jikan, AniList, franchise catalogs, Steam store/news, DuckDuckGo, Gallery40k (Primarch portraits), Fandom pageimages helper, Telegraph, and `ImageDiskCache`, then closed in `yuko.main.close_runtime`. Clients still accept `session=None` for tests (ephemeral session per call). When a `MetricsRecorder` is passed in, `OutboundHttpSession` wraps that session and records each `get` / `post` / `head` (counts, latency including body read, HTTP ≥400 and transport errors) without awaiting Postgres.
+**Outbound HTTP:** `integrations/http_session.create_outbound_session` builds one keep-alive `aiohttp.ClientSession` (bounded connector + DNS cache). It is injected into Jikan, AniList, franchise catalogs, Steam store/news, DuckDuckGo, Gallery40k (Primarch portraits), Fandom pageimages helper, Telegraph, Mermaid PNG hosts (mermaid.ink / Kroki), and `ImageDiskCache`, then closed in `yuko.main.close_runtime`. Clients still accept `session=None` for tests (ephemeral session per call). When a `MetricsRecorder` is passed in, `OutboundHttpSession` wraps that session and records each `get` / `post` / `head` (counts, latency including body read, HTTP ≥400 and transport errors) without awaiting Postgres.
 
 Bot session middlewares (registered in `yuko.main` after runtime exists): **`RetryAfterMiddleware`** (inner) sleeps on Telegram 429 `retry_after` with a retry cap; **`DepartureMiddleware`** (outer) notes send failures that look like the bot left a chat — it does not treat flood-control `TelegramRetryAfter` as departure.
 
@@ -159,8 +159,11 @@ Wired in the composition root: `MetricsRecorder`, `MetricsRetentionService`, `St
 | Module | Responsibility |
 |---|---|
 | `integrations/telegraph.py` | Thin Telegraph HTTP client (`createAccount` / `createPage` / `editPage`) |
-| `services/docs_markdown.py` | Repo Markdown → Telegraph Node arrays |
-| `services/docs_publish.py` | Support gate + disk read + edit-or-create |
+| `integrations/mermaid_images.py` | Public PNG URLs for Mermaid (mermaid.ink, then Kroki) after a PNG fetch check |
+| `services/docs_mermaid.py` | Extract and fingerprint Mermaid fences from `docs/architecture.md` |
+| `services/docs_diagrams.py` | Markdown diagrams → verified image URLs |
+| `services/docs_markdown.py` | Repo Markdown → Telegraph Node arrays; Mermaid → `figure`/`img` when a URL exists |
+| `services/docs_publish.py` | Support gate + disk read + diagram URLs + edit-or-create |
 
 Wired in the composition root as `DocsPublishService`, with `TelegraphClient` on the shared outbound HTTP session. Always re-reads the catalog file from disk so deploys that change `docs/architecture.md` show up on the next `/docs`. The Docker image must include `docs/` (see Dockerfile); Compose only bind-mounts `./data`, so host `docs/` is not visible otherwise.
 
@@ -208,6 +211,7 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 - Same gate as `/stats`: `ADMIN_IDS` inside `MODERATION_CHAT_ID`.
 - Reads `docs/architecture.md` from disk on every call (fresh after deploy), publishes via Telegraph (`integrations/telegraph.py` + `services/docs_publish.py` + `services/docs_markdown.py`), replies with a plain `telegra.ph` URL (Instant View / page — not a Mini App).
 - Prefer `editPage` when `TELEGRAPH_ACCESS_TOKEN` + `TELEGRAPH_DOCS_PATH` are set (stable URL); otherwise create a page (token/path remembered in-process). Edit failure falls back to create.
+- Mermaid fences stay source in this file for GitHub. `/docs` asks mermaid.ink (Kroki if needed) for a PNG and embeds that HTTPS image on the Telegraph page. Telegraph does not run Mermaid. A render miss leaves the fence as a `pre` block.
 
 ## Moderation → Support (`MODERATION_CHAT_ID`)
 

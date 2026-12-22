@@ -12,11 +12,15 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+import aiohttp
+
+from yuko.integrations.mermaid_images import MermaidImageClient
 from yuko.integrations.telegraph import (
     TelegraphClient,
     TelegraphClientProtocol,
     TelegraphError,
 )
+from yuko.services.docs_diagrams import DocsDiagramService, DocsDiagramServiceProtocol
 from yuko.services.docs_markdown import markdown_title_and_nodes
 from yuko.settings import ConfigLoader
 
@@ -50,10 +54,15 @@ class DocsPublishService:
         client: TelegraphClientProtocol | None = None,
         *,
         repo_root: Path | None = None,
+        diagrams: DocsDiagramServiceProtocol | None = None,
+        session: aiohttp.ClientSession | None = None,
     ) -> None:
         self._config = config
         self._client: TelegraphClientProtocol = client or TelegraphClient(
             api_base=config.telegraph_api_base,
+        )
+        self._diagrams: DocsDiagramServiceProtocol = diagrams or DocsDiagramService(
+            MermaidImageClient(session=session),
         )
         self._repo_root = (repo_root or REPO_ROOT).resolve()
         self._token = (config.telegraph_access_token or "").strip() or None
@@ -81,7 +90,12 @@ class DocsPublishService:
         source = self.resolve_path(doc_id)
         markdown = source.read_text(encoding="utf-8")
         fallback = source.stem.replace("_", " ").replace("-", " ").title()
-        title, nodes = markdown_title_and_nodes(markdown, fallback_title=fallback)
+        diagram_urls = await self._diagrams.telegraph_urls(markdown)
+        title, nodes = markdown_title_and_nodes(
+            markdown,
+            fallback_title=fallback,
+            diagram_urls=diagram_urls,
+        )
         author = (self._config.telegraph_author_name or DEFAULT_AUTHOR).strip() or DEFAULT_AUTHOR
 
         token = await self._ensure_token(author_name=author)

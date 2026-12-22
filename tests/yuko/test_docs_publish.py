@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
 from yuko.integrations.telegraph import TelegraphAccount, TelegraphError, TelegraphPage
 from yuko.services.docs_markdown import markdown_title_and_nodes
+from yuko.services.docs_mermaid import extract_mermaid_blocks, mermaid_digest
 from yuko.services.docs_publish import DOC_CATALOG, DocsPublishService, REPO_ROOT
 from yuko.settings import ConfigLoader
 
@@ -19,6 +21,21 @@ def test_doc_catalog_files_exist_on_disk() -> None:
         path = (REPO_ROOT / relative).resolve()
         assert path.is_file(), f"{doc_id}: missing {relative} under {REPO_ROOT}"
         assert path.stat().st_size > 0, f"{doc_id}: empty {relative}"
+
+
+class _NoDiagrams:
+    async def telegraph_urls(self, markdown: str) -> dict[str, str]:
+        return {}
+
+
+class _FakeDiagrams:
+    def __init__(self, urls: dict[str, str]) -> None:
+        self.urls = urls
+        self.seen: list[str] = []
+
+    async def telegraph_urls(self, markdown: str) -> dict[str, str]:
+        self.seen.append(markdown)
+        return dict(self.urls)
 
 
 class FakeTelegraph:
@@ -105,11 +122,65 @@ def test_markdown_tables_become_pre() -> None:
     assert "A | B" in nodes[0]["children"][0]
 
 
+def test_architecture_markdown_keeps_mermaid_source() -> None:
+    text = (REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
+    blocks = extract_mermaid_blocks(text)
+    assert len(blocks) == 3
+    assert all(block.source.startswith("flowchart") for block in blocks)
+    assert "```mermaid" in text
+
+
+def test_mermaid_without_image_url_stays_pre() -> None:
+    markdown = "# T\n\n```mermaid\nflowchart TB\n  A-->B\n```\n"
+    _title, nodes = markdown_title_and_nodes(markdown)
+    assert nodes[0]["tag"] == "pre"
+    assert "flowchart TB" in nodes[0]["children"][0]
+
+
+def test_mermaid_with_image_url_becomes_figure() -> None:
+    source = "flowchart TB\n  A-->B"
+    markdown = f"# T\n\n```mermaid\n{source}\n```\n"
+    url = "https://mermaid.ink/img/example?type=png"
+    _title, nodes = markdown_title_and_nodes(
+        markdown,
+        diagram_urls={mermaid_digest(source): url},
+    )
+    assert nodes[0]["tag"] == "figure"
+    image = nodes[0]["children"][0]
+    assert image["tag"] == "img"
+    assert image["attrs"]["src"] == url
+
+
+def test_architecture_telegraph_payload_stays_under_64kb() -> None:
+    markdown = (REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
+    blocks = extract_mermaid_blocks(markdown)
+    urls = {
+        block.digest: f"https://mermaid.ink/img/{block.digest}?type=png"
+        for block in blocks
+    }
+    _title, nodes = markdown_title_and_nodes(markdown, diagram_urls=urls)
+    payload = json.dumps(nodes, ensure_ascii=False).encode("utf-8")
+    assert len(payload) < 64 * 1024
+    figures = [node for node in nodes if isinstance(node, dict) and node.get("tag") == "figure"]
+    assert len(figures) == 3
+    assert not any(
+        isinstance(node, dict)
+        and node.get("tag") == "pre"
+        and "flowchart" in str(node.get("children"))
+        for node in nodes
+    )
+
+
 @pytest.mark.asyncio
 async def test_docs_gated_to_support_admins(settings: ConfigLoader, tmp_path: Path) -> None:
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "architecture.md").write_text("# Arch\n\nBody.\n", encoding="utf-8")
-    docs = DocsPublishService(settings, FakeTelegraph(), repo_root=tmp_path)
+    docs = DocsPublishService(
+        settings,
+        FakeTelegraph(),
+        repo_root=tmp_path,
+        diagrams=_NoDiagrams(),
+    )
     admin = settings.admin_ids[0]
     assert docs.allowed(user_id=admin, chat_id=settings.moderation_chat_id)
     assert not docs.allowed(user_id=admin, chat_id=settings.maintenance_chat_id)
@@ -124,7 +195,7 @@ async def test_publish_reads_disk_and_creates(settings: ConfigLoader, tmp_path: 
         encoding="utf-8",
     )
     client = FakeTelegraph()
-    docs = DocsPublishService(settings, client, repo_root=tmp_path)
+    docs = DocsPublishService(settings, client, repo_root=tmp_path, diagrams=_NoDiagrams())
 
     first = await docs.publish("architecture")
     assert first.mode == "create"
@@ -158,7 +229,9 @@ async def test_publish_edits_configured_path(
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "architecture.md").write_text("# Title\n\nHi.\n", encoding="utf-8")
     client = FakeTelegraph()
-    docs = DocsPublishService(configured, client, repo_root=tmp_path)
+    docs = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams()
+    )
 
     result = await docs.publish()
     assert result.mode == "edit"
@@ -179,9 +252,38 @@ async def test_publish_falls_back_to_create_when_edit_fails(
     (tmp_path / "docs" / "architecture.md").write_text("# Title\n\nHi.\n", encoding="utf-8")
     client = FakeTelegraph()
     client.fail_edit = True
-    docs = DocsPublishService(configured, client, repo_root=tmp_path)
+    docs = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams()
+    )
 
     result = await docs.publish()
     assert result.mode == "create"
     assert len(client.edited) == 0
     assert len(client.created) == 1
+
+
+@pytest.mark.asyncio
+async def test_publish_embeds_mermaid_diagram_images(
+    settings: ConfigLoader, tmp_path: Path
+) -> None:
+    source = "flowchart TB\n  Start-->End"
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        f"# Arch\n\n```mermaid\n{source}\n```\n",
+        encoding="utf-8",
+    )
+    url = "https://mermaid.ink/img/embedded?type=png"
+    diagrams = _FakeDiagrams({mermaid_digest(source): url})
+    client = FakeTelegraph()
+    docs = DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=diagrams
+    )
+
+    result = await docs.publish()
+    assert result.mode == "create"
+    content = client.created[0]["content"]
+    figures = [node for node in content if isinstance(node, dict) and node.get("tag") == "figure"]
+    assert len(figures) == 1
+    assert figures[0]["children"][0]["attrs"]["src"] == url
+    assert "flowchart TB" not in str(content)
+    assert diagrams.seen
