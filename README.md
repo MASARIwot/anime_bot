@@ -43,6 +43,19 @@ docker compose pull && docker compose up -d
 # or: make deploy
 ```
 
+### GitHub Actions → OVH test VPS (manual)
+
+Workflow: [`.github/workflows/deploy-ovh.yml`](.github/workflows/deploy-ovh.yml). **Not** wired to push/`main` auto-deploy. DigitalOcean production is out of scope.
+
+Enable only after SSH deploy secrets exist:
+
+1. Create GitHub Environment `ovh-test` (recommended: required reviewers).
+2. Add secrets on that environment: `OVH_SSH_HOST`, `OVH_SSH_USER`, `OVH_SSH_KEY`, `OVH_SSH_KNOWN_HOSTS`.
+3. Set repository variable `ENABLE_OVH_DEPLOY=true`.
+4. Run **Actions → Deploy OVH (test) → Run workflow**, with `confirm_target` = `ovh-test`.
+
+The job SSHs to the VPS, optionally syncs `docker-compose.yml`, then `docker compose pull yuko && docker compose up -d`. The server `.env` stays on the VPS only.
+
 ---
 
 ## Environment
