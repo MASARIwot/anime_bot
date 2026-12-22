@@ -19,7 +19,7 @@
 # Required secrets (prefer Environment "ovh-test" secrets):
 #   OVH_SSH_HOST          — VPS hostname or IPv4
 #   OVH_SSH_USER          — SSH user (ubuntu)
-#   OVH_SSH_PRIVATE_KEY   — deploy key (ed25519/RSA), no passphrase preferred
+#   OVH_SSH_KEY           — deploy private key (ed25519/RSA), no passphrase preferred
 #   OVH_SSH_KNOWN_HOSTS   — output of: ssh-keyscan -H <host>
 #
 # Optional repository variable:
@@ -87,7 +87,7 @@ jobs:
       - name: Start ssh-agent
         uses: webfactory/ssh-agent@v0.9.0
         with:
-          ssh-private-key: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          ssh-private-key: ${{ secrets.OVH_SSH_KEY }}
 
       - name: Trust host key
         env:
