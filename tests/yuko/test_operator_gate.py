@@ -172,31 +172,67 @@ async def test_stats_and_docs_accept_live_bot_mention(settings: ConfigLoader) ->
 
 
 @pytest.mark.asyncio
-async def test_commands_aimed_at_former_username_stay_silent(settings: ConfigLoader) -> None:
-    """Live OVH process is @mvsyukobot; /cmd@melvoice_bot is another bot."""
+async def test_stats_aimed_at_former_username_hints_maintenance_admin(
+    settings: ConfigLoader,
+) -> None:
+    """Live process is @mvsyukobot; Maintenance admin gets a short hint, not silence."""
     gate = MaintenanceOperatorGate(settings)
     bot = BotIdentity(id=99, username="mvsyukobot")
     admin = settings.admin_ids[0]
     stats = _Stats(gate)
-    docs = _Docs()
     stats_message = _ReplyMessage(
         user_id=admin,
         chat_id=settings.maintenance_chat_id,
         text="/stats@melvoice_bot",
     )
+
+    await stats_command(stats_message, bot, stats)  # type: ignore[arg-type]
+
+    assert stats_message.replies == [uk.STATS_WRONG_BOT.format(username="mvsyukobot")]
+    assert stats.rendered == 0
+
+
+@pytest.mark.asyncio
+async def test_docs_aimed_at_former_username_stays_silent(settings: ConfigLoader) -> None:
+    bot = BotIdentity(id=99, username="mvsyukobot")
+    admin = settings.admin_ids[0]
+    docs = _Docs()
     docs_message = _ReplyMessage(
         user_id=admin,
         chat_id=settings.maintenance_chat_id,
         text="/docs@melvoice_bot",
     )
 
-    await stats_command(stats_message, bot, stats)  # type: ignore[arg-type]
     await docs_command(docs_message, bot, docs, _Commands())  # type: ignore[arg-type]
 
-    assert stats_message.replies == []
     assert docs_message.replies == []
-    assert stats.rendered == 0
     assert docs.published == 0
+
+
+@pytest.mark.asyncio
+async def test_stats_wrong_bot_mention_stays_silent_outside_gate(
+    settings: ConfigLoader,
+) -> None:
+    gate = MaintenanceOperatorGate(settings)
+    bot = BotIdentity(id=99, username="mvsyukobot")
+    stats = _Stats(gate)
+    stranger = _ReplyMessage(
+        user_id=999999,
+        chat_id=settings.maintenance_chat_id,
+        text="/stats@melvoice_bot",
+    )
+    cafe_admin = _ReplyMessage(
+        user_id=settings.admin_ids[0],
+        chat_id=-2004,
+        text="/stats@melvoice_bot",
+    )
+
+    await stats_command(stranger, bot, stats)  # type: ignore[arg-type]
+    await stats_command(cafe_admin, bot, stats)  # type: ignore[arg-type]
+
+    assert stranger.replies == []
+    assert cafe_admin.replies == []
+    assert stats.rendered == 0
 
 
 @pytest.mark.asyncio

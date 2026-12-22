@@ -147,7 +147,7 @@ Live sets today: Primarchs (`warhammer40k:primarchs`), Genshin characters (`gens
 
 `/stats` uses `services/operator_gate.py` (`MaintenanceOperatorGate`): `ADMIN_IDS` and `chat_id == MAINTENANCE_CHAT_ID`. Any other chat, including moderation and café, stays a silent drop. The composition root builds one gate and injects it into `StatsService`.
 
-Slash commands ignore a `/cmd@username` that does not match the running bot from `getMe`. Bare `/cmd` and `/cmd@` plus the live username still run.
+Slash commands ignore a `/cmd@username` that does not match the running bot from `getMe`. Bare `/cmd` and `/cmd@` plus the live username still run. Operator `/stats` is the exception: a maintenance admin who addresses another username gets a short hint to resend `/stats` for the live bot. Other chats and non-admins stay silent.
 
 ## Metrics package
 
@@ -217,7 +217,7 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 
 ## Operator `/stats` (maintenance)
 
-- `/stats` is operator-only: `ADMIN_IDS` inside `MAINTENANCE_CHAT_ID`. Gate: [Operator command gate](#operator-command-gate). Module map: [Metrics package](#metrics-package).
+- `/stats` is operator-only: `ADMIN_IDS` inside `MAINTENANCE_CHAT_ID`. Gate: [Operator command gate](#operator-command-gate). Module map: [Metrics package](#metrics-package). Bare `/stats` from that admin in Maintenance replies with the metrics window.
 - Retention: raw → **minute** (~90s), minutes keep **48h** → **hourly**, hourly keep **14 days**. A raw-row cap is only an emergency backstop.
 - Display: last 6h handlers / LLM / external tools / catalog browse / outbound HTTP (`n`, `p50`, `p95`, `max`, optional `err`).
 
