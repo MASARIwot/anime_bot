@@ -3,22 +3,38 @@
 from __future__ import annotations
 
 import html
+import re
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from yuko.data.tarot import TarotCard, TarotDeck
-from yuko.data.tarot_reading import MOTIF_EN, MOTIF_UK, SPREAD_CUES, SpreadCue
+from yuko.data.tarot_reading import (
+    ANSWER_TONE_EN,
+    ANSWER_TONE_UK,
+    MOTIF_EN,
+    MOTIF_UK,
+    SPREAD_CUES,
+    SpreadCue,
+)
+from yuko.data.tarot_reversed import REVERSED_MEANINGS
 from yuko.domain.tarot import (
+    GROUP_REPEAT_WINDOW,
     SPREAD_READING_GUIDANCE,
     SPREAD_TTL_DAYS,
     TAROT_SPREAD_KIND,
     DealtCard,
+    TarotQuestion,
     TarotSpreadAsk,
     TarotSpreadPrompt,
+    daily_seed,
     deal_from_seed,
     parse_tarot_spread_ask,
+    spread_question,
     spread_seed,
+    tarot_question,
 )
 from yuko.domain.turn import OutgoingMessage, TurnRequest
 from yuko.domain.view import Button, CallbackOutcome, PresentMode, Screen
@@ -34,7 +50,13 @@ _POSITIONS_EN = {
     1: ("Card",),
     3: ("Past", "Now", "Next"),
 }
+_DAILY_POSITION_UK = ("Карта дня",)
+_DAILY_POSITION_EN = ("Card of the day",)
 _PAGE_VERBS = {"p0": 0, "p1": 1, "p2": 2}
+# «Карта дня» turns over at local midnight for the café's (Ukrainian) crowd.
+DAILY_CARD_ZONE = ZoneInfo("Europe/Kyiv")
+_GROUP_TYPES = frozenset({"group", "supergroup"})
+Clock = Callable[[], datetime]
 
 
 def escape(value: object) -> str:
@@ -69,6 +91,27 @@ class TarotSpreadView:
     screen: Screen | None = None
     prompt: TarotSpreadPrompt | None = None
     page: TarotPage | None = None
+    # Every dealt card in plain text, kept in chat history for follow-up questions.
+    history_text: str = ""
+    repeat: bool = False
+
+
+class RecentGroupDeals:
+    """When each person last got a deal in each group, kept in process memory."""
+
+    def __init__(self, window: timedelta = GROUP_REPEAT_WINDOW) -> None:
+        self._window = window
+        self._last: dict[tuple[int, int], datetime] = {}
+
+    def is_repeat(self, chat_id: int, user_id: int, *, now: datetime) -> bool:
+        last = self._last.get((chat_id, user_id))
+        return last is not None and now - last <= self._window
+
+    def note(self, chat_id: int, user_id: int, *, now: datetime) -> None:
+        self._last = {
+            key: stamp for key, stamp in self._last.items() if now - stamp <= self._window
+        }
+        self._last[(chat_id, user_id)] = now
 
 
 class TarotSpreadService:
@@ -78,10 +121,15 @@ class TarotSpreadService:
         self,
         pending: PendingActionRepository | None = None,
         deck: TarotDeck | None = None,
+        *,
+        clock: Clock | None = None,
+        recent: RecentGroupDeals | None = None,
     ) -> None:
         self._pending = pending
         self._deck = deck if deck is not None else TarotDeck()
         self._cards = {card.key: card for card in self._deck.cards()}
+        self._clock: Clock = clock or (lambda: datetime.now(timezone.utc))
+        self._recent = recent if recent is not None else RecentGroupDeals()
 
     def parse(self, text: str) -> TarotSpreadAsk | None:
         return parse_tarot_spread_ask(text)
@@ -91,15 +139,33 @@ class TarotSpreadService:
         request: TurnRequest,
         ask: TarotSpreadAsk,
     ) -> tuple[DealtCard, ...]:
-        seed = spread_seed(
-            chat_id=request.chat_id,
-            message_id=request.telegram_message_id,
+        if ask.daily:
+            seed = daily_seed(user_id=request.user_id, day=self._today())
+        else:
+            seed = spread_seed(
+                chat_id=request.chat_id,
+                message_id=request.telegram_message_id,
+                ask_text=request.text,
+                reply_text=request.reply_text,
+                reply_to_message_id=request.reply_to_message_id,
+            )
+        keys = tuple(card.key for card in self._deck.cards())
+        return deal_from_seed(seed, keys, count=ask.count)
+
+    def question_for(self, request: TurnRequest) -> TarotQuestion | None:
+        """The question the reading answers: the replied-to line first, then the ask."""
+        read = spread_question(
             ask_text=request.text,
             reply_text=request.reply_text,
             reply_to_message_id=request.reply_to_message_id,
         )
-        keys = tuple(card.key for card in self._deck.cards())
-        return deal_from_seed(seed, keys, count=ask.count)
+        found = tarot_question(read)
+        if found is None and read != request.text:
+            found = tarot_question(request.text)
+        return found
+
+    def _today(self) -> date:
+        return self._clock().astimezone(DAILY_CARD_ZONE).date()
 
     def messages_for(
         self,
@@ -131,6 +197,8 @@ class TarotSpreadService:
             language=language,
             page=page,
             action_id=action_id,
+            question=self.question_for(request),
+            daily=parsed.daily,
         )
 
     async def open_view(
@@ -142,11 +210,22 @@ class TarotSpreadService:
         chat_id: int | None = None,
         thread_id: int = 0,
     ) -> TarotSpreadView | None:
-        """Deal the spread and, for three cards, open a public pager session."""
+        """Deal the spread and, for three cards, open a public pager session.
+
+        A second ask from the same person in a group within
+        ``GROUP_REPEAT_WINDOW`` gets a short text line instead of another photo.
+        """
         parsed = ask or parse_tarot_spread_ask(request.text)
         if parsed is None:
             return None
+        now = self._clock()
+        in_group = request.chat_type in _GROUP_TYPES
+        if in_group and self._recent.is_repeat(request.chat_id, request.user_id, now=now):
+            return self._repeat_view(language=language, daily=parsed.daily)
         dealt = self.deal_for_request(request, parsed)
+        question = self.question_for(request)
+        if in_group:
+            self._recent.note(request.chat_id, request.user_id, now=now)
         action_id = None
         if (
             parsed.count > 1
@@ -165,6 +244,11 @@ class TarotSpreadService:
                     "cards": [
                         {"key": hit.key, "reversed": hit.reversed} for hit in dealt
                     ],
+                    "question": (
+                        None
+                        if question is None
+                        else {"text": question.text, "yes_no": question.yes_no}
+                    ),
                 },
             )
             action_id = stored.id
@@ -173,7 +257,14 @@ class TarotSpreadService:
             language=language,
             page=0,
             action_id=action_id,
+            question=question,
+            daily=parsed.daily,
         )
+
+    def _repeat_view(self, *, language: str, daily: bool) -> TarotSpreadView:
+        strings = catalog(language)
+        text = strings.TAROT_DAILY_REPEAT if daily else strings.TAROT_GROUP_REPEAT
+        return TarotSpreadView(message=OutgoingMessage(text=text), repeat=True, history_text=text)
 
     async def bind(self, action_id: str, message_id: int) -> None:
         if self._pending is None:
@@ -208,6 +299,7 @@ class TarotSpreadService:
             language=language,
             page=page,
             action_id=action_id,
+            question=self._question_from_payload(payload),
         )
         if view is None or view.screen is None or view.page is None:
             return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
@@ -234,6 +326,88 @@ class TarotSpreadService:
             return self._one_card_summary(dealt[0], english=english)
         return self._three_card_synthesis(dealt, english=english)
 
+    def answer_for(
+        self,
+        dealt: tuple[DealtCard, ...],
+        question: TarotQuestion,
+        *,
+        language: str,
+    ) -> str:
+        """One short answer to the asked question, read from the outcome card."""
+        english = language == "en"
+        outcome = dealt[-1]
+        cue = self._cue_for(outcome)
+        if cue is None:
+            return ""
+        hold = self._hold(outcome, cue, english=english)
+        if question.yes_no:
+            lean = self._yes_no(dealt, english=english)
+        else:
+            tones = ANSWER_TONE_EN if english else ANSWER_TONE_UK
+            upright, flipped = tones.get(cue.motif, ("", ""))
+            lean = flipped if outcome.reversed else upright
+        if english:
+            lead = f"<b>Answer</b> to “{escape(question.text)}”:"
+            return f"{lead} {escape(lean)} — the cards show {escape(hold)}."
+        lead = f"<b>Відповідь</b> на «{escape(question.text)}»:"
+        return f"{lead} {escape(lean)} — карти показують {escape(hold)}."
+
+    def _yes_no(self, dealt: tuple[DealtCard, ...], *, english: bool) -> str:
+        upright = sum(1 for hit in dealt if not hit.reversed)
+        outcome_up = not dealt[-1].reversed
+        if outcome_up and upright * 2 > len(dealt):
+            return "yes" if english else "так"
+        if not outcome_up and upright * 2 < len(dealt):
+            return "rather no" if english else "радше ні"
+        return "maybe, but not right away" if english else "можливо, але не одразу"
+
+    def history_for(
+        self,
+        dealt: tuple[DealtCard, ...],
+        *,
+        language: str,
+        question: TarotQuestion | None = None,
+        daily: bool = False,
+    ) -> str:
+        """The whole spread as plain text: every card, its slot, side, and meaning."""
+        english = language == "en"
+        positions = self._positions(dealt, english=english, daily=daily)
+        lead = "Tarot spread" if english else "Розклад таро"
+        if daily:
+            lead = "Card of the day" if english else "Карта дня"
+        if question is not None:
+            lead = f"{lead} “{question.text}”" if english else f"{lead} «{question.text}»"
+        lines = [f"{lead}:"]
+        for position, hit in zip(positions, dealt):
+            card = self._card_for(hit)
+            if card is None:
+                continue
+            title = card.title_en if english else card.title_uk
+            side = ""
+            if hit.reversed:
+                side = " (reversed)" if english else " (перевернута)"
+            meaning = self._meaning_text(card, hit, english=english)
+            lines.append(f"{position} — {title}{side}: {meaning}")
+        summary = self.synthesis_for(dealt, language=language)
+        if question is not None:
+            summary = f"{summary}\n{self.answer_for(dealt, question, language=language)}"
+        lines.append(_plain_text(summary))
+        return "\n".join(line for line in lines if line.strip())
+
+    def _positions(
+        self,
+        dealt: tuple[DealtCard, ...],
+        *,
+        english: bool,
+        daily: bool,
+    ) -> tuple[str, ...]:
+        if daily and len(dealt) == 1:
+            return _DAILY_POSITION_EN if english else _DAILY_POSITION_UK
+        positions = (_POSITIONS_EN if english else _POSITIONS_UK).get(len(dealt))
+        if positions is None:
+            positions = tuple(str(index) for index in range(1, len(dealt) + 1))
+        return positions
+
     def view_for_dealt(
         self,
         dealt: tuple[DealtCard, ...],
@@ -241,14 +415,20 @@ class TarotSpreadService:
         language: str,
         page: int = 0,
         action_id: str | None = None,
+        question: TarotQuestion | None = None,
+        daily: bool = False,
     ) -> TarotSpreadView | None:
         if not dealt:
             return None
         english = language == "en"
-        positions = (_POSITIONS_EN if english else _POSITIONS_UK).get(len(dealt))
-        if positions is None:
-            positions = tuple(str(index) for index in range(1, len(dealt) + 1))
-        current = self._page(dealt, page=page % len(dealt), positions=positions, english=english)
+        positions = self._positions(dealt, english=english, daily=daily)
+        current = self._page(
+            dealt,
+            page=page % len(dealt),
+            positions=positions,
+            english=english,
+            question=question,
+        )
         if current is None:
             return None
         message = OutgoingMessage(
@@ -266,7 +446,18 @@ class TarotSpreadService:
                 action_id=action_id,
             )
             prompt = TarotSpreadPrompt(action_id=action_id)
-        return TarotSpreadView(message=message, screen=screen, prompt=prompt, page=current)
+        return TarotSpreadView(
+            message=message,
+            screen=screen,
+            prompt=prompt,
+            page=current,
+            history_text=self.history_for(
+                dealt,
+                language=language,
+                question=question,
+                daily=daily,
+            ),
+        )
 
     def _page(
         self,
@@ -275,6 +466,7 @@ class TarotSpreadService:
         page: int,
         positions: tuple[str, ...],
         english: bool,
+        question: TarotQuestion | None = None,
     ) -> TarotPage | None:
         hit = dealt[page]
         card = self._card_for(hit)
@@ -284,8 +476,13 @@ class TarotSpreadService:
         reading = self._position_reading(hit, page=page, count=len(dealt), english=english)
         if reading:
             lines.append(reading)
+        language = "en" if english else "uk"
         lines.append("")
-        lines.append(self.synthesis_for(dealt, language="en" if english else "uk"))
+        lines.append(self.synthesis_for(dealt, language=language))
+        if question is not None:
+            answer = self.answer_for(dealt, question, language=language)
+            if answer:
+                lines.append(answer)
         return TarotPage(
             index=page,
             position=positions[page],
@@ -345,6 +542,12 @@ class TarotSpreadService:
             )
         return tuple(dealt)
 
+    def _question_from_payload(self, payload: dict) -> TarotQuestion | None:
+        raw = payload.get("question")
+        if not isinstance(raw, dict) or not str(raw.get("text") or "").strip():
+            return None
+        return TarotQuestion(text=str(raw["text"]), yes_no=bool(raw.get("yes_no")))
+
     def _card_for(self, hit: DealtCard) -> TarotCard | None:
         return self._cards.get(hit.key)
 
@@ -371,24 +574,30 @@ class TarotSpreadService:
             )
         return "\n".join(lines)
 
+    def _meaning_text(self, card: TarotCard, hit: DealtCard, *, english: bool) -> str:
+        """The upright blurb, or this card's own reversed meaning."""
+        if hit.reversed:
+            reversed_meaning = REVERSED_MEANINGS.get(card.key)
+            if reversed_meaning is not None:
+                return reversed_meaning.en if english else reversed_meaning.uk
+        return (card.blurb_en if english else card.blurb_uk).strip()
+
     def _card_meaning(self, card: TarotCard, hit: DealtCard, *, english: bool) -> str:
-        blurb = (card.blurb_en if english else card.blurb_uk).strip()
-        if not blurb:
-            return ""
-        if not hit.reversed:
-            return blurb
-        softened = blurb[0].lower() + blurb[1:] if blurb else blurb
-        if english:
-            return f"Reversed: weaker or opposite — {softened}"
-        return f"Перевернута: слабше або навпаки — {softened}"
+        """The title already says «· перевернута», so the line is just the meaning."""
+        return self._meaning_text(card, hit, english=english)
 
     def _one_card_summary(self, hit: DealtCard, *, english: bool) -> str:
-        card = self._card_for(hit)
-        if card is None:
-            return ""
-        meaning = self._card_meaning(card, hit, english=english).rstrip(".")
+        """The card's lean and its next step; the caption above already gives its meaning."""
         lead = "This card:" if english else "Ця карта:"
-        return f"<b>{escape(lead)}</b> {escape(meaning)}."
+        cue = self._cue_for(hit)
+        if cue is None:
+            return f"<b>{escape(lead)}</b>"
+        tones = ANSWER_TONE_EN if english else ANSWER_TONE_UK
+        upright, flipped = tones.get(cue.motif, ("", ""))
+        lean = flipped if hit.reversed else upright
+        step = self._step(hit, cue, english=english)
+        body = f"{lean}; next step: {step}." if english else f"{lean}; наступний крок — {step}."
+        return f"<b>{escape(lead)}</b> {escape(body)}"
 
     def _position_reading(
         self,
@@ -508,13 +717,19 @@ def _capital(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
+def _plain_text(caption: str) -> str:
+    """Caption HTML as the plain text a chat history keeps."""
+    return html.unescape(re.sub(r"<[^>]+>", "", caption))
+
+
+# No adverb in the frames: holds carry their own («ще тіснішу пастку»).
 _POSITION_FRAMES_UK = (
-    "Минуле ще тримає {hold}.",
+    "Минуле тримає {hold}.",
     "Зараз ти маєш {hold}.",
     "Далі ти зустрінеш {hold}.",
 )
 _POSITION_FRAMES_EN = (
-    "The past still holds {hold}.",
+    "The past holds {hold}.",
     "Now you have {hold}.",
     "Ahead you meet {hold}.",
 )

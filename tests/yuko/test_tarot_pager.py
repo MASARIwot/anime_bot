@@ -17,7 +17,7 @@ from yuko.services.privacy import PrivacyService
 from yuko.services.tarot import TarotSpreadService
 from yuko.telegram.presenters import callback_delivery as delivery
 from tests.yuko.fakes import FakeSensitivity
-from tests.yuko.helpers import turn
+from tests.yuko.helpers import turn, stepping_clock
 
 SPREAD_ASK = "Розклади карти таро"
 CHAT_ID = -1001393208724
@@ -27,7 +27,7 @@ async def _wire(sessions):
     pending = PostgresPendingActionRepository(sessions)
     users = PostgresUserRepository(sessions)
     facts = PostgresFactRepository(sessions)
-    tarot = TarotSpreadService(pending=pending)
+    tarot = TarotSpreadService(pending=pending, clock=stepping_clock())
     callbacks = CallbackService(
         pending,
         MemoryService(facts, pending, FakeSensitivity()),

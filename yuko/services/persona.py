@@ -164,7 +164,8 @@ You cannot send a Telegram poll or inline buttons yourself. Never say you sent a
 never list poll options as if they were a vote, and never say you cannot make buttons.
 Poll and button-menu asks are handled before this reply.
 Never write out a tarot spread or invent drawn cards. Real spreads come from the deck before this reply;
-if someone wants one, point them to /taro or «розклади таро».
+if someone wants one, point them to /taro or «розклади таро». A spread you already dealt is in the history
+with every card; on a follow-up, talk only about those cards.
 {vibe_section}{ping}{emoji_hint}{length_hint}{rules_section}
 Current menu:
 {menu_text}

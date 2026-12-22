@@ -165,3 +165,39 @@ MOTIF_EN = {
     "plenty": "plenty",
     "clarity": "clarity",
 }
+
+# How the outcome card leans, upright then reversed. Used for the one-line
+# answer when the ask is a question; lower-case so it follows a colon.
+ANSWER_TONE_UK: dict[str, tuple[str, str]] = {
+    "start": ("добрий час почати", "старт поки буксує"),
+    "pause": ("варто перечекати", "чекання затягнеться"),
+    "care": ("тепло і підтримка поруч", "підтримки бракуватиме"),
+    "order": ("усе стане на свої місця", "порядок триматиме надто жорстко"),
+    "choice": ("усе вирішить твій вибір", "рішення відкладатимуть"),
+    "motion": ("справа рушить", "рух гальмуватиме"),
+    "change": ("чекай змін", "зміни буксуватимуть"),
+    "hope": ("радше на краще", "світло буде, але не одразу"),
+    "fog": ("ясності поки мало", "ясності поки не буде"),
+    "conflict": ("без тертя не обійдеться", "напруга йтиме тихо"),
+    "burden": ("буде важкувато", "навантаження зросте"),
+    "bind": ("старе ще триматиме", "старе триматиме ще міцніше"),
+    "plenty": ("достаток поруч", "ресурс буде, але без радості"),
+    "clarity": ("стане ясніше", "ясність прийде гостро"),
+}
+
+ANSWER_TONE_EN: dict[str, tuple[str, str]] = {
+    "start": ("a good time to begin", "the start keeps stalling"),
+    "pause": ("better to wait it out", "the wait will drag"),
+    "care": ("warmth and support are near", "support will run short"),
+    "order": ("things fall into place", "order will grip too tight"),
+    "choice": ("your choice decides it", "the decision keeps being put off"),
+    "motion": ("things start moving", "motion will drag"),
+    "change": ("expect change", "change will stall"),
+    "hope": ("leaning toward better", "the light comes, but not at once"),
+    "fog": ("little clarity yet", "no clarity yet"),
+    "conflict": ("not without friction", "tension runs quietly"),
+    "burden": ("heavy going", "the load will grow"),
+    "bind": ("the old still holds on", "the old holds even tighter"),
+    "plenty": ("plenty is near", "resources, but little joy"),
+    "clarity": ("things get clearer", "clarity arrives sharply"),
+}

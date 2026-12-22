@@ -13,9 +13,10 @@ from pathlib import Path
 
 import pytest
 
-from tests.yuko.helpers import turn
+from tests.yuko.helpers import turn, stepping_clock
 from yuko.data.tarot import FULL_DECK, TarotCard
 from yuko.data.tarot_reading import MOTIF_EN, MOTIF_UK, SPREAD_CUES
+from yuko.data.tarot_reversed import REVERSED_MEANINGS
 from yuko.domain.tarot import DealtCard, deal_from_seed
 from yuko.repositories.facts import PostgresFactRepository
 from yuko.repositories.pending_actions import PostgresPendingActionRepository
@@ -46,6 +47,12 @@ def _summary(caption: str, marker: str = SUMMARY_UK) -> str:
     return caption.split(marker, 1)[1]
 
 
+def _meaning(hit: DealtCard) -> str:
+    """The line a card shows for its side, without its first letter and full stop."""
+    text = REVERSED_MEANINGS[hit.key].uk if hit.reversed else CARDS[hit.key].blurb_uk
+    return text[1:].rstrip(".")
+
+
 def _seeds(count: int) -> list[tuple[DealtCard, ...]]:
     return [deal_from_seed(f"binding-{index}", KEYS, count=3) for index in range(count)]
 
@@ -64,10 +71,10 @@ def test_every_page_photo_title_and_meaning_come_from_the_dealt_card() -> None:
             header = _header(view.message.text)
             assert header.startswith(f"<b>{POSITIONS_UK[page]} — {card.title_uk}")
             assert ("перевернута" in header) is hit.reversed
-            assert card.blurb_uk[1:].rstrip(".") in _before_summary(view.message.text)
+            assert _meaning(hit) in _before_summary(view.message.text)
             for other in dealt:
                 if other.key != hit.key:
-                    assert CARDS[other.key].blurb_uk[1:].rstrip(".") not in view.message.text
+                    assert _meaning(other) not in view.message.text
 
 
 def test_each_page_reads_its_own_card_in_its_position() -> None:
@@ -174,7 +181,7 @@ def test_live_report_spread_pages_stay_bound() -> None:
 async def _wire(sessions):
     pending = PostgresPendingActionRepository(sessions)
     users = PostgresUserRepository(sessions)
-    tarot = TarotSpreadService(pending=pending)
+    tarot = TarotSpreadService(pending=pending, clock=stepping_clock())
     callbacks = CallbackService(
         pending,
         MemoryService(PostgresFactRepository(sessions), pending, FakeSensitivity()),
@@ -220,7 +227,7 @@ async def test_every_pager_button_swaps_photo_caption_and_cache_key_together(ses
         assert _header(outcome.photo_caption).startswith(
             f"<b>{POSITIONS_UK[expected_page]} — {card.title_uk}"
         )
-        assert card.blurb_uk[1:].rstrip(".") in outcome.photo_caption
+        assert _meaning(hit) in outcome.photo_caption
         seen_photos.add(outcome.photo_path)
         assert outcome.post is not None
         screen = outcome.post

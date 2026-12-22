@@ -6,7 +6,7 @@ from aiogram import Bot, Router
 from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
-from yuko.domain.tarot import THREE_CARD_COUNT, TarotSpreadAsk
+from yuko.domain.tarot import THREE_CARD_COUNT, TarotSpreadAsk, parse_tarot_spread_ask
 from yuko.domain.turn import TurnResult
 from yuko.domain.view import Screen
 from yuko.i18n import catalog
@@ -398,7 +398,7 @@ async def cmd_taro(
     memory: MemoryService | None = None,
     privacy: PrivacyService | None = None,
 ) -> None:
-    """Deal the same 3-card hash-seeded spread as «Розклади карти таро»."""
+    """Deal the same 3-card hash-seeded spread as «Розклади карти таро»; ``/taro day`` is the card of the day."""
     if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
         return
     language = await _language(commands, message)
@@ -406,12 +406,14 @@ async def cmd_taro(
     view = await tarot_spread.open_view(
         request,
         language=language,
-        ask=TarotSpreadAsk(count=THREE_CARD_COUNT, raw_text=request.text),
+        ask=parse_tarot_spread_ask(request.text)
+        or TarotSpreadAsk(count=THREE_CARD_COUNT, raw_text=request.text),
         chat_id=message.chat.id,
         thread_id=thread_id_of(message),
     )
     if view is None:
         return
+    await turns.remember_tarot_spread(request, view)
     result = TurnResult(
         kind="reply",
         messages=(view.message,),
@@ -419,7 +421,7 @@ async def cmd_taro(
         thread_id=thread_id_of(message),
         user_id=message.from_user.id,
         language=language,
-        steps=("tarot_spread",),
+        steps=("tarot_repeat" if view.repeat else "tarot_spread",),
         screen=view.screen,
         tarot_prompt=view.prompt,
     )

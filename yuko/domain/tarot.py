@@ -7,26 +7,51 @@ import random
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date, timedelta
 
 _BOT_NOISE = re.compile(
     r"@?\b(?:yuko|юко|yoko|youko|юка|йоко)(?:_bot)?\b",
     re.IGNORECASE,
 )
+# «кинь мені, будь ласка, таро»: the commas around a politeness phrase are not a clause break.
+_POLITENESS = re.compile(r"[,\s]*\b(?:будь\s+ласка|please|pls|плз)\b[,\s]*", re.IGNORECASE)
 _POLL_NOISE = re.compile(r"\b(?:опитування|голосування|polls?)\b", re.IGNORECASE)
 _MENU_NOISE = re.compile(r"\b(?:меню|каталог|список|menu|list|board)\b", re.IGNORECASE)
 
+# Words and single punctuation marks. A punctuation mark ends a clause, so a
+# request word after a comma («таро це фігня, давай краще кави») is not a deal.
+_TOKEN = re.compile(r"[\w'’ʼ-]+|[^\w\s]")
+_QUOTE_MARKS = frozenset("«»\"“”„'")
 # «розклад» is also a bus schedule and «тягнути» is any pull, so these stems
 # only count next to a tarot noun.
 _SPREAD_CUE = re.compile(
-    r"\b(?:"
+    r"(?:"
     r"розклад\w*|розклас\w*|розкид\w*|розкин\w*|"
     r"витягн\w*|витягай\w*|тягн\w*|тягни|"
     r"погада\w*|гада\w*|поворож\w*|ворожи\w*|"
     r"spread|reading|deal|draw|pull"
-    r")\b",
+    r")",
     re.IGNORECASE,
 )
-_TAROT_WORD = re.compile(r"\b(?:таро|tarot)\b", re.IGNORECASE)
+# Short asks that only make sense as a deal next to the tarot noun.
+_REQUEST_WORD = re.compile(
+    r"(?:кинь|кидай|кинути|зроби|зробиш|зробити|давай|дай|хочу|глянь|подивись|подивися|do)",
+    re.IGNORECASE,
+)
+_TIME_WORDS = frozenset(
+    {"сьогодні", "завтра", "день", "тиждень", "місяць", "рік", "ніч",
+     "today", "tomorrow", "week", "month", "year"}
+)
+_TIME_LEADS = frozenset({"на", "for"})
+# The only words allowed between a request word and «таро».
+_DEAL_FILLER = re.compile(
+    r"(?:мені|нам|мене|нас|для|одну|один|одна|три|\d+|карт\w*|на|по|ще|ну|"
+    r"швиденько|швидко|"
+    r"me|us|a|an|the|one|three|cards?|of|for)",
+    re.IGNORECASE,
+)
+_MAX_DEAL_FILLERS = 4
+_TAROT_WORD = re.compile(r"(?:таро|tarot)", re.IGNORECASE)
 # Without a tarot noun, only an imperative deal verb directly before a card noun
 # counts («розкинь карти», «витягни мені одну карту»). «картоплю», «картинку»,
 # «на карті», «картка» and «credit cards» are not card nouns in this position.
@@ -38,15 +63,6 @@ _CARD_FILLER = r"(?:мені|нам|на|одну|три|me|us|a|one|three|\d)"
 _CARD_NOUN = r"(?:карт(?:а|и|у|ою|ами|ах)?|cards?)"
 _CARD_DEAL = re.compile(
     rf"\b{_CARD_DEAL_VERB}(?:\s+{_CARD_FILLER})*\s+{_CARD_NOUN}\b",
-    re.IGNORECASE,
-)
-# Short asks that only make sense as a deal when tarot is named.
-_TAROT_REQUEST = re.compile(
-    r"(?:"
-    r"\b(?:кинь|кидай|кинути|зроби|зробиш|давай|дай|хочу|глянь|подивись)\b|"
-    r"\bна\s+(?:сьогодні|завтра|день|тиждень|місяць|рік|ніч)\b|"
-    r"\b(?:for\s+today|do\s+(?:a\s+)?tarot|pull)\b"
-    r")",
     re.IGNORECASE,
 )
 _TAROT_LORE = re.compile(
@@ -63,6 +79,23 @@ _ONE_CARD = re.compile(
     r")\b",
     re.IGNORECASE,
 )
+_DAILY_CARD = re.compile(
+    r"\b(?:карт[аиу]\s+дня|card\s+of\s+the\s+day|daily\s+card)\b",
+    re.IGNORECASE,
+)
+_QUESTION_WORD = re.compile(
+    r"(?:що|чи|як|коли|де|куди|хто|кого|кому|скільки|який|яка|яке|які|якою|яким|якого|"
+    r"чого|чим|навіщо|нащо|чому|what|how|when|where|who|which|why)",
+    re.IGNORECASE,
+)
+# English yes/no questions open with an auxiliary, so it only counts at a clause start.
+_YES_NO_AUX = re.compile(
+    r"(?:will|would|should|shall|is|are|am|do|does|did|can|could)",
+    re.IGNORECASE,
+)
+_YES_NO_WORDS = frozenset({"чи"})
+_SENTENCE_END = frozenset(".!?")
+QUESTION_MAX_CHARS = 80
 
 THREE_CARD_COUNT = 3
 ONE_CARD_COUNT = 1
@@ -75,15 +108,61 @@ SPREAD_READING_GUIDANCE = (
 
 SPREAD_TTL_DAYS = 7
 TAROT_SPREAD_KIND = "tarot_spread"
+# A second ask from the same person in a group inside this window gets a short
+# line instead of another photo.
+GROUP_REPEAT_WINDOW = timedelta(minutes=2)
 
 # Bare /taro or /taro@username, with optional trailing args.
 _TARO_COMMAND = re.compile(r"^/taro(?:@[A-Za-z0-9_]+)?(?:\s|$)", re.IGNORECASE)
+_TARO_DAILY_ARG = re.compile(
+    r"^/taro(?:@[A-Za-z0-9_]+)?\s+(?:день|дня|day|daily)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True, slots=True)
 class TarotSpreadAsk:
     count: int
     raw_text: str = ""
+    daily: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class TarotQuestion:
+    """What the asker wants answered, quoted back next to the reading."""
+
+    text: str
+    yes_no: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _Token:
+    text: str
+    start: int
+    end: int
+
+    @property
+    def lower(self) -> str:
+        return self.text.lower()
+
+    @property
+    def is_word(self) -> bool:
+        return self.text[:1].isalnum() or self.text[:1] == "_"
+
+    @property
+    def is_quote(self) -> bool:
+        return self.text in _QUOTE_MARKS
+
+
+@dataclass(frozen=True, slots=True)
+class _DealSpan:
+    """Token indices of the tarot noun plus the request word next to it."""
+
+    start: int
+    end: int
+
+    def __contains__(self, index: int) -> bool:
+        return self.start <= index <= self.end
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,29 +180,169 @@ class TarotSpreadPrompt:
 
 def _clean_ask(text: str) -> str:
     cleaned = _BOT_NOISE.sub(" ", text or "")
+    cleaned = _POLITENESS.sub(" ", cleaned)
     return " ".join(cleaned.split()).strip()
 
 
-def _names_tarot_deal(cleaned: str) -> bool:
-    if not _TAROT_WORD.search(cleaned) or _TAROT_LORE.search(cleaned):
-        return False
-    return bool(_SPREAD_CUE.search(cleaned) or _TAROT_REQUEST.search(cleaned))
+def _tokens(text: str) -> list[_Token]:
+    return [_Token(m.group(0), m.start(), m.end()) for m in _TOKEN.finditer(text)]
+
+
+def _is_deal_word(tokens: Sequence[_Token], index: int) -> bool:
+    word = tokens[index].lower
+    if _SPREAD_CUE.fullmatch(word) or _REQUEST_WORD.fullmatch(word):
+        return True
+    return word in _TIME_WORDS and index > 0 and tokens[index - 1].lower in _TIME_LEADS
+
+
+def _reach_deal_word(tokens: Sequence[_Token], origin: int, step: int) -> int | None:
+    """Index of the request word next to ``origin``, past at most a few fillers."""
+    fillers = 0
+    index = origin + step
+    while 0 <= index < len(tokens):
+        token = tokens[index]
+        if token.is_quote:
+            index += step
+            continue
+        if not token.is_word:
+            return None
+        if _is_deal_word(tokens, index):
+            return index
+        if fillers >= _MAX_DEAL_FILLERS or not _DEAL_FILLER.fullmatch(token.lower):
+            return None
+        fillers += 1
+        index += step
+    return None
+
+
+def _lore_before(text: str, tokens: Sequence[_Token], start: int) -> bool:
+    """«що таке», «історія», «чому» earlier in the same clause make it a lore question."""
+    clause_start = 0
+    for index in range(start - 1, -1, -1):
+        token = tokens[index]
+        if not token.is_word and not token.is_quote:
+            clause_start = token.end
+            break
+    return bool(_TAROT_LORE.search(text[clause_start : tokens[start].start]))
+
+
+def _tarot_deal_span(text: str, tokens: Sequence[_Token]) -> _DealSpan | None:
+    for index, token in enumerate(tokens):
+        if not token.is_word or not _TAROT_WORD.fullmatch(token.lower):
+            continue
+        left = _reach_deal_word(tokens, index, -1)
+        right = _reach_deal_word(tokens, index, 1)
+        if left is None and right is None:
+            continue
+        span = _DealSpan(
+            start=index if left is None else left,
+            end=index if right is None else right,
+        )
+        if _lore_before(text, tokens, span.start):
+            continue
+        return span
+    return None
+
+
+def _is_daily_ask(cleaned: str) -> bool:
+    match = _DAILY_CARD.search(cleaned)
+    return match is not None and not _TAROT_LORE.search(cleaned[: match.start()])
 
 
 def parse_tarot_spread_ask(text: str) -> TarotSpreadAsk | None:
-    """Detect a deal/spread ask. Catalog menus and poll asks stay out."""
+    """Detect a deal/spread ask. Catalog menus and poll asks stay out.
+
+    A tarot noun deals only with a request word next to it («розкинь таро»,
+    «таро на тиждень»): a few fillers may sit between, a comma may not.
+    """
     raw = (text or "").strip()
     if _TARO_COMMAND.match(raw):
+        if _TARO_DAILY_ARG.match(raw):
+            return TarotSpreadAsk(count=ONE_CARD_COUNT, raw_text=raw, daily=True)
         return TarotSpreadAsk(count=THREE_CARD_COUNT, raw_text=raw)
     cleaned = _clean_ask(text)
     if not cleaned:
         return None
     if _POLL_NOISE.search(cleaned) or _MENU_NOISE.search(cleaned):
         return None
-    if not (_names_tarot_deal(cleaned) or _CARD_DEAL.search(cleaned)):
+    if _is_daily_ask(cleaned):
+        return TarotSpreadAsk(count=ONE_CARD_COUNT, raw_text=cleaned, daily=True)
+    if _tarot_deal_span(cleaned, _tokens(cleaned)) is None and not _CARD_DEAL.search(cleaned):
         return None
     count = ONE_CARD_COUNT if _ONE_CARD.search(cleaned) else THREE_CARD_COUNT
     return TarotSpreadAsk(count=count, raw_text=cleaned)
+
+
+def _question_kind(tokens: Sequence[_Token], index: int, span: _DealSpan | None) -> bool | None:
+    """``True`` for a yes/no lead, ``False`` for an open one, ``None`` when not a question word."""
+    word = tokens[index].lower
+    if _QUESTION_WORD.fullmatch(word):
+        return word in _YES_NO_WORDS
+    if not _YES_NO_AUX.fullmatch(word):
+        return None
+    at_clause_start = index == 0 or not tokens[index - 1].is_word or (
+        span is not None and index - 1 in span
+    )
+    return True if at_clause_start else None
+
+
+def _question_end(text: str, tokens: Sequence[_Token], start: int, span: _DealSpan | None) -> int:
+    for index in range(start + 1, len(tokens)):
+        token = tokens[index]
+        if token.text in _SENTENCE_END:
+            return token.start
+        if span is not None and index == span.start:
+            return token.start
+    return len(text)
+
+
+def _short_question(text: str) -> str:
+    topic = text.strip(" \t,;:—–-?!.«»\"“”")
+    if len(topic) <= QUESTION_MAX_CHARS:
+        return topic
+    cut = topic[:QUESTION_MAX_CHARS].rsplit(" ", 1)[0].rstrip(" ,;:—–-")
+    return f"{cut}…"
+
+
+def _question_at(cleaned: str, tokens: Sequence[_Token], span: _DealSpan | None) -> TarotQuestion | None:
+    for index, token in enumerate(tokens):
+        if not token.is_word or (span is not None and index in span):
+            continue
+        kind = _question_kind(tokens, index, span)
+        if kind is None:
+            continue
+        topic = _short_question(cleaned[token.start : _question_end(cleaned, tokens, index, span)])
+        if len(topic.split()) >= 2:
+            return TarotQuestion(text=topic, yes_no=kind)
+    return None
+
+
+def _question_marked(cleaned: str, tokens: Sequence[_Token], span: _DealSpan | None) -> TarotQuestion | None:
+    """A clause that ends in «?» without a question word («я здам іспит?») is yes/no."""
+    first: int | None = None
+    for index, token in enumerate(tokens):
+        if token.text in _SENTENCE_END:
+            if token.text == "?" and first is not None:
+                topic = _short_question(cleaned[tokens[first].start : token.start])
+                if len(topic.split()) >= 2:
+                    return TarotQuestion(text=topic, yes_no=True)
+            first = None
+            continue
+        if first is None and token.is_word and (span is None or index not in span):
+            first = index
+        elif first is not None and span is not None and index in span:
+            first = None
+    return None
+
+
+def tarot_question(text: str) -> TarotQuestion | None:
+    """The question inside a tarot ask («розкинь таро що чекає завтра»), if any."""
+    cleaned = _clean_ask(_TARO_COMMAND.sub(" ", (text or "").strip(), count=1))
+    if not cleaned:
+        return None
+    tokens = _tokens(cleaned)
+    span = _tarot_deal_span(cleaned, tokens)
+    return _question_at(cleaned, tokens, span) or _question_marked(cleaned, tokens, span)
 
 
 def looks_like_tarot_spread(text: str) -> bool:
@@ -169,6 +388,11 @@ def spread_seed(
     if message_id is None:
         return question
     return f"{chat_id}:{message_id}|{question}"
+
+
+def daily_seed(*, user_id: int, day: date) -> str:
+    """One card per person per calendar day, whatever the ask says."""
+    return f"daily:{user_id}:{day.isoformat()}"
 
 
 def deal_from_seed(
