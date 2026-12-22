@@ -18,6 +18,7 @@ _MENU_NOISE = re.compile(r"\b(?:меню|каталог|список|menu|list|b
 _SPREAD_CUE = re.compile(
     r"(?:"
     r"розклад\w*|розклади|розкласти|"
+    r"розкид\w*|розкинь|"
     r"витягн\w*|тягн\w*|"
     r"погада\w*|ворож\w*|"
     r"spread|reading|\bdeal\b|\bdraw\b"
@@ -39,6 +40,15 @@ _ONE_CARD = re.compile(
 THREE_CARD_COUNT = 3
 ONE_CARD_COUNT = 1
 
+# Used by the summary builder (spreads are hash-seeded, not model-written).
+SPREAD_READING_GUIDANCE = (
+    "Read Past / Now / Next together. Name the tension and the next step. "
+    "Do not repeat each card gloss. Keep Ukrainian. Keep it short."
+)
+
+SPREAD_TTL_DAYS = 7
+TAROT_SPREAD_KIND = "tarot_spread"
+
 # Bare /taro or /taro@username, with optional trailing args.
 _TARO_COMMAND = re.compile(r"^/taro(?:@[A-Za-z0-9_]+)?(?:\s|$)", re.IGNORECASE)
 
@@ -53,6 +63,13 @@ class TarotSpreadAsk:
 class DealtCard:
     key: str
     reversed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class TarotSpreadPrompt:
+    """Buttons bound to one dealt spread message."""
+
+    action_id: str
 
 
 def _clean_ask(text: str) -> str:

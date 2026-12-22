@@ -403,21 +403,25 @@ async def cmd_taro(
         return
     language = await _language(commands, message)
     request = turn_request_from_message(message, bot=bot_identity)
-    dealt = tarot_spread.messages_for(
+    view = await tarot_spread.open_view(
         request,
         language=language,
         ask=TarotSpreadAsk(count=THREE_CARD_COUNT, raw_text=request.text),
+        chat_id=message.chat.id,
+        thread_id=thread_id_of(message),
     )
-    if not dealt:
+    if view is None:
         return
     result = TurnResult(
         kind="reply",
-        messages=dealt,
+        messages=(view.message,),
         chat_id=message.chat.id,
         thread_id=thread_id_of(message),
         user_id=message.from_user.id,
         language=language,
         steps=("tarot_spread",),
+        screen=view.screen,
+        tarot_prompt=view.prompt,
     )
     await send_turn_result(
         bot=bot,
@@ -429,6 +433,7 @@ async def cmd_taro(
         memory=memory,
         privacy=privacy,
         bot_username=bot_identity.username,
+        tarot=tarot_spread,
     )
 
 

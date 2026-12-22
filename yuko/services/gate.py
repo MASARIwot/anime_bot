@@ -271,7 +271,7 @@ def decide(
         return GateDecision(True, "catalog")
 
     # A tarot spread / deal is a directed café ask, including unnamed
-    # «розклади карти таро». Skip the keyword cooldown like catalog menus.
+    # «розклади карти таро» / «розкидай таро». Skip the keyword cooldown like catalog menus.
     if looks_like_tarot_spread(request.text or ""):
         return GateDecision(True, "tarot")
 

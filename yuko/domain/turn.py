@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any
 
 from yuko.domain.poll import PollPrompt
+from yuko.domain.tarot import TarotSpreadPrompt
 from yuko.domain.view import ConfirmationPrompt, Screen
 from yuko.domain.watch import WatchPrompt
 
@@ -98,4 +99,5 @@ class TurnResult:
     screen: Screen | None = None
     watch_prompt: WatchPrompt | None = None
     poll_prompt: PollPrompt | None = None
+    tarot_prompt: TarotSpreadPrompt | None = None
     staff_case: Any | None = None

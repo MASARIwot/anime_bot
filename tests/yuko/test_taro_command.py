@@ -15,6 +15,7 @@ from aiogram.types import Chat, Message, Update, User
 
 from yuko.i18n import uk
 from yuko.repositories.menu import PostgresMenuRepository
+from yuko.repositories.pending_actions import PostgresPendingActionRepository
 from yuko.repositories.moderation import PostgresModerationRepository
 from yuko.repositories.ops import PostgresOpsRepository
 from yuko.repositories.users import PostgresUserRepository
@@ -22,9 +23,11 @@ from yuko.services.commands import CommandService
 from yuko.services.privacy import PrivacyService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
 from yuko.services.tarot import TarotSpreadService
-from yuko.domain.turn import TurnResult
+from yuko.domain.turn import ReplyDraft, TurnResult
 from yuko.telegram.context import BotIdentity
 from yuko.telegram.handlers import commands, messages
+from tests.yuko.fakes import FakeIntent, FakeReply
+from tests.yuko.helpers import build_turns
 
 REPLY_SEED = "що буде з цією справою"
 
@@ -33,6 +36,7 @@ class _RecordingSession:
     def __init__(self) -> None:
         self.photos: list[str] = []
         self.texts: list[str] = []
+        self.markups: list[object] = []
         self._next_id = 100
 
     async def __call__(self, bot, method, timeout=None):
@@ -42,6 +46,7 @@ class _RecordingSession:
         chat = Chat(id=chat_id, type=chat_type, title="Кафе")
         if isinstance(method, SendPhoto):
             self.photos.append(method.caption or "")
+            self.markups.append(method.reply_markup)
             return Message(
                 message_id=self._next_id,
                 date=datetime.now(timezone.utc),
@@ -82,7 +87,7 @@ async def dispatcher(sessions):
     dp = Dispatcher()
     dp["bot_identity"] = BotIdentity(id=106101106, username="mvsyukobot")
     dp["commands"] = command_service
-    dp["tarot_spread"] = TarotSpreadService()
+    dp["tarot_spread"] = TarotSpreadService(pending=PostgresPendingActionRepository(sessions))
     dp["turns"] = SimpleNamespace(
         record_sent_reply=AsyncMock(),
         handle=AsyncMock(
@@ -150,18 +155,19 @@ async def _feed(
     recorder: _RecordingSession = bot._session_recorder  # type: ignore[attr-defined]
     recorder.photos.clear()
     recorder.texts.clear()
+    recorder.markups.clear()
     await dispatcher.feed_update(bot, Update(update_id=1, message=message.as_(bot)))
     return list(recorder.photos), list(recorder.texts)
 
 
 def _assert_uk_spread(photos: list[str], texts: list[str]) -> None:
-    assert len(photos) == 3
+    assert len(photos) == 1
     assert photos[0].startswith("<b>Минуле — ")
-    assert photos[1].startswith("<b>Зараз — ")
-    assert photos[2].startswith("<b>Далі — ")
-    assert len(texts) == 1
-    assert texts[0].startswith("<b>Разом:</b> ")
-    assert "минуле — " in texts[0]
+    assert "<b>Разом:</b> " in photos[0]
+    assert "Напруга між ними:" in photos[0]
+    assert "Наступний крок:" in photos[0]
+    assert "минуле — " not in photos[0]
+    assert texts == []
 
 
 @pytest.mark.asyncio
@@ -172,6 +178,8 @@ async def test_taro_deals_in_a_group_and_a_dm(dispatcher: Dispatcher, bot: Bot) 
         _message(text="/taro", chat_id=-1001393208724, chat_type="supergroup"),
     )
     _assert_uk_spread(group_photos, group_texts)
+    recorder: _RecordingSession = bot._session_recorder  # type: ignore[attr-defined]
+    assert recorder.markups and recorder.markups[0] is not None
     dm_photos, dm_texts = await _feed(
         dispatcher,
         bot,
@@ -243,7 +251,48 @@ async def test_reply_taro_seeds_from_the_replied_message(
     assert replied_photos == same_photos
     assert replied_texts == same_texts
     assert replied_photos != plain_photos
-    assert replied_texts != plain_texts
+
+
+@pytest.mark.asyncio
+async def test_ukrainian_scatter_phrase_sends_the_spread_not_free_text(
+    sessions, bot: Bot
+) -> None:
+    _detach_routers()
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="uk")
+    turns, reply, intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent("none"),
+        reply=FakeReply(ReplyDraft(text="MODEL_FAKE_SPREAD", language="uk")),
+    )
+    tarot = TarotSpreadService(pending=PostgresPendingActionRepository(sessions))
+    turns._tarot_spread = tarot
+    dp = Dispatcher()
+    dp["bot_identity"] = BotIdentity(id=106101106, username="mvsyukobot")
+    dp["turns"] = turns
+    dp["tarot_spread"] = tarot
+    dp["stickers"] = StickerCatalog.load()
+    dp["sticker_cooldown"] = StickerCooldown()
+    dp["memory"] = None
+    dp["privacy"] = None
+    dp.include_router(messages.router)
+    photos, texts = await _feed(
+        dp,
+        bot,
+        _message(
+            text="Юко розкидай таро",
+            chat_id=-1001393208724,
+            chat_type="supergroup",
+            language_code="uk",
+        ),
+    )
+    _detach_routers()
+    _assert_uk_spread(photos, texts)
+    recorder: _RecordingSession = bot._session_recorder  # type: ignore[attr-defined]
+    assert recorder.markups and recorder.markups[0] is not None
+    assert "MODEL_FAKE_SPREAD" not in "".join(photos + texts)
+    assert reply.calls == 0
+    assert intent.calls == 0
 
 
 @pytest.mark.asyncio

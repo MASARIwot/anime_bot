@@ -470,6 +470,7 @@ async def send_turn_result(
     bot_username: str = "",
     watch=None,
     polls=None,
+    tarot=None,
 ) -> None:
     if result.poll_prompt is not None:
         await send_poll_prompt(
@@ -591,6 +592,8 @@ async def send_turn_result(
                         continue
                 else:
                     continue
+            if result.tarot_prompt is not None and tarot is not None:
+                await tarot.bind(result.tarot_prompt.action_id, stored_message_id(sent))
             if result.kind in {"reply", "fallback"} and result.user_id is not None:
                 await turns.record_sent_reply(
                     chat_id=message.chat.id,

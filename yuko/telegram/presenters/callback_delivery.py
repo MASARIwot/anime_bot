@@ -11,10 +11,11 @@ cached → else URL → on URL failure, upload bytes from an injected
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Protocol
 
 from aiogram.enums import ParseMode
-from aiogram.types import BufferedInputFile, InputMediaPhoto
+from aiogram.types import BufferedInputFile, FSInputFile, InputMediaPhoto
 
 from yuko.domain.view import CallbackOutcome, PresentMode, Screen
 from yuko.repositories.ops import OpsRepository
@@ -174,6 +175,8 @@ async def _resolve_photo(
             cached = None
         if cached is not None and cached.file_id:
             return cached.file_id
+    if outcome.photo_path and Path(outcome.photo_path).is_file():
+        return FSInputFile(outcome.photo_path)
     if outcome.photo_url and images is not None:
         # Warm disk hit: upload bytes ourselves (stable) instead of a CDN URL.
         local = images.get(outcome.photo_url)
@@ -206,6 +209,9 @@ async def deliver_media(
         markup = markup_for(outcome.post, bot_username="")
     photo = await _resolve_photo(outcome, ops=ops, images=images)
     if photo is None:
+        if outcome.edit_only:
+            logger.warning("Tarot pager photo is missing; leaving the spread message in place")
+            return
         if outcome.post is not None:
             from yuko.telegram.presenters.send import send_screen
 
@@ -230,6 +236,9 @@ async def deliver_media(
         if edited is not None:
             await _remember_file_id(ops, outcome.cache_key, edited)
             await _send_follow_up(message, outcome.follow_up, **kwargs)
+            return
+        if outcome.edit_only:
+            logger.warning("Tarot pager edit failed; leaving the spread message in place")
             return
         await best_effort_delete(message)
     sent = await _answer_photo_with_fallback(

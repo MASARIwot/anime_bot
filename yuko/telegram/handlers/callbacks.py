@@ -110,6 +110,7 @@ async def handle_callback(
                 language_code=query.from_user.language_code,
                 chat_id=chat_id,
                 thread_id=thread_id,
+                message_id=message_id,
             )
         if not answered_early:
             try:

@@ -262,7 +262,7 @@ async def build_runtime(
         triage=PydanticTriageAgent(models),
         privacy=privacy,
     )
-    tarot_spread = TarotSpreadService()
+    tarot_spread = TarotSpreadService(pending=pending)
     turns = TurnService(
         messages=messages_repo,
         users=users,
@@ -317,6 +317,7 @@ async def build_runtime(
         catalog_busy=CatalogBrowseBusyLock(),
         watch=watch_service,
         polls=poll_service,
+        tarot_spread=tarot_spread,
     )
     summary_service = SummaryService(
         messages_repo,
