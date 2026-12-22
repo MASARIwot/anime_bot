@@ -67,9 +67,10 @@ class PydanticPollDrafter:
             parts.append("Current options: " + " | ".join(current.options))
         if correction:
             parts.append(f"Correction: {correction}")
-        result = await self._agent.run(
+        result = await self._models.run(
+            self._agent,
             "\n\n".join(parts),
-            model=self._models.model_for(ModelRole.CLASSIFY),
+            role=ModelRole.CLASSIFY,
             deps=deps,
         )
         output = result.output

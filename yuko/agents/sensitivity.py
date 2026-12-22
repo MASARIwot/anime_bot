@@ -28,9 +28,10 @@ class PydanticSensitivityAgent:
         self._agent = Agent(output_type=SensitivityOutput, deps_type=AgentDeps, instructions=_PROMPT)
 
     async def classify(self, *, key: str, value: str, deps: AgentDeps) -> str:
-        result = await self._agent.run(
+        result = await self._models.run(
+            self._agent,
             f"key: {key}\nvalue: {value}",
-            model=self._models.model_for(ModelRole.CLASSIFY),
+            role=ModelRole.CLASSIFY,
             deps=deps,
         )
         return result.output.sensitivity

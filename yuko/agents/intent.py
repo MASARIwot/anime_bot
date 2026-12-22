@@ -78,9 +78,10 @@ class PydanticIntentAgent:
 
     async def classify(self, *, text: str, context: str, deps: AgentDeps) -> IntentResult:
         prompt = f"{context}\n\nLatest message: {text}".strip()
-        result = await self._agent.run(
+        result = await self._models.run(
+            self._agent,
             prompt,
-            model=self._models.model_for(ModelRole.CLASSIFY),
+            role=ModelRole.CLASSIFY,
             deps=deps,
         )
         output = result.output

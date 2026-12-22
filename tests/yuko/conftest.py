@@ -37,6 +37,8 @@ def yuko_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CLASSIFY_MODEL", raising=False)
     monkeypatch.delenv("TRANSLATE_MODEL", raising=False)
     monkeypatch.delenv("EMBEDDING_MODEL", raising=False)
+    for key in ("MODEL_TIMEOUT_SECONDS", "MODEL_MAX_RETRIES", "AGENT_DEADLINE_SECONDS"):
+        monkeypatch.delenv(key, raising=False)
 
 
 @pytest.fixture

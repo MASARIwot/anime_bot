@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from pydantic_ai.models.function import FunctionModel
 
 from tests.yuko.fakes import FakeIntent, FakeReply, ordinary_fact
 from tests.yuko.helpers import build_turns, turn
+from yuko.agents.reply import PydanticReplyAgent
 from yuko.domain.turn import Mention, ReplyDraft
+from yuko.i18n import uk
+from yuko.integrations.models import ModelClient
+from yuko.settings import ConfigLoader
 from yuko.repositories.facts import PostgresFactRepository
 from yuko.repositories.messages import PostgresMessageRepository
 from yuko.repositories.pending_actions import PostgresPendingActionRepository
@@ -128,6 +134,24 @@ async def test_model_failure_returns_fallback(sessions) -> None:
     result = await turns.handle(turn(chat_type="private", chat_id=7, text="привіт"))
     assert result.kind == "fallback"
     assert result.messages[0].text
+
+
+@pytest.mark.asyncio
+async def test_hung_reply_model_hits_deadline_and_returns_fallback(
+    sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def hang(_messages, _info):
+        await asyncio.sleep(3600)
+
+    monkeypatch.setenv("MODEL_TIMEOUT_SECONDS", "0.05")
+    monkeypatch.setenv("AGENT_DEADLINE_SECONDS", "0.1")
+    models = ModelClient(ConfigLoader.from_environment(_env_file=None))
+    monkeypatch.setattr(models, "model_for", lambda role, model_name=None: FunctionModel(hang))
+    turns, _reply, _intent, _vibe = await build_turns(sessions, reply=PydanticReplyAgent(models))
+    async with asyncio.timeout(5):
+        result = await turns.handle(turn(chat_type="private", chat_id=7, text="привіт"))
+    assert result.kind == "fallback"
+    assert result.messages[0].text == uk.FALLBACK
 
 
 @pytest.mark.asyncio

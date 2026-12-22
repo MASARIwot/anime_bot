@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
 from enum import StrEnum
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, TypeVar
 
 from openai import AsyncOpenAI
+from pydantic_ai import Agent
+from pydantic_ai.agent import AgentRunResult
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.providers.openai import OpenAIProvider
 
 from yuko.settings import ConfigLoader
+
+OutputT = TypeVar("OutputT")
 
 # Luna (and other GPT-6 reasoning models) default to medium effort. Chat Completions
 # function calling — including PydanticAI structured outputs — requires effort none
@@ -41,7 +46,8 @@ class ModelClientBoundary(Protocol):
 class ModelClient:
     """Owns OpenAI credentials and builds the PydanticAI model for a role.
 
-    Agents call ``run(..., model=client.model_for(role), deps=...)``.
+    Agents call ``client.run(agent, prompt, role=role, deps=...)`` so every run
+    shares the client timeout, retry cap, and agent deadline from settings.
     The model name is chosen per call, so a stronger chat model or a cheaper
     classify model is a settings change.
     """
@@ -54,9 +60,35 @@ class ModelClient:
         openai_client: AsyncOpenAI | None = None,
     ) -> None:
         self._config = config
-        self._provider = provider or OpenAIProvider(api_key=config.openai_api_key)
-        self._openai = openai_client or AsyncOpenAI(api_key=config.openai_api_key)
+        self._openai = openai_client or AsyncOpenAI(
+            api_key=config.openai_api_key,
+            timeout=config.model_timeout_seconds,
+            max_retries=config.model_max_retries,
+        )
+        self._provider = provider or OpenAIProvider(openai_client=self._openai)
+        self._deadline = config.agent_deadline_seconds
         self._models: dict[str, OpenAIChatModel] = {}
+
+    @property
+    def deadline_seconds(self) -> float:
+        return self._deadline
+
+    async def run(
+        self,
+        agent: Agent[Any, OutputT],
+        prompt: Any,
+        *,
+        role: str,
+        model_name: str | None = None,
+        **kwargs: Any,
+    ) -> AgentRunResult[OutputT]:
+        """Run ``agent`` on the model for ``role`` within the agent deadline.
+
+        Raises ``TimeoutError`` when the whole run (retries and tool calls included)
+        outlives the deadline; callers already degrade on any exception.
+        """
+        async with asyncio.timeout(self._deadline):
+            return await agent.run(prompt, model=self.model_for(role, model_name), **kwargs)
 
     def model_name_for(self, role: str, model_name: str | None = None) -> str:
         if model_name:
@@ -90,10 +122,11 @@ class ModelClient:
     async def embed(
         self, texts: Sequence[str], model_name: str | None = None
     ) -> list[list[float]]:
-        response = await self._openai.embeddings.create(
-            model=model_name or self.model_name_for(ModelRole.EMBEDDING),
-            input=list(texts),
-        )
+        async with asyncio.timeout(self._deadline):
+            response = await self._openai.embeddings.create(
+                model=model_name or self.model_name_for(ModelRole.EMBEDDING),
+                input=list(texts),
+            )
         return [list(item.embedding) for item in response.data]
 
     async def aclose(self) -> None:
