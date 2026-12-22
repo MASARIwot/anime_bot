@@ -21,7 +21,7 @@ from yuko.agents.translate import PydanticTranslateAgent
 from yuko.agents.summarize import PydanticSummarizer
 from yuko.agents.vibe import PydanticVibeAgent
 from yuko.integrations.anilist import AniListClient
-from yuko.integrations.anime import AnimeLookup, FallbackAnimeLookup, JikanClient
+from yuko.integrations.anime import AnimeLookup
 from yuko.integrations.franchise import CatalogRegistry
 from yuko.integrations.gallery40k import Gallery40kImageClient
 from yuko.integrations.genshin import GenshinCatalogClient
@@ -166,12 +166,7 @@ async def build_runtime(
     # One keep-alive ClientSession for outbound catalog/poster HTTP (closed in main).
     # The session records each call into the metrics queue (fire-and-forget).
     http_session = create_outbound_session(metrics=metrics_recorder)
-    anime = FallbackAnimeLookup(
-        (
-            JikanClient(session=http_session),
-            AniListClient(endpoint=config.anilist_api_url, session=http_session),
-        )
-    )
+    anime = AniListClient(endpoint=config.anilist_api_url, session=http_session)
     # One live public catalog per franchise. Misses stay honest — no dead-host chain.
     genshin = GenshinCatalogClient(
         base_url=config.genshin_api_base,

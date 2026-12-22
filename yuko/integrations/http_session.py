@@ -2,7 +2,7 @@
 
 Creating a ``ClientSession`` per request pays a fresh TCP+TLS handshake and
 empties the DNS / keep-alive pools. One shared session (wired at the composition
-root) reuses connections across Jikan, AniList, franchise catalogs, Steam,
+root) reuses connections across AniList, franchise catalogs, Steam,
 DuckDuckGo, Telegraph, and the image disk cache. Callers still pass per-request
 timeouts and headers on ``get`` / ``post``. Optional metrics on the session
 record each outbound call without blocking.

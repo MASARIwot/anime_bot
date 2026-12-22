@@ -415,7 +415,7 @@ def should_send_poster(text: str, anime_context: str | None, title: str | None) 
 
 
 def poster_image_from_hit(title: str | None, hit: dict | None, airing: list[dict] | None = None) -> str | None:
-    """Reuse an image URL already fetched in this turn so poster send skips a second Jikan call."""
+    """Reuse an image URL already fetched in this turn so poster send skips a second anime lookup."""
     needle = (title or "").strip().lower()
     if not needle:
         return None
