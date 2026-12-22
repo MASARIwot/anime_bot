@@ -101,16 +101,41 @@ async def menu_show_admin(
     await message.reply(reply)
 
 
-@router.message(Command("stats"))
+def _stats_language(message: Message) -> str:
+    code = ""
+    if message.from_user is not None and message.from_user.language_code:
+        code = message.from_user.language_code.lower()
+    return "en" if code.startswith("en") else "uk"
+
+
+@router.message(Command("stats", ignore_mention=True, ignore_case=True))
 async def stats_command(
     message: Message,
     bot_identity: BotIdentity,
     stats: StatsService,
 ) -> None:
-    """Latency/counters for maintenance chat only (ADMIN_IDS + MAINTENANCE_CHAT_ID)."""
-    if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
+    """Latency/counters for maintenance chat only (ADMIN_IDS + MAINTENANCE_CHAT_ID).
+
+    ``ignore_mention`` lets ``/stats@oldname`` reach this handler. Aiogram would
+    otherwise drop a foreign mention before the handler, and the catch-all would
+    swallow the leftover slash text with no reply.
+    """
+    if message.from_user is None:
         return
-    if not stats.allowed(user_id=message.from_user.id, chat_id=message.chat.id):
+    allowed = stats.allowed(user_id=message.from_user.id, chat_id=message.chat.id)
+    if _aimed_elsewhere(message, bot_identity):
+        if not allowed:
+            return
+        username = (bot_identity.username or "").strip()
+        strings = catalog(_stats_language(message))
+        hint = (
+            strings.STATS_WRONG_BOT.format(username=username)
+            if username
+            else strings.STATS_RESEND
+        )
+        await message.reply(hint)
+        return
+    if not allowed:
         return
     text = await stats.render()
     await message.reply(text, disable_web_page_preview=True)
