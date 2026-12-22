@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 
 from yuko.domain.catalog_browse import looks_like_catalog_browse
 from yuko.domain.turn import TurnRequest
+from yuko.services.cafe_aside import classify_group_aside
 from yuko.services.cafe_flirt import decide_group_flirt_reply, looks_like_addressed_flirt
 
 
@@ -85,6 +86,10 @@ KEYWORD_COOLDOWN = timedelta(seconds=45)
 # Unnamed group flirt answers are capped per chat. A few minutes is long
 # enough to stop a pile-on, short enough that a later fresh come-on can land.
 GROUP_FLIRT_COOLDOWN = timedelta(minutes=3)
+# Unnamed swear / grammar asides share one per-chat cap. Same few-minute
+# window as group flirts: long enough to stop a pile-on, short enough that
+# a later clear miss can still land. Named asks stay on their own gates.
+GROUP_ASIDE_COOLDOWN = timedelta(minutes=3)
 GROUP_TYPES = {"group", "supergroup"}
 _VISUAL_KINDS = frozenset({"photo", "video", "animation"})
 _VISUAL_MARKERS = ("[photo]", "[video]", "[animation]")
@@ -104,13 +109,16 @@ class ReplyClock:
     Keyword chime-in uses the last reply stamp. Unnamed group flirts use a
     separate last-flirt stamp plus the tease she already answered, so a
     catalog menu or name ping does not swallow the next real ask, and a
-    repeat of the same flirt can be recognised as a repeat.
+    repeat of the same flirt can be recognised as a repeat. Unnamed swear
+    and grammar asides share a third stamp so those unsolicited lines
+    cannot spam the room.
     """
 
     def __init__(self) -> None:
         self._last: dict[int, datetime] = {}
         self._last_group_flirt: dict[int, datetime] = {}
         self._last_group_flirt_text: dict[int, str] = {}
+        self._last_group_aside: dict[int, datetime] = {}
 
     def within(self, chat_id: int, window: timedelta = KEYWORD_COOLDOWN, *, now: datetime | None = None) -> bool:
         last = self._last.get(chat_id)
@@ -142,6 +150,22 @@ class ReplyClock:
         stamp = now or datetime.now()
         self._last_group_flirt[chat_id] = stamp
         self._last_group_flirt_text[chat_id] = text
+
+    def group_aside_cooling(
+        self,
+        chat_id: int,
+        window: timedelta = GROUP_ASIDE_COOLDOWN,
+        *,
+        now: datetime | None = None,
+    ) -> bool:
+        last = self._last_group_aside.get(chat_id)
+        if last is None:
+            return False
+        current = now or datetime.now()
+        return current - last <= window
+
+    def mark_group_aside(self, chat_id: int, *, now: datetime | None = None) -> None:
+        self._last_group_aside[chat_id] = now or datetime.now()
 
 
 def _mentions_bot(request: TurnRequest) -> bool:
@@ -263,5 +287,15 @@ def decide(
     cooling = clock.within(request.chat_id, now=now) if clock is not None else False
     if has_trigger and not cooling:
         return GateDecision(True, "keyword")
+
+    # Unnamed clear swear or obvious grammar. Shared per-chat cap so the
+    # café does not react to every such line. Name, mention, reply-to-bot,
+    # catalog, flirt, and directed keywords already returned above.
+    aside = classify_group_aside(request.text or "")
+    if aside is not None:
+        aside_cooling = clock.group_aside_cooling(request.chat_id, now=now) if clock is not None else False
+        if not aside_cooling:
+            return GateDecision(True, aside)
+        return GateDecision(False, "silent")
 
     return GateDecision(False, "silent")
