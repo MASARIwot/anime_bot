@@ -17,6 +17,7 @@ from yuko.domain.tarot import (
     deal_from_seed,
     looks_like_tarot_spread,
     parse_tarot_spread_ask,
+    spread_question,
     spread_seed,
 )
 from yuko.domain.turn import ReplyDraft
@@ -105,22 +106,63 @@ def test_same_seed_deals_the_same_cards_and_reversals() -> None:
     assert orientations == {False, True}
 
 
-def test_reply_ask_hashes_the_replied_message() -> None:
-    seed = spread_seed(
+def test_reply_ask_reads_the_replied_message() -> None:
+    assert (
+        spread_question(
+            ask_text=SPREAD_ASK,
+            reply_text=REPLY_SEED,
+            reply_to_message_id=44,
+        )
+        == REPLY_SEED
+    )
+    assert spread_question(ask_text=f"  {SPREAD_ASK} ") == SPREAD_ASK
+    assert (
+        spread_question(ask_text=SPREAD_ASK, reply_text="", reply_to_message_id=44)
+        == SPREAD_ASK
+    )
+    on_reply = spread_seed(
+        chat_id=-100,
+        message_id=45,
         ask_text=SPREAD_ASK,
         reply_text=REPLY_SEED,
         reply_to_message_id=44,
     )
-    assert seed == REPLY_SEED
-    from_reply = deal_from_seed(seed, KEYS, count=3)
-    from_ask = deal_from_seed(SPREAD_ASK, KEYS, count=3)
-    assert from_reply != from_ask
-    again = spread_seed(
-        ask_text="Юко, розклад таро",
-        reply_text=REPLY_SEED,
-        reply_to_message_id=99,
-    )
-    assert deal_from_seed(again, KEYS, count=3) == from_reply
+    plain = spread_seed(chat_id=-100, message_id=45, ask_text=SPREAD_ASK)
+    assert REPLY_SEED in on_reply
+    assert deal_from_seed(on_reply, KEYS, count=3) != deal_from_seed(plain, KEYS, count=3)
+
+
+def test_seed_is_keyed_to_the_asking_message() -> None:
+    first = spread_seed(chat_id=-100, message_id=31, ask_text="/taro")
+    assert first == spread_seed(chat_id=-100, message_id=31, ask_text="/taro")
+    next_ask = spread_seed(chat_id=-100, message_id=32, ask_text="/taro")
+    other_chat = spread_seed(chat_id=-200, message_id=31, ask_text="/taro")
+    assert len({first, next_ask, other_chat}) == 3
+    deals = {
+        deal_from_seed(
+            spread_seed(chat_id=-100, message_id=index, ask_text="/taro"),
+            KEYS,
+            count=3,
+        )
+        for index in range(1, 41)
+    }
+    assert len(deals) == 40
+    same_reply = {
+        deal_from_seed(
+            spread_seed(
+                chat_id=-100,
+                message_id=index,
+                ask_text="/taro",
+                reply_text=REPLY_SEED,
+                reply_to_message_id=40,
+            ),
+            KEYS,
+            count=3,
+        )
+        for index in (41, 42)
+    }
+    assert len(same_reply) == 2
+    assert spread_seed(chat_id=-100, message_id=None, ask_text="/taro") == "/taro"
 
 
 def test_committed_deck_images_are_the_1909_rws_faces() -> None:
@@ -263,23 +305,33 @@ async def test_scatter_phrase_deals_the_spread_not_model_prose(sessions) -> None
 
 
 @pytest.mark.asyncio
-async def test_same_ask_deals_the_same_spread_twice(sessions) -> None:
+async def test_repeated_ask_deals_a_new_spread(sessions) -> None:
     turns, *_rest = await _wired(sessions, intent="none")
     first = await turns.handle(turn(text=SPREAD_ASK, telegram_message_id=31))
     second = await turns.handle(turn(text=SPREAD_ASK, telegram_message_id=32))
-    assert [message.text for message in first.messages] == [
+    assert [message.text for message in first.messages] != [
         message.text for message in second.messages
-    ]
-    assert [message.photo_path for message in first.messages] == [
-        message.photo_path for message in second.messages
     ]
     first_summary = first.messages[0].text.split("<b>Разом:</b> ", 1)[1]
     second_summary = second.messages[0].text.split("<b>Разом:</b> ", 1)[1]
-    assert first_summary == second_summary
+    assert first_summary != second_summary
+
+
+def test_same_request_redeals_the_same_spread() -> None:
+    service = TarotSpreadService()
+    ask = parse_tarot_spread_ask(SPREAD_ASK)
+    assert ask is not None
+    request = turn(text=SPREAD_ASK, telegram_message_id=31)
+    assert service.deal_for_request(request, ask) == service.deal_for_request(
+        turn(text=SPREAD_ASK, telegram_message_id=31), ask
+    )
+    assert service.deal_for_request(request, ask) != service.deal_for_request(
+        turn(text=SPREAD_ASK, telegram_message_id=31, chat_id=-200), ask
+    )
 
 
 @pytest.mark.asyncio
-async def test_reply_spread_uses_the_replied_message_hash(sessions) -> None:
+async def test_reply_spread_reads_the_replied_message(sessions) -> None:
     turns, *_rest = await _wired(sessions, intent="none")
     replied = await turns.handle(
         turn(
@@ -290,22 +342,29 @@ async def test_reply_spread_uses_the_replied_message_hash(sessions) -> None:
             reply_text=REPLY_SEED,
         )
     )
-    same_reply = await turns.handle(
+    reworded = await turns.handle(
         turn(
             text="розклади карти таро будь ласка",
+            telegram_message_id=41,
+            reply_to_message_id=40,
+            reply_to_user_id=8,
+            reply_text=REPLY_SEED,
+        )
+    )
+    next_reply = await turns.handle(
+        turn(
+            text="Юко, розклад таро",
             telegram_message_id=42,
             reply_to_message_id=40,
             reply_to_user_id=8,
             reply_text=REPLY_SEED,
         )
     )
-    plain = await turns.handle(turn(text="Юко, розклад таро", telegram_message_id=43))
-    assert [message.text for message in replied.messages] == [
-        message.text for message in same_reply.messages
-    ]
-    assert [message.text for message in replied.messages] != [
-        message.text for message in plain.messages
-    ]
+    plain = await turns.handle(turn(text="Юко, розклад таро", telegram_message_id=41))
+    replied_texts = [message.text for message in replied.messages]
+    assert replied_texts == [message.text for message in reworded.messages]
+    assert replied_texts != [message.text for message in next_reply.messages]
+    assert replied_texts != [message.text for message in plain.messages]
 
 
 @pytest.mark.asyncio
@@ -323,7 +382,7 @@ async def test_taro_command_deals_the_same_reply_seed_as_the_phrase(sessions) ->
     command = await turns.handle(
         turn(
             text="/taro",
-            telegram_message_id=52,
+            telegram_message_id=51,
             reply_to_message_id=50,
             reply_to_user_id=8,
             reply_text=REPLY_SEED,
