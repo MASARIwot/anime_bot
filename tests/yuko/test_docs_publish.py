@@ -8,8 +8,17 @@ import pytest
 
 from yuko.integrations.telegraph import TelegraphAccount, TelegraphError, TelegraphPage
 from yuko.services.docs_markdown import markdown_title_and_nodes
-from yuko.services.docs_publish import DocsPublishService
+from yuko.services.docs_publish import DOC_CATALOG, DocsPublishService, REPO_ROOT
 from yuko.settings import ConfigLoader
+
+
+def test_doc_catalog_files_exist_on_disk() -> None:
+    """Runtime /docs reads these paths; the Docker image must ship the same tree."""
+    assert DOC_CATALOG, "DOC_CATALOG must list at least one Support doc"
+    for doc_id, relative in DOC_CATALOG.items():
+        path = (REPO_ROOT / relative).resolve()
+        assert path.is_file(), f"{doc_id}: missing {relative} under {REPO_ROOT}"
+        assert path.stat().st_size > 0, f"{doc_id}: empty {relative}"
 
 
 class FakeTelegraph:
