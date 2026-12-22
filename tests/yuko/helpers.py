@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+
 from yuko.domain.turn import TurnRequest
 from yuko.repositories.facts import PostgresFactRepository
 from yuko.repositories.menu import PostgresMenuRepository
@@ -92,3 +95,17 @@ def turn(**overrides) -> TurnRequest:
     )
     base.update(overrides)
     return TurnRequest(**base)
+
+
+def stepping_clock(
+    step: timedelta = timedelta(minutes=3),
+    start: datetime = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc),
+) -> Callable[[], datetime]:
+    """A clock that moves ``step`` forward on every read, past the tarot repeat window."""
+    current = [start]
+
+    def tick() -> datetime:
+        current[0] += step
+        return current[0]
+
+    return tick

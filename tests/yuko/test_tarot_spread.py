@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.yuko.fakes import FakeIntent, FakePollClient, FakePollDrafter, FakeReply
-from tests.yuko.helpers import build_turns, turn
+from tests.yuko.helpers import build_turns, turn, stepping_clock
 from yuko.data.tarot import FULL_DECK, TAROT_IMAGE_DIR, TarotDeck
 from yuko.domain.catalog_browse import parse_catalog_browse_ask
 from yuko.data.tarot_reading import SPREAD_CUES
@@ -238,7 +238,7 @@ async def _wired(sessions, *, intent: str = "poll_create"):
     )
     turns._polls = polls
     turns._catalog_browse = browse
-    turns._tarot_spread = TarotSpreadService(pending=pending)
+    turns._tarot_spread = TarotSpreadService(pending=pending, clock=stepping_clock())
     return turns, polls, browse, drafter, reply, intent_agent, pending
 
 

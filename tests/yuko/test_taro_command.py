@@ -27,7 +27,7 @@ from yuko.domain.turn import ReplyDraft, TurnResult
 from yuko.telegram.context import BotIdentity
 from yuko.telegram.handlers import commands, messages
 from tests.yuko.fakes import FakeIntent, FakeReply
-from tests.yuko.helpers import build_turns
+from tests.yuko.helpers import build_turns, stepping_clock
 
 REPLY_SEED = "що буде з цією справою"
 
@@ -92,9 +92,12 @@ async def dispatcher(sessions):
     dp = Dispatcher()
     dp["bot_identity"] = BotIdentity(id=106101106, username="mvsyukobot")
     dp["commands"] = command_service
-    dp["tarot_spread"] = TarotSpreadService(pending=PostgresPendingActionRepository(sessions))
+    dp["tarot_spread"] = TarotSpreadService(
+        pending=PostgresPendingActionRepository(sessions), clock=stepping_clock()
+    )
     dp["turns"] = SimpleNamespace(
         record_sent_reply=AsyncMock(),
+        remember_tarot_spread=AsyncMock(),
         handle=AsyncMock(
             return_value=TurnResult(
                 kind="silence",
@@ -192,6 +195,24 @@ async def test_taro_deals_in_a_group_and_a_dm(dispatcher: Dispatcher, bot: Bot) 
         _message(text="/taro", chat_id=7, chat_type="private", language_code="uk"),
     )
     _assert_uk_spread(dm_photos, dm_texts)
+
+
+@pytest.mark.asyncio
+async def test_taro_day_deals_the_card_of_the_day_and_keeps_it_for_follow_ups(
+    dispatcher: Dispatcher, bot: Bot
+) -> None:
+    photos, texts = await _feed(
+        dispatcher,
+        bot,
+        _message(text="/taro day", chat_id=7, chat_type="private", language_code="uk"),
+    )
+    assert texts == []
+    assert len(photos) == 1
+    assert photos[0].startswith("<b>Карта дня — ")
+    remember = dispatcher["turns"].remember_tarot_spread
+    remember.assert_awaited_once()
+    view = remember.await_args.args[1]
+    assert view.history_text.startswith("Карта дня:")
 
 
 @pytest.mark.asyncio
@@ -299,7 +320,9 @@ async def test_ukrainian_scatter_phrase_sends_the_spread_not_free_text(
         intent=FakeIntent("none"),
         reply=FakeReply(ReplyDraft(text="MODEL_FAKE_SPREAD", language="uk")),
     )
-    tarot = TarotSpreadService(pending=PostgresPendingActionRepository(sessions))
+    tarot = TarotSpreadService(
+        pending=PostgresPendingActionRepository(sessions), clock=stepping_clock()
+    )
     turns._tarot_spread = tarot
     dp = Dispatcher()
     dp["bot_identity"] = BotIdentity(id=106101106, username="mvsyukobot")

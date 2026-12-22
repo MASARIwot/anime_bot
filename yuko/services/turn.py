@@ -79,7 +79,7 @@ from yuko.services.polls import (
     looks_like_poll_option_add,
     wants_poll_photo,
 )
-from yuko.services.tarot import TarotSpreadService
+from yuko.services.tarot import TarotSpreadService, TarotSpreadView
 from yuko.services.steam_news import (
     SteamNewsCaller,
     SteamNewsPickerService,
@@ -929,23 +929,29 @@ class TurnService:
         if view is None:
             return None
         messages = (view.message,)
-        state.steps.append("tarot_spread")
+        state.steps.append("tarot_repeat" if view.repeat else "tarot_spread")
         state.intent = "tarot_spread"
         self._clock.mark(state.request.chat_id)
-        if view.message.text:
-            await self._messages.add(
-                chat_id=state.request.chat_id,
-                thread_id=state.request.thread_id,
-                user_id=state.request.user_id,
-                role="assistant",
-                content=plain_screen_text(view.message.text),
-            )
+        await self.remember_tarot_spread(state.request, view)
         extra: dict[str, object] = {}
         if view.screen is not None:
             extra["screen"] = view.screen
         if view.prompt is not None:
             extra["tarot_prompt"] = view.prompt
         return self._result(state, "reply", messages, **extra)
+
+    async def remember_tarot_spread(self, request: TurnRequest, view: TarotSpreadView) -> None:
+        """Keep every dealt card in chat history, so a follow-up can ask about any of them."""
+        history = view.history_text or plain_screen_text(view.message.text)
+        if not history:
+            return
+        await self._messages.add(
+            chat_id=request.chat_id,
+            thread_id=request.thread_id,
+            user_id=request.user_id,
+            role="assistant",
+            content=history,
+        )
 
     async def catalog_browse(self, state: _TurnState) -> TurnResult | None:
         """Named catalog menu: parse the ask and open the set before recall or models.

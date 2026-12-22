@@ -188,7 +188,7 @@ anime_bot/
 | `/report` | Report a message for moderation |
 | `/docs` | Publish architecture docs to Telegraph (any chat) |
 | `/capabilities` | Publish what Yuko can do to Telegraph (any chat) |
-| `/taro` | Deal a three-card tarot spread (any chat) |
+| `/taro` | Deal a three-card tarot spread (any chat); `/taro day` deals the card of the day |
 
 Admin menu CRUD (`/menu_add`, `/menu_remove`, `/menu_price`, …) is limited to `ADMIN_IDS`. Operator `/stats` is limited to `ADMIN_IDS` inside `MAINTENANCE_CHAT_ID`.
 
