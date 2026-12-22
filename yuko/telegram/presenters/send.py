@@ -544,6 +544,7 @@ async def send_turn_result(
                     sticker_mood=outgoing.sticker_mood,
                     html=outgoing.html,
                     disable_preview=outgoing.disable_preview,
+                    reply_context=outgoing.reply_context,
                 )
             body = prepared_text(outgoing.text, already_html=outgoing.html)
             reply_kwargs = dict(send_kwargs)
@@ -600,6 +601,7 @@ async def send_turn_result(
                     message_id=sent.message_id,
                     user_id=result.user_id,
                     snippet=outgoing.text,
+                    reply_context=outgoing.reply_context,
                 )
 
     await send_confirmations(

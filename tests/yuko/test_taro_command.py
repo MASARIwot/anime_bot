@@ -174,7 +174,8 @@ def _assert_uk_spread(photos: list[str], texts: list[str]) -> None:
     assert photos[0].startswith("<b>Минуле — ")
     assert "<b>Разом:</b> " in photos[0]
     assert " → " in photos[0].split("<b>Разом:</b> ", 1)[1]
-    assert "Наступний крок:" in photos[0]
+    # With a question the step moves from «Разом» into the answer line, once.
+    assert ("Наступний крок:" in photos[0]) != ("тож головне — " in photos[0])
     assert "минуле — " not in photos[0]
     assert texts == []
 

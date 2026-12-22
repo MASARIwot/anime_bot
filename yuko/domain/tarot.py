@@ -108,6 +108,8 @@ SPREAD_READING_GUIDANCE = (
 
 SPREAD_TTL_DAYS = 7
 TAROT_SPREAD_KIND = "tarot_spread"
+# Callback verb for «Аналіз Юко» on the same ``tarot_spread`` action as the pager.
+TAROT_ANALYSIS_VERB = "a"
 # A second ask from the same person in a group inside this window gets a short
 # line instead of another photo.
 GROUP_REPEAT_WINDOW = timedelta(minutes=2)
@@ -133,6 +135,67 @@ class TarotQuestion:
 
     text: str
     yes_no: bool
+
+    @property
+    def collective(self) -> bool:
+        return is_collective_question(self.text)
+
+
+# «в Україні», «у Львові», "in Ukraine": a capitalized place after a preposition.
+_PLACE = re.compile(r"(?<![\w'’ʼ])(?:[вуВУ]|in|In)\s+[A-ZА-ЯІЇЄҐ][\w'’ʼ-]+")
+_GROUP = re.compile(
+    r"(?<![\w'’ʼ])(?:"
+    r"світ|світі|світу|світом|країн\w*|держав\w*|місто|місті|міста|"
+    r"люд\w*|народ\w*|суспільств\w*|мир|"
+    r"ми|нас|нам|нами|наш\w*|"
+    r"world|country|nation|city|people|society|we|us|our"
+    r")(?![\w'’ʼ])",
+    re.IGNORECASE,
+)
+# First person singular and second person: a question about the asker or the listener.
+_PERSONAL = re.compile(
+    r"(?<![\w'’ʼ])(?:"
+    r"я|мене|мені|мною|мій|моя|моє|мої|мого|моєї|моєму|моїй|моїм|моїх|"
+    r"ти|тебе|тобі|тобою|твій|твоя|твоє|твої|твого|твоєї|твоєму|твоїй|твоїм|твоїх|"
+    r"ви|вас|вам|вами|ваш\w*|"
+    r"i|me|my|mine|myself|you|your|yours|yourself"
+    r")(?![\w'’ʼ])",
+    re.IGNORECASE,
+)
+
+
+def is_collective_question(text: str) -> bool:
+    """A question about a place or a group, not about the asker or the listener.
+
+    «що очікувати наступного тижня в Україні», «що чекає світ», «що буде для нас»
+    are collective; «що чекає мене на роботі» is personal.
+    """
+    cleaned = text or ""
+    if _PERSONAL.search(cleaned):
+        return False
+    return bool(_PLACE.search(cleaned) or _GROUP.search(cleaned))
+
+
+@dataclass(frozen=True, slots=True)
+class AnalysisCard:
+    """One dealt card as the analysis model sees it."""
+
+    position: str
+    title: str
+    reversed: bool
+    meaning: str
+    arcana: str
+
+
+@dataclass(frozen=True, slots=True)
+class TarotAnalysisInput:
+    """Everything «Аналіз Юко» may read: the deal, the question, and the template reading."""
+
+    language: str
+    cards: tuple[AnalysisCard, ...]
+    question: TarotQuestion | None
+    together: str
+    answer: str
 
 
 @dataclass(frozen=True, slots=True)

@@ -17,7 +17,7 @@ from typing import Protocol
 from aiogram.enums import ParseMode
 from aiogram.types import BufferedInputFile, FSInputFile, InputMediaPhoto
 
-from yuko.domain.view import CallbackOutcome, PresentMode, Screen
+from yuko.domain.view import CallbackOutcome, CallbackReply, PresentMode, Screen
 from yuko.repositories.ops import OpsRepository
 from yuko.telegram.presenters.escaping import prepared_text
 from yuko.telegram.presenters.keyboards import markup_for
@@ -142,6 +142,24 @@ async def try_edit_photo_result(message, photo, caption: str, markup):
             return message
         logger.info("In-place photo edit failed; will send a new message")
         return None
+
+
+async def deliver_reply(message, reply: CallbackReply) -> None:
+    """Send ``reply`` as a reply to the tapped message, then settle it with the outcome."""
+    sent_id: int | None = None
+    try:
+        sent = await message.reply(
+            prepared_text(reply.text, already_html=reply.html),
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+        )
+        if sent is not None and getattr(sent, "message_id", None):
+            sent_id = int(sent.message_id)
+    except Exception:
+        logger.warning("Callback reply send failed")
+    finally:
+        if reply.settle is not None:
+            await reply.settle(sent_id)
 
 
 async def _send_follow_up(message, text: str | None, **kwargs) -> None:

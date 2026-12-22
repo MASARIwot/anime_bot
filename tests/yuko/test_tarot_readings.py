@@ -123,14 +123,15 @@ def test_live_spread_answers_the_question_on_every_page() -> None:
     service = TarotSpreadService()
     question = tarot_question(LIVE_ASK)
     expected = (
-        f"<b>Відповідь</b> на «{LIVE_QUESTION}»: "
-        "ясності поки не буде — карти показують густіший туман."
+        f"<b>Відповідь</b> на «{LIVE_QUESTION}»: ясності поки не буде. "
+        "Карти показують позаду ще тіснішу пастку, зараз — щоденне ремесло, "
+        "далі — густіший туман, тож головне — не йти за привидом."
     )
     for page in range(3):
         view = service.view_for_dealt(LIVE_DEAL, language="uk", page=page, question=question)
         assert view is not None
         lines = view.message.text.split("\n")
-        assert lines[-1] == expected
+        assert lines[-2:] == [expected, "Це настрій карт, а не прогноз подій."]
         assert sum(1 for line in lines if "Відповідь" in line) == 1
         assert len(view.message.text) < 1024
 
@@ -174,10 +175,10 @@ def test_yes_no_answer_follows_the_cards() -> None:
         DealtCard(key="17", reversed=True),
         DealtCard(key="21", reversed=False),
     )
-    assert ": так — " in service.answer_for(upright, question, language="uk")
-    assert ": радше ні — " in service.answer_for(flipped, question, language="uk")
-    assert ": можливо, але не одразу — " in service.answer_for(mixed, question, language="uk")
-    assert ": yes — " in service.answer_for(upright, question, language="en")
+    assert ": так. " in service.answer_for(upright, question, language="uk")
+    assert ": радше ні. " in service.answer_for(flipped, question, language="uk")
+    assert ": можливо, але не одразу. " in service.answer_for(mixed, question, language="uk")
+    assert ": yes. " in service.answer_for(upright, question, language="en")
 
 
 def test_reply_spread_answers_the_replied_question() -> None:
@@ -321,9 +322,12 @@ def test_history_keeps_every_card_side_meaning_and_answer() -> None:
         f"Зараз — Вісімка Пентаклів: {CARDS['pentacles-08'].blurb_uk}",
         f"Далі — Місяць (перевернута): {REVERSED_MEANINGS['18'].uk}",
         "Разом: Вісімка Мечів → Вісімка Пентаклів → Місяць. Лад зараз — лише перепочинок: "
-        "туман з минулого повертається далі. Дві карти перевернуті: не форсуй, дай справі "
-        "дозріти. Наступний крок: не йти за привидом.",
-        f"Відповідь на «{LIVE_QUESTION}»: ясності поки не буде — карти показують густіший туман.",
+        "туман з минулого повертається далі. Дві карти перевернуті: справі треба дозріти, "
+        "без поспіху.",
+        f"Відповідь на «{LIVE_QUESTION}»: ясності поки не буде. Карти показують позаду "
+        "ще тіснішу пастку, зараз — щоденне ремесло, далі — густіший туман, тож головне — "
+        "не йти за привидом.",
+        "Це настрій карт, а не прогноз подій.",
     ]
     assert "<" not in view.history_text
 

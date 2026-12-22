@@ -8,6 +8,20 @@ card line.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
+
+
+class Pace(StrEnum):
+    """What a step or a lean asks for: act now, keep tending, or hold back."""
+
+    GO = "go"
+    STEADY = "steady"
+    HOLD = "hold"
+
+
+def paces_clash(left: Pace, right: Pace) -> bool:
+    """A go next to a hold reads as a contradiction; steady sits with either."""
+    return {left, right} == {Pace.GO, Pace.HOLD}
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,7 +187,7 @@ ANSWER_TONE_UK: dict[str, tuple[str, str]] = {
     "pause": ("варто перечекати", "чекання затягнеться"),
     "care": ("тепло і підтримка поруч", "підтримки бракуватиме"),
     "order": ("усе стане на свої місця", "порядок триматиме надто жорстко"),
-    "choice": ("усе вирішить твій вибір", "рішення відкладатимуть"),
+    "choice": ("усе вирішить вибір", "рішення відкладатимуть"),
     "motion": ("справа рушить", "рух гальмуватиме"),
     "change": ("чекай змін", "зміни буксуватимуть"),
     "hope": ("радше на краще", "світло буде, але не одразу"),
@@ -190,7 +204,7 @@ ANSWER_TONE_EN: dict[str, tuple[str, str]] = {
     "pause": ("better to wait it out", "the wait will drag"),
     "care": ("warmth and support are near", "support will run short"),
     "order": ("things fall into place", "order will grip too tight"),
-    "choice": ("your choice decides it", "the decision keeps being put off"),
+    "choice": ("the choice decides it", "the decision keeps being put off"),
     "motion": ("things start moving", "motion will drag"),
     "change": ("expect change", "change will stall"),
     "hope": ("leaning toward better", "the light comes, but not at once"),
@@ -201,3 +215,101 @@ ANSWER_TONE_EN: dict[str, tuple[str, str]] = {
     "plenty": ("plenty is near", "resources, but little joy"),
     "clarity": ("things get clearer", "clarity arrives sharply"),
 }
+
+# The pace each ANSWER_TONE lean implies, upright then reversed.
+ANSWER_TONE_PACE: dict[str, tuple[Pace, Pace]] = {
+    "start": (Pace.GO, Pace.HOLD),
+    "pause": (Pace.HOLD, Pace.HOLD),
+    "care": (Pace.STEADY, Pace.STEADY),
+    "order": (Pace.STEADY, Pace.STEADY),
+    "choice": (Pace.GO, Pace.HOLD),
+    "motion": (Pace.GO, Pace.HOLD),
+    "change": (Pace.STEADY, Pace.HOLD),
+    "hope": (Pace.STEADY, Pace.HOLD),
+    "fog": (Pace.HOLD, Pace.HOLD),
+    "conflict": (Pace.STEADY, Pace.STEADY),
+    "burden": (Pace.STEADY, Pace.STEADY),
+    "bind": (Pace.STEADY, Pace.HOLD),
+    "plenty": (Pace.STEADY, Pace.STEADY),
+    "clarity": (Pace.STEADY, Pace.STEADY),
+}
+
+# The lean an answer takes when the motif's own tone would contradict the step.
+PACE_LEAN_UK: dict[Pace, str] = {
+    Pace.GO: "час діяти",
+    Pace.HOLD: "краще не поспішати",
+}
+PACE_LEAN_EN: dict[Pace, str] = {
+    Pace.GO: "time to act",
+    Pace.HOLD: "better not to rush",
+}
+
+# Steps that ask to act now or to hold back, keyed by (card, reversed).
+# Every other step tends what is there and is ``Pace.STEADY``.
+_STEP_PACES: dict[tuple[str, bool], Pace] = {
+    ("00", False): Pace.GO,
+    ("00", True): Pace.HOLD,
+    ("01", False): Pace.GO,
+    ("02", False): Pace.HOLD,
+    ("02", True): Pace.HOLD,
+    ("03", True): Pace.HOLD,
+    ("06", False): Pace.GO,
+    ("06", True): Pace.GO,
+    ("07", False): Pace.GO,
+    ("07", True): Pace.HOLD,
+    ("08", True): Pace.HOLD,
+    ("09", False): Pace.HOLD,
+    ("12", False): Pace.HOLD,
+    ("14", True): Pace.HOLD,
+    ("18", False): Pace.HOLD,
+    ("18", True): Pace.HOLD,
+    ("19", False): Pace.GO,
+    ("20", False): Pace.GO,
+    ("20", True): Pace.GO,
+    ("wands-01", False): Pace.GO,
+    ("wands-01", True): Pace.HOLD,
+    ("wands-02", False): Pace.GO,
+    ("wands-02", True): Pace.GO,
+    ("wands-03", True): Pace.GO,
+    ("wands-04", True): Pace.HOLD,
+    ("wands-06", False): Pace.GO,
+    ("wands-06", True): Pace.HOLD,
+    ("wands-07", True): Pace.HOLD,
+    ("wands-08", False): Pace.GO,
+    ("wands-08", True): Pace.HOLD,
+    ("wands-09", True): Pace.HOLD,
+    ("wands-10", False): Pace.HOLD,
+    ("wands-10", True): Pace.HOLD,
+    ("wands-12", False): Pace.HOLD,
+    ("wands-12", True): Pace.HOLD,
+    ("wands-14", False): Pace.GO,
+    ("cups-07", False): Pace.GO,
+    ("cups-08", False): Pace.GO,
+    ("cups-08", True): Pace.GO,
+    ("swords-01", False): Pace.GO,
+    ("swords-01", True): Pace.HOLD,
+    ("swords-04", False): Pace.HOLD,
+    ("swords-06", False): Pace.GO,
+    ("swords-06", True): Pace.GO,
+    ("swords-07", False): Pace.HOLD,
+    ("swords-07", True): Pace.GO,
+    ("swords-10", False): Pace.GO,
+    ("swords-10", True): Pace.GO,
+    ("swords-11", False): Pace.GO,
+    ("swords-12", False): Pace.HOLD,
+    ("swords-12", True): Pace.HOLD,
+    ("swords-13", True): Pace.HOLD,
+    ("pentacles-01", False): Pace.GO,
+    ("pentacles-01", True): Pace.GO,
+    ("pentacles-07", False): Pace.HOLD,
+    ("pentacles-07", True): Pace.HOLD,
+    ("pentacles-11", False): Pace.GO,
+    ("pentacles-11", True): Pace.GO,
+    ("pentacles-12", True): Pace.GO,
+    ("pentacles-14", True): Pace.GO,
+}
+
+
+def step_pace(key: str, reversed_: bool) -> Pace:
+    """The pace of this card's step on this side."""
+    return _STEP_PACES.get((key, reversed_), Pace.STEADY)

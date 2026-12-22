@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -89,6 +90,20 @@ class DeletionResult:
 
 
 @dataclass(frozen=True, slots=True)
+class CallbackReply:
+    """A new text message sent as a reply to the tapped message.
+
+    ``settle`` is awaited once after the send: with the sent message id, or
+    ``None`` when Telegram refused it. The service that built the reply keeps
+    its state (cache, history, in-flight guard) consistent there.
+    """
+
+    text: str
+    html: bool = False
+    settle: Callable[[int | None], Awaitable[None]] | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class CallbackOutcome:
     toast: str = ""
     alert: bool = False
@@ -113,3 +128,4 @@ class CallbackOutcome:
     prefetch_urls: tuple[str, ...] = ()
     # Tarot pager: never send a replacement message if the edit fails.
     edit_only: bool = False
+    reply: CallbackReply | None = None

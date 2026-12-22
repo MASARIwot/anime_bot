@@ -62,6 +62,9 @@ class OutgoingMessage:
     sticker_mood: str | None = None
     html: bool = False
     disable_preview: bool = False
+    # Plain text a reply to this message should see in full (a whole tarot spread),
+    # instead of the first characters of ``text``.
+    reply_context: str = ""
 
 
 @dataclass(frozen=True, slots=True)
