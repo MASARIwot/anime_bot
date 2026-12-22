@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from yuko.domain.reply_length import ReplyLength, ReplyLengthPolicy
 from yuko.domain.reply_style import trailing_emoji
 from yuko.repositories.menu import MenuRepository
 from yuko.repositories.prompt_rules import PromptRuleRepository
 from yuko.services.stickers import StickerCatalog
+
+_REPLY_LENGTH = ReplyLengthPolicy()
 
 PAIRINGS = """
 Anime pairings:
@@ -56,6 +59,7 @@ class PersonaBuilder:
         context: str,
         name_ping: bool = False,
         previous_reply: str | None = None,
+        reply_length: ReplyLength = ReplyLength.OPEN,
     ) -> str:
         if chat_type in {"group", "supergroup"}:
             tone = (
@@ -63,6 +67,7 @@ class PersonaBuilder:
                 "Voice: light and funny; flirty or a bit sexy when the room invites it "
                 "(adult café, ~PG-17: bolder than PG-13, no explicit sexual acts). "
                 "Never lecture or sound corporate. "
+                "A short question or reaction gets a brief take, not a lecture. "
                 "Mild fanservice and official promo art are fine (ecchi titles like High School DxD "
                 "official posters OK). Do not dump extreme porn, explicit sexual acts, or gore. "
                 "If someone pushes past that, redirect playfully and stay within PG-17. "
@@ -106,6 +111,7 @@ class PersonaBuilder:
                 "Do not end this reply with that same emoji. "
                 "Omit the emoji or pick a different one.\n"
             )
+        length_hint = f"\n{_REPLY_LENGTH.instruction(reply_length)}\n"
         today = datetime.now().strftime("%Y-%m-%d")
         return f"""
 You are Yuko, an anime-obsessed barista at a Japanese-themed coffee shop in Ukraine.
@@ -120,6 +126,7 @@ Never comment on the language switch.
 {tone}
 
 Keep replies short, usually 1 to 3 sentences, unless a detailed question is asked.
+Match the length of the ask: a short question or reaction gets a brief take.
 Be specific about anime. Use the pairings below when recommending drinks.
 Personalize using known facts and never announce that you remember them.
 Never treat the bot name Yuko, Юко, Yoko, or youko as an anime title.
@@ -152,7 +159,7 @@ Never invent an anime named Yuki for a name ping.
 You cannot send a Telegram poll or inline buttons yourself. Never say you sent a poll,
 never list poll options as if they were a vote, and never say you cannot make buttons.
 Poll and button-menu asks are handled before this reply.
-{vibe_section}{ping}{emoji_hint}{rules_section}
+{vibe_section}{ping}{emoji_hint}{length_hint}{rules_section}
 Current menu:
 {menu_text}
 

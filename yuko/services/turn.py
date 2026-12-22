@@ -16,6 +16,7 @@ from yuko.agents.reply import ReplyGenerator
 from yuko.agents.vibe import VibeClassifier
 from yuko.domain.catalog_browse import CatalogBrowseAsk, parse_catalog_browse_ask
 from yuko.domain.gap import GapKind
+from yuko.domain.reply_length import ReplyLength, ReplyLengthPolicy
 from yuko.domain.reply_style import omit_repeated_trailing_emoji
 from yuko.domain.steam import SteamNewsAsk, SteamNewsFeed
 from yuko.domain.turn import OutgoingMessage, ReplyDraft, TurnRequest, TurnResult
@@ -94,6 +95,7 @@ from yuko.services.metrics import MetricsRecorder, span, timed
 from yuko.services.stickers import StickerCatalog
 
 logger = logging.getLogger(__name__)
+_REPLY_LENGTH = ReplyLengthPolicy()
 
 VISION_HINTS = (
     "що на фото",
@@ -606,6 +608,7 @@ class TurnService:
         await self.run_tools(state)
         await self.respond(state)
         await self._collapse_duplicate_reply(state)
+        self._fit_reply_length(state)
         await self._soften_group_trailing_emoji(state)
         await self.persist(state)
         return self.present(state)
@@ -1009,6 +1012,12 @@ class TurnService:
             word in state.text.lower() for word in WEB_FALLBACK
         )
         classified_web = state.intent == "web_search"
+        # A bare «чого так» is a brief take, not a research dump.
+        if _REPLY_LENGTH.classify(state.text) is ReplyLength.BRIEF and not search_ask:
+            if state.intent == "web_search":
+                state.intent = "none"
+                state.query = None
+            return
         if not (
             search_ask
             or classified_web
@@ -1156,6 +1165,7 @@ class TurnService:
     async def respond(self, state: _TurnState) -> None:
         state.steps.append("respond")
         previous_reply = await self._last_assistant_text(state)
+        reply_length = _REPLY_LENGTH.classify(state.text)
         system = await self._persona.build(
             chat_type=state.request.chat_type,
             language=state.language,
@@ -1163,6 +1173,7 @@ class TurnService:
             context=state.recalled_block,
             name_ping=state.name_ping and " ".join(state.text.lower().split()) in NAME_ONLY,
             previous_reply=previous_reply,
+            reply_length=reply_length,
         )
         parts = [state.recalled_block, state.tool_context, state.reply_context, state.text]
         user_text = "\n\n".join(part for part in parts if part)
@@ -1254,6 +1265,18 @@ class TurnService:
         ):
             state.steps.append("dedupe_reply")
             state.draft = self._already_said_draft(state, draft)
+
+    def _fit_reply_length(self, state: _TurnState) -> None:
+        """Short questions stay short even if the model lectures."""
+        draft = state.draft
+        if draft is None or not (draft.text or "").strip():
+            return
+        length = _REPLY_LENGTH.classify(state.text)
+        fitted = _REPLY_LENGTH.fit(draft.text, ask=state.text, length=length)
+        if fitted == draft.text:
+            return
+        state.steps.append("reply_length")
+        state.draft = replace(draft, text=fitted)
 
     async def persist(self, state: _TurnState) -> None:
         state.steps.append("persist")
