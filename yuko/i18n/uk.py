@@ -21,11 +21,12 @@ HELP_PRIVATE = (
     "/readmeplease — знову читати.\n"
     "/idea текст — надіслати відгук.\n"
     "/report — поскаржитись, відповівши на повідомлення.\n"
-    "/moderate — передати повідомлення в Support (відповіддю на нього)."
+    "/moderate — передати повідомлення в Support (відповіддю на нього).\n"
+    "/docs — архітектура бота на Telegraph."
 )
 HELP_GROUP = (
     "<b>Команди в групі</b>\n\n"
-    "/help, /menu, /news, /search, /report, /moderate, /privacy, /idea\n\n"
+    "/help, /menu, /news, /search, /report, /moderate, /privacy, /idea, /docs\n\n"
     "Особисті команди, зокрема /settings і /memory, доступні в особистих повідомленнях.\n"
     "Згадай мене, відповідай на моє повідомлення або назви мене на ім'я — і я відповім.\n"
     "Щоб передати повідомлення в Support, відповідай /report або /moderate."
@@ -81,6 +82,7 @@ REPORT_STAFF = (
 NUDGE = "гей {name}, легше~ ми каву варимо, не отруту ☕"
 FALLBACK = "Хвилинку, думки розбіглися. Напиши ще раз?"
 POSTER_UNAVAILABLE = "Не вдалося підтягнути постер зараз."
+DOCS_PUBLISH_FAILED = "Не вдалося опублікувати docs на Telegraph."
 WATCH_LATER = "Стеження за розкладом ще не налаштовую з цього повідомлення. Можеш просто запитати."
 PENDING_WAIT = "Спочатку заверши попереднє питання, будь ласка."
 MEMORY_TITLE = "Пам'ять у цьому чаті"

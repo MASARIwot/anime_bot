@@ -12,7 +12,12 @@ from yuko.services.privacy import PrivacyService
 from yuko.repositories.menu import PostgresMenuRepository
 from yuko.repositories.moderation import PostgresModerationRepository
 from yuko.repositories.ops import PostgresOpsRepository
-from yuko.telegram.context import BotIdentity, command_target, turn_request_from_message
+from yuko.telegram.context import (
+    BotIdentity,
+    command_aimed_elsewhere,
+    command_target,
+    turn_request_from_message,
+)
 from yuko.telegram.handlers.messages import handle_message
 from yuko.telegram.presenters.escaping import prepared_text
 from yuko.services.stickers import StickerCatalog, StickerCooldown
@@ -47,6 +52,16 @@ def test_command_aimed_at_another_bot_is_detected() -> None:
     assert target == "other_bot"
     name, target = command_target("/help")
     assert target is None
+
+
+def test_command_mention_must_match_live_bot_username() -> None:
+    live = BotIdentity(id=106101106, username="mvsyukobot")
+    assert not command_aimed_elsewhere("/docs", live)
+    assert not command_aimed_elsewhere("/stats@mvsyukobot", live)
+    assert not command_aimed_elsewhere("/memory@MVSYukoBot", live)
+    assert command_aimed_elsewhere("/docs@melvoice_bot", live)
+    assert command_aimed_elsewhere("/stats@melvoice_bot", live)
+    assert command_aimed_elsewhere("/memory@melvoice_bot", live)
 
 
 class FakeBot:

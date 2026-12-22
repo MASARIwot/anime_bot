@@ -72,9 +72,13 @@ async def test_command_scopes_cover_languages_and_tasks() -> None:
     uk_admin = {item.command: item.description for item in admin_commands("uk")}
     en_admin = {item.command: item.description for item in admin_commands("en")}
     assert uk_admin["stats"] == "Статистика (maintenance)"
-    assert uk_admin["docs"] == "Документація (maintenance)"
+    assert uk_admin["docs"] == "Документація"
     assert en_admin["stats"] == "Stats (maintenance)"
-    assert en_admin["docs"] == "Docs (maintenance)"
+    assert en_admin["docs"] == "Docs"
+    assert {item.command: item.description for item in private_commands("uk")}["docs"] == "Документація"
+    assert {item.command: item.description for item in private_commands("en")}["docs"] == "Docs"
+    assert {item.command: item.description for item in group_commands("uk")}["docs"] == "Документація"
+    assert {item.command: item.description for item in group_commands("en")}["docs"] == "Docs"
     assert any(call[0] == "menu" for call in bot.calls)
     descriptions = {item.description for item in private_commands("uk")}
     assert "Задачі" in descriptions

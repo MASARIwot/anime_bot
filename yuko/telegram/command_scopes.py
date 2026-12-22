@@ -24,6 +24,7 @@ _PRIVATE = {
         ("privacy", "Конфіденційність"),
         ("language", "Мова"),
         ("idea", "Ідея"),
+        ("docs", "Документація"),
         ("dontreadme", "Не читати мої повідомлення"),
         ("readmeplease", "Знову читати мої повідомлення"),
         ("menu_add", "Додати позицію меню"),
@@ -43,6 +44,7 @@ _PRIVATE = {
         ("privacy", "Privacy"),
         ("language", "Language"),
         ("idea", "Idea"),
+        ("docs", "Docs"),
         ("dontreadme", "Stop reading my messages"),
         ("readmeplease", "Read my messages again"),
         ("menu_add", "Add a menu item"),
@@ -62,6 +64,7 @@ _GROUP = {
         ("moderate", "Модерація", False),
         ("privacy", "Конфіденційність", False),
         ("idea", "Ідея", False),
+        ("docs", "Документація", False),
         ("language", "Мова", False),
         ("memory", "Пам'ять", True),
         ("settings", "Налаштування", True),
@@ -78,6 +81,7 @@ _GROUP = {
         ("moderate", "Moderate", False),
         ("privacy", "Privacy", False),
         ("idea", "Idea", False),
+        ("docs", "Docs", False),
         ("language", "Language", False),
         ("memory", "Memory", True),
         ("settings", "Settings", True),
@@ -94,7 +98,6 @@ _ADMIN_EXTRA = {
         ("menu_price", "Змінити ціну"),
         ("menu_show_admin", "Показати меню для адміна"),
         ("stats", "Статистика (maintenance)"),
-        ("docs", "Документація (maintenance)"),
     ),
     "en": (
         ("menu_add", "Add a menu item"),
@@ -102,7 +105,6 @@ _ADMIN_EXTRA = {
         ("menu_price", "Change a price"),
         ("menu_show_admin", "Show the admin menu"),
         ("stats", "Stats (maintenance)"),
-        ("docs", "Docs (maintenance)"),
     ),
 }
 

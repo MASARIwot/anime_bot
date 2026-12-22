@@ -1,4 +1,4 @@
-"""Operator /docs: gate + publish in-repo Markdown to Telegraph.
+"""Public /docs: publish in-repo Markdown to Telegraph.
 
 Always reads the current file from disk on each call so a deploy that updates
 ``docs/architecture.md`` is reflected immediately. Prefers ``editPage`` when an
@@ -22,7 +22,6 @@ from yuko.integrations.telegraph import (
 )
 from yuko.services.docs_diagrams import DocsDiagramService, DocsDiagramServiceProtocol
 from yuko.services.docs_markdown import markdown_title_and_nodes
-from yuko.services.operator_gate import MaintenanceOperatorGate
 from yuko.settings import ConfigLoader
 
 logger = logging.getLogger(__name__)
@@ -47,7 +46,7 @@ class DocsPublishResult:
 
 
 class DocsPublishService:
-    """Operator /docs: ADMIN_IDS only inside MAINTENANCE_CHAT_ID."""
+    """Public /docs: any chat, any user. Telegraph publish of ``docs/architecture.md``."""
 
     def __init__(
         self,
@@ -57,10 +56,8 @@ class DocsPublishService:
         repo_root: Path | None = None,
         diagrams: DocsDiagramServiceProtocol | None = None,
         session: aiohttp.ClientSession | None = None,
-        gate: MaintenanceOperatorGate | None = None,
     ) -> None:
         self._config = config
-        self._gate = gate or MaintenanceOperatorGate(config)
         self._client: TelegraphClientProtocol = client or TelegraphClient(
             api_base=config.telegraph_api_base,
         )
@@ -73,9 +70,6 @@ class DocsPublishService:
         configured_path = (config.telegraph_docs_path or "").strip()
         if configured_path:
             self._paths["architecture"] = configured_path
-
-    def allowed(self, *, user_id: int, chat_id: int) -> bool:
-        return self._gate.allowed(user_id=user_id, chat_id=chat_id)
 
     def resolve_path(self, doc_id: str = "architecture") -> Path:
         relative = DOC_CATALOG.get(doc_id)

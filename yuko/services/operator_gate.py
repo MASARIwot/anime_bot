@@ -6,7 +6,7 @@ from yuko.settings import ConfigLoader
 
 
 class MaintenanceOperatorGate:
-    """Allow `/stats` and `/docs` for configured admins in the maintenance chat."""
+    """Allow `/stats` for configured admins in the maintenance chat."""
 
     def __init__(self, config: ConfigLoader) -> None:
         self._config = config

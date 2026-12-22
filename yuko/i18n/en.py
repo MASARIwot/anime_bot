@@ -21,11 +21,12 @@ HELP_PRIVATE = (
     "/readmeplease — start reading again.\n"
     "/idea text — send feedback.\n"
     "/report — report a message by replying to it.\n"
-    "/moderate — send a message to Support (reply to it)."
+    "/moderate — send a message to Support (reply to it).\n"
+    "/docs — bot architecture on Telegraph."
 )
 HELP_GROUP = (
     "<b>Group commands</b>\n\n"
-    "/help, /menu, /news, /search, /report, /moderate, /privacy, /idea\n\n"
+    "/help, /menu, /news, /search, /report, /moderate, /privacy, /idea, /docs\n\n"
     "Personal commands, including /settings and /memory, are available in the direct chat.\n"
     "Mention me, reply to my message, or say my name, and I will answer.\n"
     "To send a message to Support, reply with /report or /moderate."
@@ -80,6 +81,7 @@ REPORT_STAFF = (
 NUDGE = "easy, {name} — we brew lattes here, not venom ☕"
 FALLBACK = "Give me a second, my thoughts wandered. Say that again?"
 POSTER_UNAVAILABLE = "I couldn't fetch the poster image right now."
+DOCS_PUBLISH_FAILED = "Could not publish docs to Telegraph."
 WATCH_LATER = "I am not setting up scheduled watches from this message yet. You can just ask."
 PENDING_WAIT = "Please finish the earlier question first."
 MEMORY_TITLE = "Memory in this chat"

@@ -1,4 +1,4 @@
-"""Menu administration and operator /stats + /docs. Allowed only for configured admin ids."""
+"""Menu administration, operator /stats, and public /docs."""
 
 from __future__ import annotations
 
@@ -8,11 +8,12 @@ from aiogram import Router
 from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
+from yuko.i18n import catalog
 from yuko.services.commands import CommandService
 from yuko.services.docs_publish import DocsPublishService
 from yuko.services.menu import MenuService
 from yuko.services.metrics import StatsService
-from yuko.telegram.context import BotIdentity, command_target
+from yuko.telegram.context import BotIdentity, command_aimed_elsewhere
 
 logger = logging.getLogger(__name__)
 
@@ -20,10 +21,7 @@ router = Router()
 
 
 def _aimed_elsewhere(message: Message, bot: BotIdentity) -> bool:
-    _, target = command_target(message.text or "")
-    if not target:
-        return False
-    return target != (bot.username or "").lower()
+    return command_aimed_elsewhere(message.text or "", bot)
 
 
 async def _language(commands: CommandService, message: Message) -> str:
@@ -123,17 +121,17 @@ async def docs_command(
     message: Message,
     bot_identity: BotIdentity,
     docs: DocsPublishService,
+    commands: CommandService,
 ) -> None:
-    """Publish docs/architecture.md to Telegraph; same maintenance gate as /stats."""
+    """Publish docs/architecture.md to Telegraph in any chat."""
     if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
-        return
-    if not docs.allowed(user_id=message.from_user.id, chat_id=message.chat.id):
         return
     try:
         result = await docs.publish("architecture")
     except Exception:
-        logger.exception("Operator /docs publish failed")
-        await message.reply("Не вдалося опублікувати docs на Telegraph.")
+        logger.exception("/docs publish failed")
+        language = await _language(commands, message)
+        await message.reply(catalog(language).DOCS_PUBLISH_FAILED)
         return
     # Plain telegra.ph URL — Telegram opens Instant View / page (not a Mini App).
     await message.reply(result.url)

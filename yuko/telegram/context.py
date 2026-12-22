@@ -166,3 +166,16 @@ def command_target(text: str) -> tuple[str, str | None]:
         name, target = body.split("@", 1)
         return name.lower(), target.lower()
     return body.lower(), None
+
+
+def command_aimed_elsewhere(text: str, bot: BotIdentity) -> bool:
+    """True when ``/cmd@username`` names a bot other than the running one.
+
+    Bare ``/cmd`` is for every bot in the chat. A mention must match
+    ``bot.username`` from ``getMe`` (case-insensitive). An older handle such as
+    ``@melvoice_bot`` is not this process when the live username is ``@mvsyukobot``.
+    """
+    _, target = command_target(text)
+    if not target:
+        return False
+    return target != (bot.username or "").lower()

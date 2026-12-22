@@ -366,6 +366,7 @@ def test_moderate_need_reply_copy_is_ukrainian_first() -> None:
     assert "/moderate" in uk.MODERATE_NEED_REPLY
     assert "Support" in uk.MODERATE_NEED_REPLY
     assert "/moderate" in uk.HELP_GROUP
+    assert "/docs" in uk.HELP_GROUP
 
 
 def test_group_command_menu_includes_moderate() -> None:

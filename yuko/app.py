@@ -220,7 +220,6 @@ async def build_runtime(
         config,
         TelegraphClient(api_base=config.telegraph_api_base, session=http_session),
         diagrams=DocsDiagramService(MermaidImageClient(session=http_session)),
-        gate=operator_gate,
     )
     # Size-capped disk cache for catalog/poster bytes (Telegram file_id is primary).
     image_cache = ImageDiskCache(Path("data/image_cache"), session=http_session)

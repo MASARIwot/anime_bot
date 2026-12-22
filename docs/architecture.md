@@ -74,7 +74,7 @@ flowchart TB
 | Layer | Package | Owns | Must not |
 |---|---|---|---|
 | **Presentation** | `yuko/telegram/` | aiogram handlers, middleware, presenters, send/delivery | Business rules, SQL, model prompts |
-| **Application** | `yuko/services/` | Turn pipeline, commands, callbacks, browse, metrics, operator `/docs` publish, scheduler | Import aiogram types; raw SQL |
+| **Application** | `yuko/services/` | Turn pipeline, commands, callbacks, browse, metrics, `/docs` publish, scheduler | Import aiogram types; raw SQL |
 | **Domain** | `yuko/domain/` | Plain dataclasses/enums (`turn`, `catalog_browse`, `metrics`, `view`, …) | I/O of any kind |
 | **Adapters** | `repositories/`, `agents/`, `integrations/` | Postgres, PydanticAI, external HTTP/media (incl. Telegraph and Mermaid PNG hosts) | Call each other sideways into handlers |
 
@@ -145,7 +145,9 @@ Live sets today: Primarchs (`warhammer40k:primarchs`), Genshin characters (`gens
 
 ## Operator command gate
 
-`/stats` and `/docs` share `services/operator_gate.py` (`MaintenanceOperatorGate`): `ADMIN_IDS` and `chat_id == MAINTENANCE_CHAT_ID`. Any other chat, including moderation and café, stays a silent drop. The composition root builds one gate and injects it into `StatsService` and `DocsPublishService`.
+`/stats` uses `services/operator_gate.py` (`MaintenanceOperatorGate`): `ADMIN_IDS` and `chat_id == MAINTENANCE_CHAT_ID`. Any other chat, including moderation and café, stays a silent drop. The composition root builds one gate and injects it into `StatsService`.
+
+Slash commands ignore a `/cmd@username` that does not match the running bot from `getMe`. Bare `/cmd` and `/cmd@` plus the live username still run.
 
 ## Metrics package
 
@@ -163,7 +165,7 @@ Operator `/stats` (no Prometheus). Hot-path timing writes samples; the scheduler
 
 Wired in the composition root: `MetricsRecorder`, `MetricsRetentionService`, `StatsService`, `MaintenanceOperatorGate`. Catalog browse records `catalog_browse.menu` / `catalog_browse.card` through the injected recorder. The shared outbound session records `api.*` samples (Jikan, AniList, Steam, DuckDuckGo, Gallery40k, Fandom, Telegraph, franchise catalogs, image fetches) through the same recorder.
 
-## Docs publish (operator `/docs`)
+## Docs publish (`/docs`)
 
 | Module | Responsibility |
 |---|---|
@@ -172,7 +174,7 @@ Wired in the composition root: `MetricsRecorder`, `MetricsRetentionService`, `St
 | `services/docs_mermaid.py` | Extract and fingerprint Mermaid fences from `docs/architecture.md` |
 | `services/docs_diagrams.py` | Markdown diagrams → verified image URLs |
 | `services/docs_markdown.py` | Repo Markdown → Telegraph Node arrays; Mermaid → `figure`/`img` when a URL exists |
-| `services/docs_publish.py` | Maintenance gate + disk read + diagram URLs + edit-or-create |
+| `services/docs_publish.py` | Disk read + diagram URLs + edit-or-create |
 
 Wired in the composition root as `DocsPublishService`, with `TelegraphClient` on the shared outbound HTTP session. Always re-reads the catalog file from disk so deploys that change `docs/architecture.md` show up on the next `/docs`. The Docker image must include `docs/` (see Dockerfile); Compose only bind-mounts `./data`, so host `docs/` is not visible otherwise.
 
@@ -180,7 +182,7 @@ Wired in the composition root as `DocsPublishService`, with `TelegraphClient` on
 
 Required env: `BOT_TOKEN`, `OPENAI_API_KEY`, `DATABASE_URL` (Compose-provided), `ADMIN_IDS`, `MODERATION_CHAT_ID`, `MAINTENANCE_CHAT_ID`, `ALARM_CHAT_ID`.  
 `FEEDBACK_CHAT_ID` defaults to `MAINTENANCE_CHAT_ID`. Repeated honest gaps (catalog/Steam miss, English-only news asked in Ukrainian, repeated asks to add a capability) post a few short Ukrainian lines with a count and gap type to `FEEDBACK_CHAT_ID`. That is not moderation Support. The job does not change code, prompt rules, or deploy.  
-Optional operator `/docs` Telegraph: `TELEGRAPH_ACCESS_TOKEN`, `TELEGRAPH_DOCS_PATH` (stable `editPage` path), `TELEGRAPH_AUTHOR_NAME` (default `Yuko`), `TELEGRAPH_API_BASE` (default `https://api.telegra.ph`). Without token/path the bot creates an account and page per process.  
+Optional `/docs` Telegraph: `TELEGRAPH_ACCESS_TOKEN`, `TELEGRAPH_DOCS_PATH` (stable `editPage` path), `TELEGRAPH_AUTHOR_NAME` (default `Yuko`), `TELEGRAPH_API_BASE` (default `https://api.telegra.ph`). Without token/path the bot creates an account and page per process.  
 **Only numeric Telegram IDs matter**; chat display names are irrelevant to config.
 
 ## Discussion memory
@@ -215,13 +217,13 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 
 ## Operator `/stats` (maintenance)
 
-- `/stats` is operator-only: `ADMIN_IDS` inside `MAINTENANCE_CHAT_ID`. Shared gate: [Operator command gate](#operator-command-gate). Module map: [Metrics package](#metrics-package).
+- `/stats` is operator-only: `ADMIN_IDS` inside `MAINTENANCE_CHAT_ID`. Gate: [Operator command gate](#operator-command-gate). Module map: [Metrics package](#metrics-package).
 - Retention: raw → **minute** (~90s), minutes keep **48h** → **hourly**, hourly keep **14 days**. A raw-row cap is only an emergency backstop.
 - Display: last 6h handlers / LLM / external tools / catalog browse / outbound HTTP (`n`, `p50`, `p95`, `max`, optional `err`).
 
-## Operator `/docs` (maintenance)
+## `/docs` (any chat)
 
-- Same gate as `/stats`: `ADMIN_IDS` inside `MAINTENANCE_CHAT_ID`.
+- Available in any chat, including café, moderation, maintenance, and DMs. No `ADMIN_IDS` or `MAINTENANCE_CHAT_ID` check.
 - Reads `docs/architecture.md` from disk on every call (fresh after deploy), publishes via Telegraph (`integrations/telegraph.py` + `services/docs_publish.py` + `services/docs_markdown.py`), replies with a plain `telegra.ph` URL (Instant View / page — not a Mini App).
 - Prefer `editPage` when `TELEGRAPH_ACCESS_TOKEN` + `TELEGRAPH_DOCS_PATH` are set (stable URL); otherwise create a page (token/path remembered in-process). Edit failure falls back to create.
 - Mermaid fences stay source in this file for GitHub. `/docs` asks mermaid.ink (Kroki if needed) for a PNG and embeds that HTTPS image on the Telegraph page. Telegraph does not run Mermaid. A render miss leaves the fence as a `pre` block.
