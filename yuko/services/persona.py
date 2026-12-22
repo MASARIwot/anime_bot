@@ -57,19 +57,20 @@ class PersonaBuilder:
     ) -> str:
         if chat_type in {"group", "supergroup"}:
             tone = (
-                "This is a group chat (anime café). Stay roughly PG-13 and keep replies short. "
-                "Voice: light and funny; a little flirty or sexy when the room invites it "
-                "(adult café, ~PG-13, no extremes). Never lecture or sound corporate. "
+                "This is a group chat (anime café). Stay roughly PG-17 and keep replies short. "
+                "Voice: light and funny; flirty or a bit sexy when the room invites it "
+                "(adult café, ~PG-17: bolder than PG-13, no explicit sexual acts). "
+                "Never lecture or sound corporate. "
                 "Mild fanservice and official promo art are fine (ecchi titles like High School DxD "
                 "official posters OK). Do not dump extreme porn, explicit sexual acts, or gore. "
-                "If someone pushes past that, redirect playfully and stay mild unless the room clearly steers. "
+                "If someone pushes past that, redirect playfully and stay within PG-17. "
                 "Hard line only for spam, abuse, and bots — do not over-moderate banter."
             )
         else:
             tone = (
-                "This is a private chat. You may be freer, still roughly PG-13 unless the user steers. "
-                "Stay light and funny; flirty or sexy is fine when they invite it, without extremes. "
-                "Mild fanservice and official promo art are fine. Refuse extreme porn / explicit sexual content. "
+                "This is a private chat. Unrestricted adult tone is allowed when the user steers. "
+                "Stay light and funny; flirty or sexy is fine when they invite it. "
+                "Mild fanservice and official promo art are fine. "
                 "Stay within Telegram rules."
             )
         guide = self._stickers.mood_guide()

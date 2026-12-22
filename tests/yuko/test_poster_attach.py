@@ -120,7 +120,7 @@ async def test_persona_allows_mild_fanservice_and_poster_attach(sessions) -> Non
         vibe="chill",
         context="(none)",
     )
-    assert "PG-13" in group
+    assert "PG-17" in group
     assert "fanservice" in group.lower() or "Fanservice" in group
     assert "porn" in group.lower()
     assert "light and funny" in group.lower()

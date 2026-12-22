@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 
 from yuko.domain.catalog_browse import looks_like_catalog_browse
 from yuko.domain.turn import TurnRequest
+from yuko.services.cafe_flirt import looks_like_addressed_flirt
 
 
 NAME_TRIGGER_KEYWORDS = (
@@ -208,6 +209,11 @@ def decide(
     # menus in a row still open.
     if looks_like_catalog_browse(request.text or ""):
         return GateDecision(True, "catalog")
+
+    # Unnamed flirt / come-on that is still spoken *to* her (ти, любчику…).
+    # Skip the 45s keyword cooldown: this is directed address, like a name ping.
+    if looks_like_addressed_flirt(request.text or ""):
+        return GateDecision(True, "flirt")
 
     # Only clear directed asks (recommend / search / news…), not ambient topic nouns.
     has_trigger = any(keyword in lower for keyword in DIRECTED_ASK_KEYWORDS)
