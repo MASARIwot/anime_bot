@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from yuko.domain.catalog_browse import looks_like_catalog_browse
 from yuko.domain.turn import TurnRequest
 
 
@@ -201,6 +202,12 @@ def decide(
     lower = (request.text or "").lower()
     if any(name in lower for name in NAME_TRIGGER_KEYWORDS):
         return GateDecision(True, "name", name_ping=True)
+
+    # Named catalog menus (Genshin, Primarchs, …) are directed café asks.
+    # Bare «меню» stays silent. Skip the 45s keyword cooldown so two set
+    # menus in a row still open.
+    if looks_like_catalog_browse(request.text or ""):
+        return GateDecision(True, "catalog")
 
     # Only clear directed asks (recommend / search / news…), not ambient topic nouns.
     has_trigger = any(keyword in lower for keyword in DIRECTED_ASK_KEYWORDS)

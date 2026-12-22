@@ -82,6 +82,39 @@ def test_directed_ask_without_mention_still_opens() -> None:
     assert decision.reason == "keyword"
 
 
+def test_catalog_browse_ask_opens_group_gate_without_name() -> None:
+    # Live café 22 Dec: «Меню для геншин» matched the parser, then the group
+    # gate dropped it in ~135 ms because «меню» is not a directed keyword.
+    for text in (
+        "Меню для геншин",
+        "меню genshin",
+        "меню для геншин імпакту",
+        "меню примархів",
+    ):
+        decision = decide(_request(chat_id=-5530821534, chat_type="group", text=text))
+        assert decision.should_reply is True, text
+        assert decision.reason == "catalog", text
+        assert decision.name_ping is False
+
+
+def test_bare_cafe_menu_word_stays_silent_in_group() -> None:
+    assert decide(_request(text="меню")).should_reply is False
+    assert decide(_request(text="меню кав'ярні")).should_reply is False
+
+
+def test_catalog_browse_ask_ignores_keyword_cooldown() -> None:
+    clock = ReplyClock()
+    now = datetime(2026, 12, 22, 10, 33, 0)
+    clock.mark(-5530821534, now=now)
+    decision = decide(
+        _request(chat_id=-5530821534, chat_type="group", text="Меню для геншин"),
+        clock=clock,
+        now=now + timedelta(seconds=10),
+    )
+    assert decision.should_reply is True
+    assert decision.reason == "catalog"
+
+
 def test_reply_to_bot_uses_stored_snippet() -> None:
     decision = decide(
         _request(text="а далі?", reply_to_message_id=55, reply_to_user_id=99),
