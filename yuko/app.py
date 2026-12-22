@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from yuko.telegram.command_scopes import register_command_scopes
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from yuko.agents.intent import PydanticIntentAgent
@@ -23,6 +23,7 @@ from yuko.integrations.anilist import AniListClient
 from yuko.integrations.anime import AnimeLookup, FallbackAnimeLookup, JikanClient
 from yuko.integrations.franchise import CatalogRegistry
 from yuko.integrations.genshin import GenshinCatalogClient
+from yuko.integrations.image_disk_cache import ImageDiskCache
 from yuko.integrations.models import ModelClient
 from yuko.integrations.starrail import StarRailCatalogClient
 from yuko.integrations.steam import SteamStoreClient
@@ -112,6 +113,7 @@ class RewriteRuntime:
     metrics_retention: MetricsRetentionService
     stats: StatsService
     docs: DocsPublishService
+    image_cache: ImageDiskCache
 
 
 class _Embedder:
@@ -194,6 +196,8 @@ async def build_runtime(
     metrics_retention = MetricsRetentionService(metrics_repo)
     stats = StatsService(metrics_repo, config, recorder=metrics_recorder)
     docs = DocsPublishService(config)
+    # Size-capped disk cache for catalog/poster bytes (Telegram file_id is primary).
+    image_cache = ImageDiskCache(Path("data/image_cache"))
     catalog_browse = CatalogBrowseService(
         pending,
         catalogs,
@@ -342,6 +346,7 @@ async def build_runtime(
         metrics_retention=metrics_retention,
         stats=stats,
         docs=docs,
+        image_cache=image_cache,
     )
 
 
@@ -370,6 +375,7 @@ def build_dispatcher(runtime: RewriteRuntime) -> Dispatcher:
     dispatcher["chats"] = runtime.chats
     dispatcher["stats"] = runtime.stats
     dispatcher["docs"] = runtime.docs
+    dispatcher["image_cache"] = runtime.image_cache
     dispatcher.message.middleware(IdentityMiddleware(runtime.chats, runtime.users, runtime.ops_service))
     dispatcher.include_router(commands.router)
     dispatcher.include_router(admin.router)

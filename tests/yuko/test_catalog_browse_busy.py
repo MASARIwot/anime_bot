@@ -293,3 +293,111 @@ async def test_next_button_double_tap_single_delivery(sessions) -> None:
     assert len(delivered) == 1
     assert delivered[0] == "https://example.test/f.png"
     assert rejected == 2
+
+
+@pytest.mark.asyncio
+async def test_catalog_callback_answers_before_slow_handle(sessions) -> None:
+    """Café taps should clear the Telegram spinner before catalog I/O finishes."""
+    from datetime import datetime
+
+    from aiogram.types import CallbackQuery, Chat, Message, User
+
+    from yuko.telegram.context import BotIdentity
+    from yuko.telegram.handlers.callbacks import handle_callback
+
+    pending = PostgresPendingActionRepository(sessions)
+    users = PostgresUserRepository(sessions)
+    facts = PostgresFactRepository(sessions)
+    busy = CatalogBrowseBusyLock()
+    warhammer = _FakeWarhammer(
+        [_entry("Angron", "1", image="https://example.test/a.png")],
+        delay=0.05,
+    )
+    browse = CatalogBrowseService(
+        pending,
+        warhammer=warhammer,
+        primarch_images=_FakeImages(),  # type: ignore[arg-type]
+        translator=_Passthrough(),  # type: ignore[arg-type]
+        cache=CatalogBrowseCache(),
+    )
+    callbacks = CallbackService(
+        pending,
+        MemoryService(facts, pending, FakeSensitivity()),
+        PrivacyService(users),
+        users,
+        catalog_browse=browse,
+        catalog_busy=busy,
+    )
+    screen = await browse.screen_for_ask(
+        CatalogBrowseAsk(set_id="warhammer40k:primarchs"),
+        language="uk",
+        chat_id=-55,
+    )
+    assert screen is not None
+    data = screen.rows[0][0].callback_data
+    events: list[str] = []
+
+    class _Bot:
+        async def __call__(self, method, request_timeout=None):
+            name = type(method).__name__
+            if name == "AnswerCallbackQuery":
+                events.append("answer")
+                return True
+            if name == "SendChatAction":
+                events.append("action")
+                return True
+            if name == "SendPhoto":
+                events.append("photo")
+                return Message(
+                    message_id=90,
+                    date=datetime(2026, 12, 22, 1, 0, 1),
+                    chat=Chat(id=-55, type="supergroup", title="Кафе"),
+                    photo=[],
+                )
+            if name in {"DeleteMessage", "EditMessageMedia", "EditMessageText", "SendMessage"}:
+                return True
+            return True
+
+        async def send_chat_action(self, chat_id, action, **kwargs):
+            events.append("action")
+            return True
+
+    class _RecordingCallbacks:
+        def __init__(self, inner: CallbackService) -> None:
+            self._inner = inner
+
+        async def begin_catalog_callback(self, *args, **kwargs):
+            return await self._inner.begin_catalog_callback(*args, **kwargs)
+
+        async def handle(self, *args, **kwargs):
+            events.append("handle_start")
+            outcome = await self._inner.handle(*args, **kwargs)
+            events.append("handle_done")
+            return outcome
+
+    bot = _Bot()
+    # Plain text menu message — delivery may send photo; we only assert answer-before-handle.
+    message = Message(
+        message_id=77,
+        date=datetime(2026, 12, 22, 1, 0, 0),
+        chat=Chat(id=-55, type="supergroup", title="Кафе"),
+        from_user=User(id=9, is_bot=False, first_name="Оля", language_code="uk"),
+        text="menu",
+    ).as_(bot)
+    query = CallbackQuery(
+        id="cb-early",
+        from_user=User(id=9, is_bot=False, first_name="Оля", language_code="uk"),
+        chat_instance="cafe",
+        message=message,
+        data=data,
+    ).as_(bot)
+
+    await handle_callback(
+        query,
+        bot,  # type: ignore[arg-type]
+        _RecordingCallbacks(callbacks),  # type: ignore[arg-type]
+        BotIdentity(id=99, username="yuko_bot"),
+    )
+    assert "answer" in events
+    assert "handle_start" in events
+    assert events.index("answer") < events.index("handle_start")

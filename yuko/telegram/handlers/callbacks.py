@@ -5,8 +5,10 @@ from __future__ import annotations
 import logging
 
 from aiogram import Bot, Router
+from aiogram.enums import ChatAction
 from aiogram.types import CallbackQuery
 
+from yuko.integrations.image_disk_cache import ImageDiskCache
 from yuko.repositories.ops import OpsRepository
 from yuko.services.callbacks import CallbackService, CatalogBusyRejected
 from yuko.services.catalog_browse_busy import CatalogBrowseBusyHold
@@ -38,6 +40,7 @@ async def handle_callback(
     bot_identity: BotIdentity,
     ops: OpsRepository | None = None,
     reports: ReportService | None = None,
+    image_cache: ImageDiskCache | None = None,
     watch=None,
     polls=None,
     privacy=None,
@@ -54,6 +57,7 @@ async def handle_callback(
 
     is_staff = reports is not None and await reports.is_report_action(query.data)
     catalog_hold: CatalogBrowseBusyHold | None = None
+    answered_early = False
     if not is_staff:
         began = await callbacks.begin_catalog_callback(
             query.data,
@@ -71,6 +75,12 @@ async def handle_callback(
             return
         if isinstance(began, CatalogBrowseBusyHold):
             catalog_hold = began
+            # Stop the client spinner before catalog load / Telegram media I/O.
+            try:
+                await query.answer()
+                answered_early = True
+            except Exception:
+                logger.info("Early catalog callback answer failed")
 
     try:
         if is_staff:
@@ -91,10 +101,17 @@ async def handle_callback(
                 chat_id=chat_id,
                 thread_id=thread_id,
             )
-        try:
-            await query.answer(outcome.toast or None, show_alert=outcome.alert)
-        except Exception:
-            logger.info("Callback answer failed")
+        if not answered_early:
+            try:
+                await query.answer(outcome.toast or None, show_alert=outcome.alert)
+            except Exception:
+                logger.info("Callback answer failed")
+        elif outcome.toast:
+            logger.debug(
+                "Catalog toast after early answer discarded (alert=%s): %s",
+                outcome.alert,
+                outcome.toast[:80],
+            )
         if outcome.edit is not None and query.message is not None:
             markup = markup_for(outcome.edit, bot_username=bot_identity.username)
             ephemeral_id = _ephemeral_message_id(query.message)
@@ -166,11 +183,24 @@ async def handle_callback(
         if query.message is not None and (
             outcome.photo_url or outcome.photo_file_id or outcome.post is not None
         ):
+            if outcome.photo_url or outcome.photo_file_id:
+                try:
+                    action_kwargs: dict = {}
+                    if thread_id:
+                        action_kwargs["message_thread_id"] = thread_id
+                    await bot.send_chat_action(
+                        query.message.chat.id,
+                        ChatAction.UPLOAD_PHOTO,
+                        **action_kwargs,
+                    )
+                except Exception:
+                    logger.info("upload_photo chat action failed")
             await deliver_media(
                 query.message,
                 outcome,
                 ops=ops,
                 thread_id=thread_id_of(query.message) or None,
+                images=image_cache,
             )
         source_ephemeral = (
             query.message is not None and _ephemeral_message_id(query.message) is not None
