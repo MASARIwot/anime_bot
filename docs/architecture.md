@@ -12,6 +12,7 @@ Living map for humans and coding agents. Prefer this file over older planning no
 - In groups, an unnamed line may occasionally get a short canned aside (`services/cafe_aside.py`) when it contains a clear swear, or a short grammar hint when the miss is obvious (missing labial apostrophe, or `-тся` instead of `-ться`). These unsolicited asides share a **3-minute** per-chat cooldown on `ReplyClock`, separate from the flirt stamp. She does not echo the swear. Ordinary unnamed chat without a swear or a clear grammar miss stays silent. Named turns, mentions, replies, catalog menus, directed keywords, and flirt rules are unchanged. DMs stay on the ordinary reply path.
 - Hard auto-nudges stay one short café line (UA-first pool, light recent-chat flavor, optional shy / warn-light / clown sticker); 30-minute per-user cooldown still applies.
 - Durable state is **chat-scoped** (personal state is chat + user).
+- Important closed discussions become chat-scoped summaries (`domain/discussion.py`, `services/summaries.py`). Ambient greetings stay out. Later gated turns load those summaries through recall.
 - Postgres is the production store for the rewrite. The legacy SQLite bot (`main.py`) remains until cutover.
 
 ## Two entrypoints
@@ -180,6 +181,10 @@ Required env: `BOT_TOKEN`, `OPENAI_API_KEY`, `DATABASE_URL` (Compose-provided), 
 `FEEDBACK_CHAT_ID` defaults to `MAINTENANCE_CHAT_ID`. Repeated honest gaps (catalog/Steam miss, English-only news asked in Ukrainian, repeated asks to add a capability) post a few short Ukrainian lines with a count and gap type to `FEEDBACK_CHAT_ID`. That is not moderation Support. The job does not change code, prompt rules, or deploy.  
 Optional operator `/docs` Telegraph: `TELEGRAPH_ACCESS_TOKEN`, `TELEGRAPH_DOCS_PATH` (stable `editPage` path), `TELEGRAPH_AUTHOR_NAME` (default `Yuko`), `TELEGRAPH_API_BASE` (default `https://api.telegra.ph`). Without token/path the bot creates an account and page per process.  
 **Only numeric Telegram IDs matter**; chat display names are irrelevant to config.
+
+## Discussion memory
+
+The scheduler still runs summaries about every five minutes. A topic no longer waits for 80 stored lines. `SummaryService` looks at lines that have left the 30-line live window, or at a topic that has been quiet for 10 minutes, splits idle gaps, and writes a summary only when a stretch has enough non-chatter talk. Retention uses the same importance gate before raw messages expire. Summaries stay scoped to `chat_id` + `thread_id`. Recall puts up to five of them into the later-turn prompt; embeddings rank them when present, otherwise recency wins.
 
 ## Tests and ops
 

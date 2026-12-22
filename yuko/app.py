@@ -320,7 +320,13 @@ async def build_runtime(
         watch=watch_service,
         polls=poll_service,
     )
-    summary_service = SummaryService(messages_repo, summaries, PydanticSummarizer(models), users)
+    summary_service = SummaryService(
+        messages_repo,
+        summaries,
+        PydanticSummarizer(models),
+        users,
+        embedder=models,
+    )
     retention_service = RetentionService(
         messages_repo,
         summaries,
