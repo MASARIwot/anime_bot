@@ -25,19 +25,39 @@ class PreparedMedia:
     frames: tuple[bytes, ...] = ()
 
 
+class MessageMedia:
+    """Visual media on one message (or its reply target), downloaded on first ``load``.
+
+    Building one is free; the Telegram download happens only when a turn
+    she answers actually needs the bytes, and only once.
+    """
+
+    def __init__(self, bot: FileDownloader, message: Message) -> None:
+        self._bot = bot
+        self._target = _target(message)
+        self._loaded: PreparedMedia | None = None
+
+    @property
+    def present(self) -> bool:
+        return self._target is not None
+
+    async def load(self) -> PreparedMedia:
+        if self._loaded is None:
+            self._loaded = await _prepare_target(self._bot, self._target)
+        return self._loaded
+
+
 class RecentMediaCache:
-    """In-process nearby photo/video bytes per chat (reply_to miss → still vision)."""
+    """Latest visual media per chat, kept lazy (reply_to miss → still vision)."""
 
     def __init__(self) -> None:
-        self._by_chat: dict[int, PreparedMedia] = {}
+        self._by_chat: dict[int, MessageMedia] = {}
 
-    def remember(self, chat_id: int, prepared: PreparedMedia) -> None:
-        if prepared.kind in {"photo", "video", "animation"} and (
-            prepared.data or prepared.frames
-        ):
-            self._by_chat[chat_id] = prepared
+    def remember(self, chat_id: int, media: MessageMedia) -> None:
+        if media.present:
+            self._by_chat[chat_id] = media
 
-    def get(self, chat_id: int) -> PreparedMedia | None:
+    def get(self, chat_id: int) -> MessageMedia | None:
         return self._by_chat.get(chat_id)
 
     def clear(self) -> None:
@@ -86,7 +106,10 @@ def _target(message: Message) -> Any | None:
 
 
 async def prepare_media(bot: FileDownloader, message: Message) -> PreparedMedia:
-    target = _target(message)
+    return await _prepare_target(bot, _target(message))
+
+
+async def _prepare_target(bot: FileDownloader, target: Any | None) -> PreparedMedia:
     if target is None:
         return PreparedMedia()
     try:

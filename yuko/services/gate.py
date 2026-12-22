@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from yuko.domain.addressing import YUKO
 from yuko.domain.catalog_browse import looks_like_catalog_browse
 from yuko.domain.tarot import looks_like_tarot_spread
 from yuko.domain.turn import TurnRequest
@@ -13,15 +13,6 @@ from yuko.services.cafe_aside import classify_group_aside
 from yuko.services.cafe_flirt import decide_group_flirt_reply, looks_like_addressed_flirt
 from yuko.services.polls import looks_like_poll_ask
 
-
-NAME_TRIGGER_KEYWORDS = (
-    "yuko",
-    "юко",
-    "yoko",
-    "youko",
-    "юка",
-    "йоко",
-)
 
 # Directed asks without @/name. Casual nouns like "coffee" / anime asides stay silent.
 DIRECTED_ASK_KEYWORDS = (
@@ -79,11 +70,6 @@ CLEAR_REPORT_HINTS = (
     "advert",
     "harass",
     "травля",
-)
-
-_BOT_NAME_NOISE = re.compile(
-    r"@?\b(?:yuko|юко|yoko|youko|юка|йоко)(?:_bot)?\b",
-    re.IGNORECASE,
 )
 
 KEYWORD_COOLDOWN = timedelta(seconds=45)
@@ -179,21 +165,16 @@ def _mentions_bot(request: TurnRequest) -> bool:
             return True
         if mention.username and bot_name and mention.username.lstrip("@").lower() == bot_name:
             return True
-    if bot_name and f"@{bot_name}" in (request.text or "").lower():
-        return True
-    return False
+    return YUKO.handles(request.text, bot_name)
 
 
 def addresses_bot(request: TurnRequest) -> bool:
-    """True when the user @mentions the bot or uses a name trigger (Юко / Yuko…)."""
-    if _mentions_bot(request):
-        return True
-    lower = (request.text or "").lower()
-    return any(name in lower for name in NAME_TRIGGER_KEYWORDS)
+    """True when the user @mentions the bot or calls her by a name form (Юко / Юкочко…)."""
+    return _mentions_bot(request) or YUKO.names(request.text)
 
 
 def _clean_tag_reason(text: str) -> str:
-    cleaned = _BOT_NAME_NOISE.sub(" ", text or "")
+    cleaned = YUKO.strip(text)
     return " ".join(cleaned.lower().split())
 
 
@@ -260,8 +241,7 @@ def decide(
     if _mentions_bot(request):
         return GateDecision(True, "mention")
 
-    lower = (request.text or "").lower()
-    if any(name in lower for name in NAME_TRIGGER_KEYWORDS):
+    if YUKO.names(request.text):
         return GateDecision(True, "name", name_ping=True)
 
     # Named catalog menus (Genshin, Primarchs, …) are directed café asks.
@@ -297,6 +277,7 @@ def decide(
         return GateDecision(False, "silent")
 
     # Only clear directed asks (recommend / search / news…), not ambient topic nouns.
+    lower = (request.text or "").lower()
     has_trigger = any(keyword in lower for keyword in DIRECTED_ASK_KEYWORDS)
     cooling = clock.within(request.chat_id, now=now) if clock is not None else False
     if has_trigger and not cooling:

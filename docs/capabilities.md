@@ -10,12 +10,16 @@ Yuko is a multi-chat anime café Telegram bot. She speaks Ukrainian and English.
 
 She answers every private message. In groups she answers when someone names her, @mentions her, replies to her, asks a directed café question (recommend a drink, search, news, poll, named catalog menu, tarot spread), or clearly flirts with her. Ordinary unnamed chatter stays quiet.
 
+Her name counts only as a whole word: «Юко», «Юка», «Юкочко» / «Юкочка» (and their case forms), «Yuko», or her @handle. «Юко, привіт» and «Юко-тян» call her. Words that only contain the letters do not: «падлюка», «гадюка», «злюка», «Йоко Оно», `@yuko_bot_fan`.
+
+«Юко друкує…» (or the private draft) appears only once she has decided to answer. An ignored line, and anything from someone who used `/dontreadme`, gets no typing cue.
+
 Group tone is short café chat, PG-17. Private chats can be freer when the user steers that way. She may attach a sticker when the mood fits.
 
 ## Talk and media
 
 - Casual chat about the café, anime, games, and the room.
-- Photos, short videos, and animations. She can look at the picture or a few video frames.
+- Photos, short videos, and animations. She can look at the picture or a few video frames. She downloads the media only for a turn she answers. A photo posted without calling her is not downloaded, but a later «Юко, що на фото?» in the same chat still fetches and reads it.
 - A hello or a thanks gets a quiet reaction (🤗 / 🙏).
 - An ordinary new member gets a short Ukrainian café hello.
 - She does not chat with other bots.

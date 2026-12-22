@@ -75,10 +75,16 @@ flowchart TB
 |---|---|---|---|
 | **Presentation** | `yuko/telegram/` | aiogram handlers, middleware, presenters, send/delivery | Business rules, SQL, model prompts |
 | **Application** | `yuko/services/` | Turn pipeline, commands, callbacks, browse, metrics, `/docs` publish, scheduler | Import aiogram types; raw SQL |
-| **Domain** | `yuko/domain/` | Plain dataclasses/enums (`turn`, `catalog_browse`, `metrics`, `view`, …) | I/O of any kind |
+| **Domain** | `yuko/domain/` | Plain dataclasses/enums (`turn`, `catalog_browse`, `metrics`, `view`, `addressing`, …) | I/O of any kind |
 | **Adapters** | `repositories/`, `agents/`, `integrations/` | Postgres, PydanticAI, external HTTP/media (incl. Telegraph and Mermaid PNG hosts) | Call each other sideways into handlers |
 
 **Boundary rule:** handlers depend on services; services depend on repository protocols, agent facades, and clients. Layers below handlers should not import aiogram types.
+
+## Reply gate and turn admission
+
+- **Name match** — `domain/addressing.py` (`BotAddress`, shared instance `YUKO`) is the one word-boundary matcher for her name forms (Юко, Юка, Юкочко / Юкочка and case forms, Yuko, Youko) and for `@handle` in text. `services/gate.py` uses it in `decide` (reason `name`) and `addresses_bot`, and to strip name noise before report hints. «Йоко» / «Yoko» are not name forms. The older per-module `_BOT_NAME_NOISE` strip regexes (catalog browse, tarot, polls, Steam…) only clean text and still carry their own lists.
+- **Admission port** — `services/admission.py` defines `TurnAdmission.open(request) -> request`. `TurnService.handle(request, admission=…)` calls it once, right after the gate opens (or when an open pending prompt is answered). Moderation, flood, privacy opt-out, and a closed gate return before it. `SilentAdmission` is the pass-through default.
+- **Telegram admission** — `telegram/admission.py` (`TelegramReplyAdmission`) implements the port: private draft, then the `TypingIndicator` loop, then vision media. The handler wraps `turns.handle` in it so typing always stops. `telegram/media.py` `MessageMedia` downloads on first `load()` only; `RecentMediaCache` keeps that lazy handle per chat, so a silent photo costs no download until a later answered «на фото ти» needs it.
 
 Other packages: `settings.py` (one `ConfigLoader`), `db/` (engine + Alembic), `importer/` (SQLite → Postgres cutover), `i18n/` + `data/` (strings and static menu/sticker data).
 

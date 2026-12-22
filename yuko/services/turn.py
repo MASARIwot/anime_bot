@@ -48,6 +48,7 @@ from yuko.repositories.messages import MessageRepository
 from yuko.repositories.moderation import ModerationRepository
 from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.repositories.users import UserRepository
+from yuko.services.admission import SilentAdmission, TurnAdmission
 from yuko.services.cafe_aside import (
     obvious_grammar_fix,
     pick_grammar_aside,
@@ -249,6 +250,8 @@ class Embedder(Protocol):
 @dataclass
 class _TurnState:
     request: TurnRequest
+    admission: TurnAdmission = field(default_factory=SilentAdmission)
+    admitted: bool = False
     text: str = ""
     language: str = "uk"
     steps: list[str] = field(default_factory=list)
@@ -555,12 +558,12 @@ class TurnService:
         self._metrics = metrics
         self._intent_ambiguous = False
 
-    async def handle(self, request: TurnRequest) -> TurnResult:
+    async def handle(self, request: TurnRequest, *, admission: TurnAdmission | None = None) -> TurnResult:
         lock = await self._locks.lock_for(request.chat_id)
         async with lock:
             try:
                 async with span(self._metrics, MetricName.HANDLER_TURN):
-                    return await self._handle_locked(request)
+                    return await self._handle_locked(request, admission or SilentAdmission())
             except Exception as exc:
                 logger.exception("Turn failed for chat %s", request.chat_id)
                 if self._ops is not None:
@@ -581,8 +584,8 @@ class TurnService:
                     steps=("fallback",),
                 )
 
-    async def _handle_locked(self, request: TurnRequest) -> TurnResult:
-        state = _TurnState(request=request)
+    async def _handle_locked(self, request: TurnRequest, admission: TurnAdmission) -> TurnResult:
+        state = _TurnState(request=request, admission=admission)
         early = await self.ingest(state)
         if early is not None:
             return early
@@ -599,6 +602,7 @@ class TurnService:
         early = await self.gate(state)
         if early is not None:
             return early
+        await self.admit(state)
         early = await self.cafe_flirt(state)
         if early is not None:
             return early
@@ -800,6 +804,8 @@ class TurnService:
             "poll_cancel",
         }:
             return None
+        await self.admit(state)
+        request = state.request
         if found.kind in {"poll_draft", "poll_fix_reply"} and self._polls is not None:
             # A named catalog menu or tarot spread is not a poll correction or a cancel.
             if looks_like_catalog_browse(state.text) or looks_like_tarot_spread(state.text):
@@ -846,6 +852,18 @@ class TurnService:
                 return None
             return self._result(state, "silence")
         return None
+
+    async def admit(self, state: _TurnState) -> None:
+        """She has decided to reply: start the typing cue and attach media once.
+
+        Runs after the gate (or an open pending prompt), never before, so
+        ignored lines and opted-out people get no «друкує…» and no download.
+        """
+        if state.admitted:
+            return
+        state.admitted = True
+        state.request = await state.admission.open(state.request)
+        state.text = normalize_ingest(state.request) or state.text
 
     async def cafe_flirt(self, state: _TurnState) -> TurnResult | None:
         """Unnamed group flirt: canned PG-17 pool, no reply-model call.
