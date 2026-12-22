@@ -24,6 +24,7 @@ from yuko.domain.catalog_browse import (
 from yuko.domain.franchise import CatalogEntry
 from yuko.domain.view import Button, CallbackOutcome, PresentMode, RichDocument, Screen
 from yuko.i18n import catalog
+from yuko.data.tarot import TarotDeck
 from yuko.integrations.catalog_names import default_cafe_display_names
 from yuko.integrations.franchise import CatalogRegistry
 from yuko.integrations.gallery40k import Gallery40kImageClient
@@ -115,6 +116,7 @@ class CatalogBrowseService:
         *,
         warhammer: WarhammerPrimarchSource | None = None,
         genshin: GenshinCharacterSource | None = None,
+        tarot: TarotDeck | None = None,
         primarch_images: PrimarchImageSource | None = None,
         translator: Translator | None = None,
         # Legacy test hook — ignored for live Primarch art (Fandom CDN blocked).
@@ -126,6 +128,7 @@ class CatalogBrowseService:
         self._catalogs = catalogs
         self._warhammer = warhammer
         self._genshin = genshin
+        self._tarot = tarot if tarot is not None else TarotDeck()
         self._primarch_images: PrimarchImageSource | None = (
             primarch_images if primarch_images is not None else Gallery40kImageClient()
         )
@@ -238,6 +241,8 @@ class CatalogBrowseService:
             return await self._load_primarchs(language=language)
         if set_id == "genshin:characters":
             return await self._load_genshin_characters(language=language)
+        if set_id == "tarot:cards":
+            return await self._load_tarot(language=language)
         return None
 
     async def open(self, payload: dict[str, Any], chat_id: int, thread_id: int = 0) -> CallbackOutcome:
@@ -304,7 +309,7 @@ class CatalogBrowseService:
 
         strings = catalog(language)
         title = escape(browse_set.title)
-        intro = strings.CATALOG_BROWSE_PICK
+        intro = browse_set.pick or strings.CATALOG_BROWSE_PICK
         rows = await self._menu_rows(
             browse_set,
             language=language,
@@ -412,6 +417,34 @@ class CatalogBrowseService:
             title=title,
             cards=tuple(cards),
             franchise_id="genshin",
+        )
+
+    async def _load_tarot(self, *, language: str) -> CatalogBrowseSet | None:
+        deck = self._tarot.cards()
+        if not deck:
+            return None
+        english = language == "en"
+        cards = tuple(
+            CatalogCard(
+                key=card.key,
+                title=card.title_en if english else card.title_uk,
+                blurb=card.blurb_en if english else card.blurb_uk,
+                image_url=card.image_url,
+                source_url=card.source_url,
+                franchise_id="tarot",
+            )
+            for card in deck
+        )
+        return CatalogBrowseSet(
+            set_id="tarot:cards",
+            title="Tarot cards" if english else "Карти Таро",
+            cards=cards,
+            franchise_id="tarot",
+            pick=(
+                "Pick a card — I’ll show the picture and a short meaning."
+                if english
+                else "Обери карту — покажу зображення і коротке значення."
+            ),
         )
 
     async def _card_from_entry(

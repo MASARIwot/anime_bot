@@ -14,7 +14,11 @@ from yuko.agents.deps import AgentDeps
 from yuko.agents.intent import IntentClassifier, IntentResult
 from yuko.agents.reply import ReplyGenerator
 from yuko.agents.vibe import VibeClassifier
-from yuko.domain.catalog_browse import CatalogBrowseAsk, parse_catalog_browse_ask
+from yuko.domain.catalog_browse import (
+    CatalogBrowseAsk,
+    looks_like_catalog_browse,
+    parse_catalog_browse_ask,
+)
 from yuko.domain.gap import GapKind
 from yuko.domain.news_claim import NewsClaimPolicy
 from yuko.domain.reply_length import ReplyLength, ReplyLengthPolicy
@@ -788,6 +792,10 @@ class TurnService:
         }:
             return None
         if found.kind in {"poll_draft", "poll_fix_reply"} and self._polls is not None:
+            # A named catalog menu is not a poll correction or a cancel.
+            if looks_like_catalog_browse(state.text):
+                await self._polls.drop_open(request)
+                return None
             return await self._polls.handle_reply(request, found, state.language)
         if found.kind in {"watch_candidate", "watch_schedule"} and self._watch is not None:
             return await self._watch.handle_reply(request, found, state.language)
@@ -1643,6 +1651,9 @@ class TurnService:
     async def _maybe_poll(self, state: _TurnState) -> TurnResult | None:
         """Draft or send a poll. Missing asks fall through to ordinary chat."""
         if self._polls is None:
+            return None
+        if looks_like_catalog_browse(state.text):
+            # Named catalog menus stay on catalog browse, even if classify says poll_create.
             return None
         if not looks_like_poll_ask(state.text) and state.intent != "poll_create":
             return None

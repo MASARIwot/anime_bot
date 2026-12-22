@@ -321,6 +321,10 @@ class PollService:
     def set_client(self, client: PollClient) -> None:
         self._client = client
 
+    async def drop_open(self, request: TurnRequest) -> None:
+        """Close this user's open poll draft without a cancel reply."""
+        await self._close_open(request.chat_id, request.user_id, request.thread_id)
+
     async def start(
         self,
         request: TurnRequest,

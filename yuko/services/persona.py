@@ -68,6 +68,7 @@ class PersonaBuilder:
                 "(adult café, ~PG-17: bolder than PG-13, no explicit sexual acts). "
                 "Never lecture or sound corporate. "
                 "A group reply is a brief take: answer, a light joke or light flirt when it fits, then stop. "
+                "Match the room's tone. If they joke or tease, joke back; do not lecture about the news or the law. "
                 "No essays, no stacked apologies, no extra promises. "
                 "If you misread a word, correct it in one short line. "
                 "Mild fanservice and official promo art are fine (ecchi titles like High School DxD "
