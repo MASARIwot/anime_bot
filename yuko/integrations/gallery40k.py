@@ -18,6 +18,7 @@ from urllib.parse import quote_plus
 
 import aiohttp
 
+from yuko.integrations.http_session import request_timeout_kwargs, session_scope
 from yuko.integrations.warhammer40k import fold_catalog_name
 
 logger = logging.getLogger(__name__)
@@ -45,9 +46,11 @@ class Gallery40kImageClient:
         *,
         api_base: str = DEFAULT_GALLERY_API,
         timeout: aiohttp.ClientTimeout | None = None,
+        session: aiohttp.ClientSession | None = None,
     ) -> None:
         self._api = (api_base or DEFAULT_GALLERY_API).rstrip("/")
         self._timeout = timeout or _REQUEST_TIMEOUT
+        self._session = session
         self._cache: dict[str, str | None] = {}
 
     async def image_url(self, name: str) -> str | None:
@@ -84,11 +87,17 @@ class Gallery40kImageClient:
     async def _search_media(self, query: str) -> list[dict[str, Any]]:
         endpoint = f"{self._api}/media?search={quote_plus(query)}&per_page=10"
         try:
-            async with aiohttp.ClientSession(
+            async with session_scope(
+                self._session,
                 timeout=self._timeout,
                 headers=_HEADERS,
+                session_cls=aiohttp.ClientSession,
             ) as session:
-                async with session.get(endpoint) as response:
+                async with session.get(
+                    endpoint,
+                    headers=_HEADERS,
+                    **request_timeout_kwargs(self._session, self._timeout),
+                ) as response:
                     if response.status != 200:
                         logger.info("40k.gallery media status %s", response.status)
                         return []
@@ -131,12 +140,19 @@ class Gallery40kImageClient:
         return scored[0][2]
 
     async def _url_attachable(self, url: str) -> bool:
+        headers = {"User-Agent": _HEADERS["User-Agent"]}
         try:
-            async with aiohttp.ClientSession(
+            async with session_scope(
+                self._session,
                 timeout=self._timeout,
-                headers={"User-Agent": _HEADERS["User-Agent"]},
+                headers=headers,
+                session_cls=aiohttp.ClientSession,
             ) as session:
-                async with session.get(url) as response:
+                async with session.get(
+                    url,
+                    headers=headers,
+                    **request_timeout_kwargs(self._session, self._timeout),
+                ) as response:
                     if response.status != 200:
                         return False
                     ctype = (response.content_type or "").lower()

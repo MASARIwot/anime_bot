@@ -121,3 +121,24 @@ async def test_steam_and_ddg_reuse_shared_session() -> None:
     with patch("aiohttp.ClientSession") as ctor:
         await ddg._instant("test", 1)
         ctor.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_gallery40k_reuses_shared_session() -> None:
+    from yuko.integrations.gallery40k import Gallery40kImageClient
+
+    shared = MagicMock()
+    response = MagicMock()
+    response.status = 200
+    response.json = AsyncMock(return_value=[])
+
+    @asynccontextmanager
+    async def _get(*args, **kwargs):
+        yield response
+
+    shared.get = _get
+    client = Gallery40kImageClient(api_base="https://40k.example/wp-json/wp/v2", session=shared)
+    with patch("aiohttp.ClientSession") as ctor:
+        rows = await client._search_media("Guilliman")
+        ctor.assert_not_called()
+    assert rows == []

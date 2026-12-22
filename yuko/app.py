@@ -23,6 +23,7 @@ from yuko.agents.vibe import PydanticVibeAgent
 from yuko.integrations.anilist import AniListClient
 from yuko.integrations.anime import AnimeLookup, FallbackAnimeLookup, JikanClient
 from yuko.integrations.franchise import CatalogRegistry
+from yuko.integrations.gallery40k import Gallery40kImageClient
 from yuko.integrations.genshin import GenshinCatalogClient
 from yuko.integrations.http_session import create_outbound_session
 from yuko.integrations.image_disk_cache import ImageDiskCache
@@ -219,6 +220,7 @@ async def build_runtime(
         translator=translator,
         metrics=metrics_recorder,
         cache=CatalogBrowseCache(),
+        primarch_images=Gallery40kImageClient(session=http_session),
     )
     picker = AnimePickerService(
         pending,
