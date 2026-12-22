@@ -24,6 +24,7 @@ from yuko.telegram.delivery import TelegramWatchSender
 from yuko.telegram.polls import TelegramPollClient
 from yuko.telegram.departure import DepartureMiddleware
 from yuko.telegram.notices import send_notice
+from yuko.telegram.retry_after import RetryAfterMiddleware
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +99,8 @@ async def run() -> None:
         runtime.gaps.set_sender(_send_gap)
         runtime.watches.set_sender(TelegramWatchSender(bot))
         runtime.polls.set_client(TelegramPollClient(bot))
+        # Inner first: RetryAfter absorbs 429 before Departure treats it as gone.
+        bot.session.middleware(RetryAfterMiddleware())
         bot.session.middleware(DepartureMiddleware(runtime.ops_service))
         dispatcher = build_dispatcher(runtime)
         dispatcher["bot_identity"] = identity
