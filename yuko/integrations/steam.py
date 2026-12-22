@@ -19,6 +19,8 @@ from urllib.parse import urlencode
 
 import aiohttp
 
+from yuko.integrations.http_session import request_timeout_kwargs, session_scope
+
 from yuko.domain.steam import SteamGame
 from yuko.integrations.catalog_names import (
     CatalogNameResolver,
@@ -324,12 +326,14 @@ class SteamStoreClient:
         max_attempts: int = _MAX_ATTEMPTS,
         retry_delay: float = _RETRY_DELAY_SECONDS,
         name_resolver: CatalogNameResolver | None = None,
+        session: aiohttp.ClientSession | None = None,
     ) -> None:
         self._base = (base_url or DEFAULT_STEAM_STORE_BASE).rstrip("/")
         self._timeout = timeout or _REQUEST_TIMEOUT
         self._max_attempts = max(1, max_attempts)
         self._retry_delay = max(0.0, retry_delay)
         self._names = name_resolver or default_steam_name_resolver()
+        self._session = session
         self._search_cache: dict[str, tuple[datetime, list[dict[str, Any]]]] = {}
         self._game_cache: dict[str, tuple[datetime, SteamGame]] = {}
 
@@ -518,12 +522,17 @@ class SteamStoreClient:
         headers = {"User-Agent": _USER_AGENT, "Accept": "application/json"}
         for attempt in range(1, self._max_attempts + 1):
             try:
-                async with aiohttp.ClientSession(
+                async with session_scope(
+                    self._session,
                     timeout=self._timeout,
-                    skip_auto_headers=["Accept-Encoding"],
                     headers=headers,
+                    session_cls=aiohttp.ClientSession,
                 ) as session:
-                    async with session.get(url) as response:
+                    async with session.get(
+                        url,
+                        headers=headers,
+                        **request_timeout_kwargs(self._session, self._timeout),
+                    ) as response:
                         if response.status == 404:
                             return None
                         try:

@@ -22,6 +22,8 @@ from xml.etree import ElementTree
 
 import aiohttp
 
+from yuko.integrations.http_session import request_timeout_kwargs, session_scope
+
 from yuko.domain.steam import (
     STEAM_NEWS_SEEDS,
     SteamNewsAsk,
@@ -325,11 +327,13 @@ class SteamNewsClient:
         timeout: aiohttp.ClientTimeout | None = None,
         max_attempts: int = _MAX_ATTEMPTS,
         retry_delay: float = _RETRY_DELAY_SECONDS,
+        session: aiohttp.ClientSession | None = None,
     ) -> None:
         self._base = (base_url or DEFAULT_STEAM_STORE_BASE).rstrip("/")
         self._timeout = timeout or _REQUEST_TIMEOUT
         self._max_attempts = max(1, max_attempts)
         self._retry_delay = max(0.0, retry_delay)
+        self._session = session
         self._cache: dict[str, tuple[datetime, tuple[SteamNewsItem, ...]]] = {}
 
     async def news_for_app(
@@ -423,12 +427,17 @@ class SteamNewsClient:
         }
         for attempt in range(1, self._max_attempts + 1):
             try:
-                async with aiohttp.ClientSession(
+                async with session_scope(
+                    self._session,
                     timeout=self._timeout,
-                    skip_auto_headers=["Accept-Encoding"],
                     headers=headers,
+                    session_cls=aiohttp.ClientSession,
                 ) as session:
-                    async with session.get(url) as response:
+                    async with session.get(
+                        url,
+                        headers=headers,
+                        **request_timeout_kwargs(self._session, self._timeout),
+                    ) as response:
                         if response.status == 404:
                             return None
                         try:

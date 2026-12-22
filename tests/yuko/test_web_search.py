@@ -15,7 +15,7 @@ class _ForbiddenInstantSession:
     async def __aexit__(self, *args):
         return False
 
-    def get(self, url, params=None):
+    def get(self, url, params=None, **_kwargs):
         return _StatusResponse(403, "<html>blocked</html>")
 
 
@@ -29,7 +29,7 @@ class _HtmlOkSession:
     async def __aexit__(self, *args):
         return False
 
-    def post(self, url, data=None):
+    def post(self, url, data=None, **_kwargs):
         html = (
             '<a class="result__a" href="https://example.test/ddr5">DDR5 Mezha</a>'
             '<a class="result__snippet">Server DDR5 dropped in price</a>'

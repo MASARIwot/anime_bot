@@ -175,10 +175,12 @@ async def build_runtime(
     )
     catalogs = CatalogRegistry((genshin, warhammer40k, starrail))
     # One live public Steam host (store.steampowered.com). No API key; misses stay honest.
-    steam = SteamStoreClient(base_url=config.steam_store_base)
-    steam_news_client = SteamNewsClient(base_url=config.steam_store_base)
+    steam = SteamStoreClient(base_url=config.steam_store_base, session=http_session)
+    steam_news_client = SteamNewsClient(
+        base_url=config.steam_store_base, session=http_session
+    )
     steam_news_tool = SteamNewsTool(steam, steam_news_client)
-    web = DuckDuckGoSearch()
+    web = DuckDuckGoSearch(session=http_session)
     watches = PostgresWatchTaskRepository(sessions)
     deletable = PostgresDeletableMessageRepository(sessions)
     privacy = PrivacyService(

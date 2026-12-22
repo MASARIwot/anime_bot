@@ -93,3 +93,31 @@ async def test_close_outbound_session_is_idempotent() -> None:
     await close_outbound_session(session)
     await close_outbound_session(session)
     await close_outbound_session(None)
+
+
+@pytest.mark.asyncio
+async def test_steam_and_ddg_reuse_shared_session() -> None:
+    from yuko.integrations.steam import SteamStoreClient
+    from yuko.integrations.web_search import DuckDuckGoSearch
+
+    shared = MagicMock()
+    response = MagicMock()
+    response.status = 200
+    response.json = AsyncMock(return_value={"items": []})
+    response.raise_for_status = MagicMock()
+    response.text = AsyncMock(return_value="")
+
+    @asynccontextmanager
+    async def _get(*args, **kwargs):
+        yield response
+
+    shared.get = _get
+    steam = SteamStoreClient(base_url="https://store.example", session=shared, max_attempts=1)
+    with patch("aiohttp.ClientSession") as ctor:
+        await steam._get_json("/api/storesearch/?term=x", "search")
+        ctor.assert_not_called()
+
+    ddg = DuckDuckGoSearch(session=shared)
+    with patch("aiohttp.ClientSession") as ctor:
+        await ddg._instant("test", 1)
+        ctor.assert_not_called()

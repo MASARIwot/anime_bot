@@ -9,6 +9,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import aiohttp
 
+from yuko.integrations.http_session import request_timeout_kwargs, session_scope
+
 logger = logging.getLogger(__name__)
 
 _SEARCH_COMMAND_WORDS = {
@@ -60,6 +62,9 @@ def _real_url(href: str) -> str:
 
 
 class DuckDuckGoSearch:
+    def __init__(self, *, session: aiohttp.ClientSession | None = None) -> None:
+        self._session = session
+
     async def _instant(self, query: str, limit: int) -> list[dict[str, str]]:
         timeout = aiohttp.ClientTimeout(total=8)
         params = {
@@ -69,8 +74,14 @@ class DuckDuckGoSearch:
             "no_html": "1",
             "skip_disambig": "1",
         }
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get("https://api.duckduckgo.com/", params=params) as response:
+        async with session_scope(
+            self._session, timeout=timeout, session_cls=aiohttp.ClientSession
+        ) as session:
+            async with session.get(
+                "https://api.duckduckgo.com/",
+                params=params,
+                **request_timeout_kwargs(self._session, timeout),
+            ) as response:
                 response.raise_for_status()
                 data = await response.json(content_type=None)
         if not isinstance(data, dict):
@@ -109,8 +120,18 @@ class DuckDuckGoSearch:
     async def _html(self, query: str, limit: int) -> list[dict[str, str]]:
         timeout = aiohttp.ClientTimeout(total=10)
         headers = {"User-Agent": "Mozilla/5.0"}
-        async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
-            async with session.post("https://html.duckduckgo.com/html/", data={"q": query}) as response:
+        async with session_scope(
+            self._session,
+            timeout=timeout,
+            headers=headers,
+            session_cls=aiohttp.ClientSession,
+        ) as session:
+            async with session.post(
+                "https://html.duckduckgo.com/html/",
+                data={"q": query},
+                headers=headers,
+                **request_timeout_kwargs(self._session, timeout),
+            ) as response:
                 response.raise_for_status()
                 html = await response.text()
         links = re.findall(
