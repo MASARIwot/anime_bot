@@ -153,7 +153,7 @@ Wired in the composition root: `MetricsRecorder`, `MetricsRetentionService`, `St
 | `services/docs_markdown.py` | Repo Markdown → Telegraph Node arrays |
 | `services/docs_publish.py` | Support gate + disk read + edit-or-create |
 
-Wired in the composition root as `DocsPublishService`. Always re-reads the catalog file from disk so deploys that change `docs/architecture.md` show up on the next `/docs`.
+Wired in the composition root as `DocsPublishService`. Always re-reads the catalog file from disk so deploys that change `docs/architecture.md` show up on the next `/docs`. The Docker image must include `docs/` (see Dockerfile); Compose only bind-mounts `./data`, so host `docs/` is not visible otherwise.
 
 ## Config surface (rewrite)
 

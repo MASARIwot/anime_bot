@@ -20,6 +20,8 @@ COPY handlers ./handlers
 COPY services ./services
 COPY agent ./agent
 COPY yuko ./yuko
+# Support /docs reads architecture.md from disk inside the image
+COPY docs ./docs
 
 # create runtime data dir and run as non-root
 RUN useradd --create-home --shell /bin/bash appuser \
