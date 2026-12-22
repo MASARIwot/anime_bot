@@ -9,11 +9,16 @@
 #   2. Manual: workflow_dispatch with confirm_target=ovh-test.
 #
 # Safety gates (OVH test only; DigitalOcean production is out of scope):
-#   1. Repository variable ENABLE_OVH_DEPLOY must equal "true"
-#      (Settings → Secrets and variables → Actions → Variables).
-#   2. GitHub Environment "ovh-test" — add required reviewers / wait timer
-#      in Settings → Environments before first real use.
-#   3. Manual dispatch input confirm_target must be exactly "ovh-test".
+#   1. Automatic runs only for a successful Docker Publish of a push to main.
+#   2. Deploy pins the exact commit SHA (checkout + Docker Hub SHA tag).
+#   3. GitHub Environment "ovh-test" holds the SSH secrets; add required
+#      reviewers / wait timer in Settings → Environments if wanted.
+#   4. Manual dispatch input confirm_target must be exactly "ovh-test".
+#
+# There is no feature flag. A run that does not deploy must never be green:
+# the guard job fails (instead of skipping deploy) when Docker Publish failed
+# or was not a push to main, and missing SSH secrets fail the deploy job.
+# Publishes of tags or other branches do not start this workflow at all.
 #
 # Target today: OVH VPS test bot at /home/ubuntu/anime_bot (docker compose).
 #
@@ -48,6 +53,7 @@ on:
   workflow_run:
     workflows: ["Docker Publish"]
     types: [completed]
+    branches: [main]
 
 concurrency:
   group: deploy-ovh-test
@@ -58,15 +64,14 @@ permissions:
 
 jobs:
   guard:
-    name: check trigger and feature flag
+    name: check trigger and target
     runs-on: ubuntu-latest
     outputs:
-      enabled: ${{ steps.flag.outputs.enabled }}
       deploy_sha: ${{ steps.flag.outputs.deploy_sha }}
       image_tag: ${{ steps.flag.outputs.image_tag }}
       sync_compose: ${{ steps.flag.outputs.sync_compose }}
     steps:
-      - name: Confirm trigger, target, and feature flag
+      - name: Confirm trigger and target
         id: flag
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -77,20 +82,17 @@ jobs:
           PUBLISH_EVENT: ${{ github.event.workflow_run.event }}
           PUBLISH_BRANCH: ${{ github.event.workflow_run.head_branch }}
           PUBLISH_SHA: ${{ github.event.workflow_run.head_sha }}
-          ENABLE_OVH_DEPLOY: ${{ vars.ENABLE_OVH_DEPLOY }}
         run: |
           set -euo pipefail
 
-          skip() {
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "$1"
-            exit 0
+          refuse() {
+            echo "::error::$1"
+            exit 1
           }
 
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             if [ "$CONFIRM_TARGET" != "ovh-test" ]; then
-              echo "Refusing deploy: confirm_target must be exactly ovh-test"
-              exit 1
+              refuse "Refusing deploy: confirm_target must be exactly ovh-test"
             fi
             deploy_sha="$DISPATCH_SHA"
             if [ "$DISPATCH_SYNC_COMPOSE" = "true" ]; then
@@ -100,21 +102,19 @@ jobs:
             fi
           elif [ "$EVENT_NAME" = "workflow_run" ]; then
             if [ "$PUBLISH_CONCLUSION" != "success" ]; then
-              skip "Docker Publish conclusion is ${PUBLISH_CONCLUSION}; skip OVH deploy."
+              refuse "Docker Publish conclusion is ${PUBLISH_CONCLUSION}; nothing was deployed to OVH."
             fi
             if [ "$PUBLISH_EVENT" != "push" ] || [ "$PUBLISH_BRANCH" != "main" ]; then
-              skip "Docker Publish was not a push to main; skip OVH deploy."
+              refuse "Docker Publish was not a push to main; nothing was deployed to OVH."
             fi
             deploy_sha="$PUBLISH_SHA"
             sync_compose=true
           else
-            echo "Refusing deploy: unsupported event ${EVENT_NAME}"
-            exit 1
+            refuse "Refusing deploy: unsupported event ${EVENT_NAME}"
           fi
 
           if ! [[ "$deploy_sha" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "Refusing deploy: deploy SHA is not a full git commit id"
-            exit 1
+            refuse "Refusing deploy: deploy SHA is not a full git commit id"
           fi
 
           image_tag="${deploy_sha:0:7}"
@@ -123,18 +123,9 @@ jobs:
           echo "sync_compose=${sync_compose}" >> "$GITHUB_OUTPUT"
           echo "Deploy SHA ${deploy_sha} (image tag ${image_tag})."
 
-          if [ "$ENABLE_OVH_DEPLOY" = "true" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "ENABLE_OVH_DEPLOY is not true; deploy job will be skipped."
-            echo "Set repository variable ENABLE_OVH_DEPLOY=true after secrets and Environment ovh-test are ready."
-          fi
-
   deploy:
     name: pull published image and restart compose
     needs: guard
-    if: ${{ needs.guard.outputs.enabled == 'true' }}
     runs-on: ubuntu-latest
     environment: ovh-test
     permissions:
@@ -147,6 +138,24 @@ jobs:
       IMAGE_TAG: ${{ needs.guard.outputs.image_tag }}
 
     steps:
+      - name: Require SSH deploy secrets
+        env:
+          SSH_HOST: ${{ secrets.OVH_SSH_HOST }}
+          SSH_USER: ${{ secrets.OVH_SSH_USER }}
+          SSH_KEY: ${{ secrets.OVH_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          missing=""
+          [ -n "$SSH_HOST" ] || missing="$missing OVH_SSH_HOST"
+          [ -n "$SSH_USER" ] || missing="$missing OVH_SSH_USER"
+          [ -n "$SSH_KEY" ] || missing="$missing OVH_SSH_KEY"
+          [ -n "$KNOWN_HOSTS" ] || missing="$missing OVH_SSH_KNOWN_HOSTS"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing secrets (Environment ovh-test or repository):${missing}"
+            exit 1
+          fi
+
       - name: Checkout deployed SHA
         uses: actions/checkout@v4
         with:
