@@ -137,7 +137,7 @@ async def stats_command(
         return
     if not allowed:
         return
-    text = await stats.render()
+    text = await stats.render(language=_stats_language(message))
     await message.reply(text, disable_web_page_preview=True)
 
 

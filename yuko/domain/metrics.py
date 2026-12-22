@@ -48,12 +48,19 @@ HOURLY_RETENTION_DAYS: Final = 14
 SAMPLE_SAFETY_MAX_ROWS: Final = 20_000
 DEFAULT_STATS_HOURS: Final = 6
 
-# Display groups for operator /stats (order matters).
+# Display groups for operator /stats (order matters). Titles are i18n keys.
+STATS_GROUP_HANDLERS: Final = "handlers"
+STATS_GROUP_LLM: Final = "llm"
+STATS_GROUP_TOOLS: Final = "tools"
+STATS_GROUP_CATALOG: Final = "catalog"
+STATS_GROUP_HTTP: Final = "http"
+STATS_GROUP_OTHER: Final = "other"
+
 STATS_GROUPS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
-    ("Handlers", (MetricName.HANDLER_TURN,)),
-    ("LLM", (MetricName.LLM_VIBE, MetricName.LLM_INTENT, MetricName.LLM_REPLY)),
+    (STATS_GROUP_HANDLERS, (MetricName.HANDLER_TURN,)),
+    (STATS_GROUP_LLM, (MetricName.LLM_VIBE, MetricName.LLM_INTENT, MetricName.LLM_REPLY)),
     (
-        "External tools",
+        STATS_GROUP_TOOLS,
         (
             MetricName.TOOL_ANIME,
             MetricName.TOOL_STEAM,
@@ -64,11 +71,11 @@ STATS_GROUPS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
         ),
     ),
     (
-        "Catalog browse",
+        STATS_GROUP_CATALOG,
         (MetricName.CATALOG_BROWSE_MENU, MetricName.CATALOG_BROWSE_CARD),
     ),
     (
-        "Outbound HTTP",
+        STATS_GROUP_HTTP,
         (
             MetricName.API_JIKAN,
             MetricName.API_ANILIST,
@@ -87,6 +94,7 @@ STATS_GROUPS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     ),
 )
 
+# Short fallback labels when a metric has no i18n row.
 STATS_LABELS: Final[dict[str, str]] = {
     MetricName.HANDLER_TURN: "turn",
     MetricName.LLM_VIBE: "vibe",
@@ -133,6 +141,15 @@ class MetricAggregate:
     max_ms: float | None
     avg_ms: float | None = None
     min_ms: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class StatsSnapshot:
+    """Read-only window for /stats rendering. Collection fills this; layout does not."""
+
+    hours: int
+    aggregates: tuple[MetricAggregate, ...]
+    dropped: int = 0
 
 
 @dataclass(frozen=True, slots=True)

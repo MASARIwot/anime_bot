@@ -64,8 +64,9 @@ class _Stats:
     def allowed(self, *, user_id: int, chat_id: int) -> bool:
         return self._gate.allowed(user_id=user_id, chat_id=chat_id)
 
-    async def render(self) -> str:
+    async def render(self, *, language: str = "uk") -> str:
         self.rendered += 1
+        self.language = language
         return "<b>Yuko /stats</b>"
 
 

@@ -190,11 +190,12 @@ async def test_retention_ttl_and_stats_render(sessions, settings: ConfigLoader) 
 
     text = await stats.render(hours=24)
     assert "Yuko /stats" in text
-    assert "Handlers" in text
-    assert "turn:" in text
-    assert "Catalog browse" in text
-    assert "menu:" in text
-    assert "Retention:" in text
+    assert "Обробники" in text
+    assert "хід" in text
+    assert "Каталог" in text
+    assert "меню" in text
+    assert "<pre>" in text
+    assert "Зберігання" in text
     assert str(HOURLY_RETENTION_DAYS) in text
 
     # Ancient raw without rollup age path still gets safety TTL wipe.
@@ -225,3 +226,4 @@ async def test_stats_default_window_is_six_hours(settings: ConfigLoader, session
     stats = StatsService(repo, settings)
     text = await stats.render()
     assert f"останні {DEFAULT_STATS_HOURS} год" in text
+    assert "Window: last" not in text
