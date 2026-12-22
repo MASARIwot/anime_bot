@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from aiogram import Bot, Router
@@ -21,6 +22,15 @@ from yuko.telegram.presenters.keyboards import force_reply_for, markup_for
 from yuko.telegram.presenters.send import stored_message_id, try_ephemeral
 
 logger = logging.getLogger(__name__)
+
+
+async def _prefetch_catalog_images(images: ImageDiskCache, urls: tuple[str, ...]) -> None:
+    """Best-effort warm of adjacent catalog portraits after the current card lands."""
+    for url in urls:
+        try:
+            await images.fetch(url)
+        except Exception:
+            logger.info("Catalog image prefetch failed")
 
 
 def _ephemeral_message_id(message) -> int | None:
@@ -201,6 +211,11 @@ async def handle_callback(
                 ops=ops,
                 thread_id=thread_id_of(query.message) or None,
                 images=image_cache,
+            )
+        if image_cache is not None and outcome.prefetch_urls:
+            asyncio.create_task(
+                _prefetch_catalog_images(image_cache, outcome.prefetch_urls),
+                name="catalog-image-prefetch",
             )
         source_ephemeral = (
             query.message is not None and _ephemeral_message_id(query.message) is not None

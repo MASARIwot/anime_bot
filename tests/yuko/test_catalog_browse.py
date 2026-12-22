@@ -367,10 +367,13 @@ async def test_browse_next_and_menu_callbacks(sessions) -> None:
     assert picked.post is not None
     assert picked.edit is None
     assert picked.present.value == "replace"
+    # Warm Далі (and wrap-around prev) into ImageDiskCache after deliver.
+    assert picked.prefetch_urls == ("https://example.test/f.png",)
     next_btn = picked.post.rows[0][0]
     nxt = await callbacks.handle(next_btn.callback_data, actor_id=1, chat_id=-55)
     assert nxt.photo_url == "https://example.test/f.png"
     assert nxt.present.value == "replace"
+    assert nxt.prefetch_urls == ("https://example.test/a.png",)
     menu_btn = nxt.post.rows[0][1] if nxt.post else None
     assert menu_btn is not None
     menu = await callbacks.handle(menu_btn.callback_data, actor_id=1, chat_id=-55)
@@ -409,6 +412,30 @@ async def test_genshin_character_menu_has_photos(sessions) -> None:
         browse_set, index=0, language="uk", chat_id=-1, thread_id=0
     )
     assert card.photo_url and "furina" in card.photo_url
+    assert card.prefetch_urls == ("https://example.test/raiden.png",)
+
+
+@pytest.mark.asyncio
+async def test_adjacent_image_urls_skips_duplicates_and_singletons() -> None:
+    from yuko.domain.catalog_browse import CatalogCard
+    from yuko.services.catalog_browse import _adjacent_image_urls
+
+    alone = (CatalogCard(key="a", title="A", blurb="", image_url="https://x/a.png"),)
+    assert _adjacent_image_urls(alone, 0) == ()
+
+    same = (
+        CatalogCard(key="a", title="A", blurb="", image_url="https://x/same.png"),
+        CatalogCard(key="b", title="B", blurb="", image_url="https://x/same.png"),
+    )
+    assert _adjacent_image_urls(same, 0) == ()
+
+    trio = (
+        CatalogCard(key="a", title="A", blurb="", image_url="https://x/a.png"),
+        CatalogCard(key="b", title="B", blurb="", image_url="https://x/b.png"),
+        CatalogCard(key="c", title="C", blurb="", image_url=None),
+    )
+    assert _adjacent_image_urls(trio, 0) == ("https://x/b.png",)
+    assert _adjacent_image_urls(trio, 1) == ("https://x/a.png",)
 
 
 @pytest.mark.asyncio

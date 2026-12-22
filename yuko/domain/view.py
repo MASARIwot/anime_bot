@@ -108,3 +108,5 @@ class CallbackOutcome:
     notice_chat_id: int | None = None
     notice_text: str | None = None
     notice_thread_id: int = 0
+    # Warm disk cache for likely next media (e.g. catalog Далі) after deliver.
+    prefetch_urls: tuple[str, ...] = ()
