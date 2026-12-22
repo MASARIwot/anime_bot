@@ -448,3 +448,50 @@ async def test_persona_forbids_model_written_spreads(sessions) -> None:
     )
     assert "Never write out a tarot spread or invent drawn cards" in prompt
     assert "/taro" in prompt
+
+
+# Ordinary café chat that shares stems with tarot asks: schedules, maps,
+# potatoes, enemies, credit cards, pictures.
+NOT_TAROT = (
+    "Я витягнув картоплю з печі",
+    "ворожі юніти на карті вже біля бази",
+    "ворожі юніти на карті",
+    "Скинь розклад автобусів і карту маршруту",
+    "I was reading about credit cards",
+    "потягнув картинку з інету",
+    "розклад пар на завтра",
+    "глянь на карту, ми тут",
+    "витягни картку з гаманця",
+    "дай мені карту метро",
+    "кинь картинку",
+    "я тягну валізу",
+    "draw me a picture",
+    "deal with it",
+    "pull request is ready",
+)
+
+TAROT_ASKS = (
+    ("Юко розкидай таро", 3),
+    ("кинь таро", 3),
+    ("таро на сьогодні", 3),
+    ("Розклади карти таро", 3),
+    ("розкинь карти", 3),
+    ("витягни мені одну карту", 1),
+    ("draw a card", 1),
+    ("поворожи на таро", 3),
+    ("/taro", 3),
+)
+
+
+@pytest.mark.parametrize("text", NOT_TAROT)
+def test_non_tarot_chat_is_not_a_spread_and_keeps_the_gate_closed(text: str) -> None:
+    assert parse_tarot_spread_ask(text) is None
+    decision = decide(turn(text=text, chat_id=-1001393208724, chat_type="supergroup"))
+    assert decision.reason != "tarot"
+    assert decision.should_reply is False
+
+
+@pytest.mark.parametrize(("text", "count"), TAROT_ASKS)
+def test_tarot_asks_still_deal(text: str, count: int) -> None:
+    parsed = parse_tarot_spread_ask(text)
+    assert parsed is not None and parsed.count == count
