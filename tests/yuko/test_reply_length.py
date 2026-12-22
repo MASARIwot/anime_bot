@@ -1,0 +1,161 @@
+"""Short questions get short replies; a real request can still be fuller."""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.yuko.fakes import FakeIntent, FakeReply, FakeWeb
+from tests.yuko.helpers import build_turns, turn
+from yuko.domain.reply_length import ReplyLength, ReplyLengthPolicy
+from yuko.domain.turn import ReplyDraft
+from yuko.repositories.menu import PostgresMenuRepository
+from yuko.repositories.messages import PostgresMessageRepository
+from yuko.repositories.prompt_rules import PostgresPromptRuleRepository
+from yuko.repositories.users import PostgresUserRepository
+from yuko.services.persona import PersonaBuilder
+from yuko.services.stickers import StickerCatalog
+
+POLICY = ReplyLengthPolicy()
+
+LIVE_ASK = "Юко чого так"
+CONTROL_ASK = (
+    "Юко, розкажи детально що пропонують у цій новині про реєстр рахунків і які там ризики"
+)
+FORWARDED_NEWS = (
+    "[переслано] Уряд пропонує реєстр банківських рахунків фізичних осіб: "
+    "облік відкритих рахунків, залишки та рух коштів."
+)
+LIVE_LECTURE = (
+    "Пропонують загальнонаціональний реєстр банківських рахунків, щоб бачити, "
+    "хто який рахунок має. Це нібито наблизить Україну до стандартів SEPA. "
+    "Окремо лишаються питання захисту персональних даних і банківської таємниці. "
+    "Є сумніви, чи такий облік взагалі конституційний. "
+    "А в цьому чаті можна ще поговорити про аніме і Steam."
+)
+BRIEF_TAKE = "Бо хочуть реєстр рахунків — щоб бачити, хто чим володіє."
+FULLER_ANSWER = (
+    "У новині пропонують реєстр банківських рахунків фізичних осіб. "
+    "Там мають бути відкриті рахунки, залишки і рух коштів. "
+    "Ризик у тому, що банківська таємниця звужується, а витік такого реєстру "
+    "буде вже не дрібницею. Конституційність теж під питанням, бо це широкий "
+    "доступ держави до приватних фінансів."
+)
+
+
+def test_live_short_question_is_brief_and_control_stays_open() -> None:
+    assert POLICY.classify(LIVE_ASK) is ReplyLength.BRIEF
+    assert POLICY.classify("чого так") is ReplyLength.BRIEF
+    assert POLICY.classify("Юко, чому?") is ReplyLength.BRIEF
+    assert POLICY.classify("серйозно?") is ReplyLength.BRIEF
+    assert POLICY.classify(CONTROL_ASK) is ReplyLength.OPEN
+    assert POLICY.classify("Юко, що таке реєстр рахунків?") is ReplyLength.OPEN
+    assert POLICY.classify("Юко, погугли реєстр рахунків") is ReplyLength.OPEN
+    assert POLICY.classify("Юко, новини") is ReplyLength.OPEN
+
+
+def test_brief_fit_keeps_the_fact_and_drops_the_lecture() -> None:
+    fitted = POLICY.fit(LIVE_LECTURE, ask=LIVE_ASK, length=ReplyLength.BRIEF)
+    assert "реєстр" in fitted.lower()
+    assert "аніме" not in fitted.lower()
+    assert "steam" not in fitted.lower()
+    assert "конституц" not in fitted.lower()
+    assert fitted.count(".") + fitted.count("!") + fitted.count("?") <= 2
+    assert len(fitted) < len(LIVE_LECTURE)
+    kept = POLICY.fit(FULLER_ANSWER, ask=CONTROL_ASK, length=ReplyLength.OPEN)
+    assert kept == FULLER_ANSWER
+    already_short = POLICY.fit(BRIEF_TAKE, ask=LIVE_ASK, length=ReplyLength.BRIEF)
+    assert already_short == BRIEF_TAKE
+
+
+@pytest.mark.asyncio
+async def test_group_persona_asks_for_a_brief_take_on_a_short_question(sessions) -> None:
+    builder = PersonaBuilder(
+        PostgresPromptRuleRepository(sessions),
+        PostgresMenuRepository(sessions),
+        StickerCatalog.load(),
+    )
+    brief = await builder.build(
+        chat_type="supergroup",
+        language="uk",
+        vibe=None,
+        context="(none)",
+        reply_length=ReplyLength.BRIEF,
+    )
+    lowered = brief.lower()
+    assert "pg-17" in lowered
+    assert "brief take" in lowered
+    assert "do not lecture" in lowered
+    assert "topic switches" in lowered
+    fuller = await builder.build(
+        chat_type="supergroup",
+        language="uk",
+        vibe=None,
+        context="(none)",
+        reply_length=ReplyLength.OPEN,
+    )
+    assert "fuller answer is fine" in fuller.lower()
+    assert "brief take in one or two" not in fuller.lower()
+
+
+@pytest.mark.asyncio
+async def test_live_chogo_tak_after_news_gets_a_short_reply(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Oleksandr")
+    await users.upsert(user_id=8, first_name="News")
+    messages = PostgresMessageRepository(sessions)
+    await messages.add(
+        chat_id=-100,
+        thread_id=0,
+        user_id=8,
+        role="user",
+        content=FORWARDED_NEWS,
+        telegram_message_id=1,
+    )
+    web = FakeWeb()
+    reply = FakeReply(ReplyDraft(text=LIVE_LECTURE, language="uk"))
+    turns, fake, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="web_search", query="реєстр банківських рахунків"),
+        reply=reply,
+        web=web,
+    )
+    result = await turns.handle(turn(text=LIVE_ASK, display_name="Oleksandr"))
+    assert result.kind == "reply"
+    delivered = result.messages[0].text
+    assert "реєстр" in delivered.lower()
+    assert "аніме" not in delivered.lower()
+    assert "steam" not in delivered.lower()
+    assert "конституц" not in delivered.lower()
+    assert delivered.count(".") <= 2
+    assert len(delivered) < len(LIVE_LECTURE)
+    assert "brief take" in fake.last_system.lower()
+    assert "do not lecture" in fake.last_system.lower()
+    assert web.context_calls == []
+    assert "reply_length" in result.steps
+    stored = await messages.recent_in_thread(-100, 0)
+    assistant = [row.content for row in stored if row.role == "assistant"]
+    assert assistant == [delivered]
+
+
+@pytest.mark.asyncio
+async def test_real_request_still_gets_the_fuller_answer(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Oleksandr")
+    await users.upsert(user_id=8, first_name="News")
+    messages = PostgresMessageRepository(sessions)
+    await messages.add(
+        chat_id=-100,
+        thread_id=0,
+        user_id=8,
+        role="user",
+        content=FORWARDED_NEWS,
+        telegram_message_id=1,
+    )
+    reply = FakeReply(ReplyDraft(text=FULLER_ANSWER, language="uk"))
+    turns, fake, _intent, _vibe = await build_turns(sessions, reply=reply)
+    result = await turns.handle(turn(text=CONTROL_ASK, display_name="Oleksandr"))
+    assert result.kind == "reply"
+    assert result.messages[0].text == FULLER_ANSWER
+    assert "fuller answer is fine" in fake.last_system.lower()
+    assert "brief take in one or two" not in fake.last_system.lower()
+    assert "reply_length" not in result.steps
