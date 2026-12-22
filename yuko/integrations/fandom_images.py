@@ -15,6 +15,8 @@ from urllib.parse import quote
 
 import aiohttp
 
+from yuko.integrations.http_session import request_timeout_kwargs, session_scope
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_FANDOM_API = "https://warhammer40k.fandom.com/api.php"
@@ -46,9 +48,11 @@ class FandomPageImageClient:
         api_url: str = DEFAULT_FANDOM_API,
         timeout: aiohttp.ClientTimeout | None = None,
         title_map: dict[str, str] | None = None,
+        session: aiohttp.ClientSession | None = None,
     ) -> None:
         self._api = (api_url or DEFAULT_FANDOM_API).rstrip("/")
         self._timeout = timeout or _REQUEST_TIMEOUT
+        self._session = session
         self._titles = title_map or dict(WARHAMMER40K_PAGE_TITLES)
         self._cache: dict[str, str | None] = {}
 
@@ -86,11 +90,17 @@ class FandomPageImageClient:
         query = "&".join(f"{key}={quote(str(value))}" for key, value in params.items())
         endpoint = f"{self._api}?{query}"
         try:
-            async with aiohttp.ClientSession(
+            async with session_scope(
+                self._session,
                 timeout=self._timeout,
                 headers=_HEADERS,
+                session_cls=aiohttp.ClientSession,
             ) as session:
-                async with session.get(endpoint) as response:
+                async with session.get(
+                    endpoint,
+                    headers=_HEADERS,
+                    **request_timeout_kwargs(self._session, self._timeout),
+                ) as response:
                     if response.status != 200:
                         logger.info("Fandom pageimages status %s", response.status)
                         return None
