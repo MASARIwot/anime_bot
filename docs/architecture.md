@@ -2,6 +2,8 @@
 
 Living map for humans and coding agents. Prefer this file over older planning notes when they disagree with the tree. Update it when a boundary or composition-root wire changes — not when every leaf file moves.
 
+What Yuko can do today (commands, menus, lookups, moderation, memory, café, tarot menu) is listed in [`capabilities.md`](capabilities.md). Update that file in the same change that alters user-visible behavior.
+
 ## Product intent
 
 - **Yuko** is a multi-chat anime café Telegram bot (Ukrainian + English).
@@ -275,3 +277,5 @@ Known themes agents should not re-discover blindly:
 ## Keeping this doc alive
 
 When you change a **boundary** (new layer dependency, new injected collaborator in `app.build_runtime`, new browse/metrics module), update the matching section here in the same PR. Do not dump file inventories; name the module and what it owns.
+
+When you change **behavior** a person can ask, tap, or receive (command, menu, lookup, moderation, memory, café gesture, or similar), update [`capabilities.md`](capabilities.md) in the same PR.

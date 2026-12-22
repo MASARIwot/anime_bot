@@ -1,0 +1,113 @@
+# Yuko capabilities (code on `main`)
+
+Living list of what Yuko can do today. Prefer this file over `/help` when they disagree. Module boundaries live in [`architecture.md`](architecture.md). Update this file in the same change that adds, removes, or changes user-visible behavior.
+
+`/docs` publishes [`architecture.md`](architecture.md) to Telegraph. This file is the capabilities list in git.
+
+## Who she is
+
+Yuko is a multi-chat anime café Telegram bot. She speaks Ukrainian and English. Live traffic is mostly Ukrainian; slash commands in groups default to Ukrainian unless the user saved English.
+
+She answers every private message. In groups she answers when someone names her, @mentions her, replies to her, asks a directed café question (recommend a drink, search, news, poll, named catalog menu), or clearly flirts with her. Ordinary unnamed chatter stays quiet.
+
+Group tone is short café chat, PG-17. Private chats can be freer when the user steers that way. She may attach a sticker when the mood fits.
+
+## Talk and media
+
+- Casual chat about the café, anime, games, and the room.
+- Photos, short videos, and animations. She can look at the picture or a few video frames.
+- A hello or a thanks gets a quiet reaction (🤗 / 🙏).
+- An ordinary new member gets a short Ukrainian café hello.
+- She does not chat with other bots.
+
+## Café menu
+
+`/menu` opens the café board: coffee, tea, cold drinks, extras, and mood picks. She can recommend a drink in conversation and pair some anime titles with a drink.
+
+`ADMIN_IDS` can add, remove, and reprice items with `/menu_add`, `/menu_remove`, `/menu_price`, and `/menu_show_admin`.
+
+## Catalog menus
+
+A named set opens a pick grid, then a photo (when the catalog has one) and a short blurb, with **Далі** / **Меню**. In groups this works without her name.
+
+Live sets today:
+
+- Primarchs — «меню примархів» / Primarch menu
+- Genshin characters — «меню genshin» / «меню персонажів геншин»
+- Tarot Major Arcana — «Зроби меню карток таро» / «меню таро». Opens a card pick grid from the in-process Rider–Waite deck.
+
+## Lookups
+
+Ask in plain language. A photo or poster ask attaches catalog or anime art when a hit exists. A miss stays an honest miss.
+
+- **Anime** — title facts, currently airing via `/news`, posters (Jikan, AniList fallback).
+- **Genshin Impact** — characters and art from Project Amber. Ukrainian names such as Фуріна resolve.
+- **Honkai: Star Rail** — playable roster and art from Project Yatta.
+- **Warhammer 40k** — datasheets from Wahapedia. Ordinary single-unit photo asks stay honest: those pages have no unit portraits. Primarch portraits come from the Primarch menu.
+- **Steam games** — store name, public price, platforms, short description, header image. Ukrainian titles such as Відьмак 3 resolve.
+- **Unclear names** — «розкажи про X» tries franchise catalog, then Steam, then anime, then the web.
+- **Web search** — `/search`, «погугли», and current-info asks. The reply stays on the returned sources.
+
+## News
+
+- `/news` — anime currently airing, pick a title for more.
+- Steam news — «новини Steam», «що нового в іграх», or news for a named Steam game. Official headlines only.
+
+## Polls and button menus
+
+«зроби опитування» drafts a question and 2–6 options, then **Надіслати** / **Виправити** / **Скасувати**. «меню з кнопочками» uses the same draft. Named catalog menus stay on catalog browse. The native poll goes out after confirm, unless the ask already gave the exact question and options.
+
+## Memory, settings, privacy
+
+Facts are chat-scoped. She asks to confirm a new fact in the direct chat.
+
+- `/memory` — facts remembered in this chat
+- `/settings` — reading, language, delete stored data
+- `/privacy` — what she stores
+- `/language uk` or `/language en` — reply language when the message is unclear
+- `/dontreadme` / `/readmeplease` — stop or resume reading that person's messages
+
+`/memory`, `/settings`, and `/tasks` are personal. In a group they stay private to that person (or point to the direct chat).
+
+She also keeps chat-scoped summaries of important talks, including an open group talk that involves her, and uses those later.
+
+## Watch tasks
+
+Ask her to watch, follow, or periodically check a subject. She clarifies an unclear name, then weekly or monthly. `/tasks` lists the person's watches with pause, resume, and cancel.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/start` | Intro |
+| `/help` | Short command list |
+| `/menu` | Café menu |
+| `/news` | Anime currently airing |
+| `/search <query>` | Web search with sources |
+| `/idea <text>` | Feedback to the café team |
+| `/privacy` | What she stores |
+| `/language uk` / `/language en` | Saved reply language |
+| `/dontreadme` / `/readmeplease` | Reading opt-out / opt-in |
+| `/memory` | Facts in this chat |
+| `/settings` | Reading, language, delete data |
+| `/tasks` | Watch tasks |
+| `/report` | Report a message (reply) |
+| `/moderate` | Send a member's message to Support (reply) |
+| `/docs` | Architecture page on Telegraph (any chat) |
+| `/stats` | Operator metrics. `ADMIN_IDS` in `MAINTENANCE_CHAT_ID` only |
+| `/menu_add` `/menu_remove` `/menu_price` `/menu_show_admin` | Café menu edits. `ADMIN_IDS` only |
+
+## Moderation and staff
+
+Public auto-moderation stays rare: spam, abuse, and bots.
+
+- Hard blocklist hit → one short café nudge, 30-minute cooldown per user.
+- `/report` (reply) → Support case: dismiss, warn, add keyword, delete.
+- `/moderate` (reply to a member) → Support **Block** / **No**, plus **Delete** when rights allow.
+- Flood in a group → automatic Support alert with **Block** / **No**.
+- Ordinary café chat does not auto-forward to Support.
+- Membership and bot joins go to the alarm chat.
+
+## Keeping this doc alive
+
+When a change alters what a person can ask, tap, or receive, update the matching section here in the same PR. List live behavior on `main`. Keep the file short.
