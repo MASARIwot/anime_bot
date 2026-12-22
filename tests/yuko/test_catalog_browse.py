@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.yuko.fakes import FakeGenshinCatalog, FakeIntent, FakeReply, FakeSensitivity
 from tests.yuko.helpers import build_turns, turn
 from yuko.domain.catalog_browse import (
     CatalogBrowseAsk,
@@ -11,6 +12,8 @@ from yuko.domain.catalog_browse import (
     parse_catalog_browse_ask,
 )
 from yuko.domain.franchise import CatalogEntry
+from yuko.domain.turn import ReplyDraft
+from yuko.integrations.franchise import CatalogRegistry
 from yuko.integrations.fandom_images import FandomPageImageClient
 from yuko.integrations.gallery40k import Gallery40kImageClient
 from yuko.integrations.warhammer40k import (
@@ -26,7 +29,6 @@ from yuko.services.memory import MemoryService
 from yuko.services.privacy import PrivacyService
 from yuko.repositories.users import PostgresUserRepository
 from yuko.repositories.facts import PostgresFactRepository
-from tests.yuko.fakes import FakeSensitivity
 
 
 _DATASHEETS = """id|name|faction_id|source_id|legend|role|loadout|transport|virtual|is_support|leader_head|leader_footer|damaged_w|damaged_description|link|
@@ -453,7 +455,7 @@ async def test_turn_routes_primarch_menu_without_llm_reply(sessions) -> None:
         primarch_images=_FakeImages({}),  # type: ignore[arg-type]
         translator=_UaTranslator(),  # type: ignore[arg-type]
     )
-    turns, reply, intent, _vibe = await build_turns(sessions)
+    turns, reply, intent, vibe = await build_turns(sessions)
     turns._catalog_browse = browse
     intent.intent = "game_search"
     intent.query = "примархів"
@@ -468,6 +470,10 @@ async def test_turn_routes_primarch_menu_without_llm_reply(sessions) -> None:
     assert "Monster Epic Hero" not in result.messages[0].text
     assert "Emperor's Sword" not in result.messages[0].text
     assert reply.calls == 0
+    assert intent.calls == 0
+    assert vibe.calls == 0
+    assert "catalog_browse" in result.steps
+    assert "recall" not in result.steps
 
 
 @pytest.mark.asyncio
@@ -484,7 +490,7 @@ async def test_turn_routes_genshin_same_as_menu_without_llm_reply(sessions) -> N
         primarch_images=_FakeImages({}),  # type: ignore[arg-type]
         translator=_UaTranslator(),  # type: ignore[arg-type]
     )
-    turns, reply, intent, _vibe = await build_turns(sessions)
+    turns, reply, intent, vibe = await build_turns(sessions)
     turns._catalog_browse = browse
     intent.intent = "game_search"
     intent.query = "genshin"
@@ -499,6 +505,8 @@ async def test_turn_routes_genshin_same_as_menu_without_llm_reply(sessions) -> N
     assert "Genshin" in result.messages[0].text
     assert "Обери ім" in result.messages[0].text
     assert reply.calls == 0
+    assert intent.calls == 0
+    assert vibe.calls == 0
 
     unnamed = await turns.handle(
         turn(
@@ -513,6 +521,11 @@ async def test_turn_routes_genshin_same_as_menu_without_llm_reply(sessions) -> N
     assert unnamed.screen is not None
     assert "Genshin" in unnamed.messages[0].text
     assert reply.calls == 0
+    assert intent.calls == 0
+    assert vibe.calls == 0
+    assert "recall" not in unnamed.steps
+    assert "classify_vibe" not in unnamed.steps
+    assert "route_intent" not in unnamed.steps
     # Pick → photo card with Далі/Меню, still no freeform LLM list.
     browse_set = await browse.load_set("genshin:characters", language="uk")
     assert browse_set is not None
@@ -523,6 +536,103 @@ async def test_turn_routes_genshin_same_as_menu_without_llm_reply(sessions) -> N
     labels = [button.text for row in (card.post.rows if card.post else ()) for button in row]
     assert "Далі" in labels
     assert "Меню" in labels
+
+
+@pytest.mark.asyncio
+async def test_named_catalog_menu_opens_without_model_calls(sessions) -> None:
+    genshin = _FakeGenshin(
+        [
+            _genshin_entry("Furina", "10000089", image="https://example.test/furina.png"),
+            _genshin_entry("Raiden", "10000052", image="https://example.test/raiden.png"),
+        ]
+    )
+    browse = CatalogBrowseService(
+        PostgresPendingActionRepository(sessions),
+        genshin=genshin,
+        primarch_images=_FakeImages({}),  # type: ignore[arg-type]
+        translator=_UaTranslator(),  # type: ignore[arg-type]
+    )
+    turns, reply, intent, vibe = await build_turns(sessions)
+    turns._catalog_browse = browse
+    result = await turns.handle(
+        turn(
+            chat_id=-5530821534,
+            chat_type="group",
+            text="Меню для геншин",
+            language_code="uk",
+        )
+    )
+    assert result.kind == "reply"
+    assert result.screen is not None
+    assert "Genshin" in result.messages[0].text
+    assert "Обери ім" in result.messages[0].text
+    assert reply.calls == 0
+    assert intent.calls == 0
+    assert vibe.calls == 0
+    assert "catalog_browse" in result.steps
+    assert "recall" not in result.steps
+    assert "classify_vibe" not in result.steps
+    assert "route_intent" not in result.steps
+    assert "respond" not in result.steps
+
+
+@pytest.mark.asyncio
+async def test_normal_chat_ask_still_uses_the_model(sessions) -> None:
+    turns, reply, intent, vibe = await build_turns(sessions)
+    result = await turns.handle(turn(text="Юко, привіт", language_code="uk"))
+    assert result.kind == "reply"
+    assert reply.calls == 1
+    assert intent.calls == 1
+    assert vibe.calls == 1
+    assert "recall" in result.steps
+    assert "classify_vibe" in result.steps
+    assert "route_intent" in result.steps
+    assert "respond" in result.steps
+
+
+@pytest.mark.asyncio
+async def test_catalog_browse_empty_set_stays_honest(sessions) -> None:
+    browse = CatalogBrowseService(
+        PostgresPendingActionRepository(sessions),
+        genshin=_FakeGenshin([]),
+        primarch_images=_FakeImages({}),  # type: ignore[arg-type]
+        translator=_UaTranslator(),  # type: ignore[arg-type]
+    )
+    turns, reply, intent, vibe = await build_turns(sessions)
+    turns._catalog_browse = browse
+    result = await turns.handle(
+        turn(
+            chat_id=-5530821534,
+            chat_type="group",
+            text="Меню для геншин",
+            language_code="uk",
+        )
+    )
+    assert result.kind == "reply"
+    assert result.messages[0].text == "Не зібрала набір для меню зараз. Спробуй пізніше."
+    assert result.screen is not None
+    assert reply.calls == 0
+    assert intent.calls == 0
+    assert vibe.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_named_catalog_character_miss_stays_honest(sessions) -> None:
+    catalog = FakeGenshinCatalog(miss=True)
+    turns, reply, intent, vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="game_search", query="Nobody"),
+        reply=FakeReply(ReplyDraft(text="Не знайшла.", language="uk")),
+        catalogs=CatalogRegistry((catalog,)),
+    )
+    result = await turns.handle(
+        turn(chat_type="private", chat_id=7, text="Yuko genshin who is Nobody?")
+    )
+    assert result.kind == "reply"
+    assert "returned nothing" in reply.last_user_text
+    assert reply.calls == 1
+    assert intent.calls == 1
+    assert vibe.calls == 1
 
 
 @pytest.mark.asyncio
