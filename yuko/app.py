@@ -25,12 +25,14 @@ from yuko.integrations.anime import AnimeLookup, FallbackAnimeLookup, JikanClien
 from yuko.integrations.franchise import CatalogRegistry
 from yuko.integrations.gallery40k import Gallery40kImageClient
 from yuko.integrations.genshin import GenshinCatalogClient
+from yuko.integrations.http_metrics import OutboundHttpSession
 from yuko.integrations.http_session import create_outbound_session
 from yuko.integrations.image_disk_cache import ImageDiskCache
 from yuko.integrations.models import ModelClient
 from yuko.integrations.starrail import StarRailCatalogClient
 from yuko.integrations.steam import SteamStoreClient
 from yuko.integrations.steam_news import SteamNewsClient
+from yuko.integrations.telegraph import TelegraphClient
 from yuko.integrations.warhammer40k import Warhammer40kCatalogClient
 from yuko.integrations.web_search import DuckDuckGoSearch
 from yuko.telegram.command_scopes import register_command_scopes
@@ -118,7 +120,7 @@ class RewriteRuntime:
     stats: StatsService
     docs: DocsPublishService
     image_cache: ImageDiskCache
-    http_session: aiohttp.ClientSession
+    http_session: aiohttp.ClientSession | OutboundHttpSession
 
 
 class _Embedder:
@@ -151,8 +153,13 @@ async def build_runtime(
     await seed_menu_if_empty(menu)
 
     stickers = StickerCatalog.load(config.sticker_catalog_override)
+    metrics_repo = PostgresMetricsRepository(sessions)
+    metrics_recorder = MetricsRecorder(metrics_repo)
+    metrics_retention = MetricsRetentionService(metrics_repo)
+    stats = StatsService(metrics_repo, config, recorder=metrics_recorder)
     # One keep-alive ClientSession for outbound catalog/poster HTTP (closed in main).
-    http_session = create_outbound_session()
+    # The session records each call into the metrics queue (fire-and-forget).
+    http_session = create_outbound_session(metrics=metrics_recorder)
     anime = FallbackAnimeLookup(
         (
             JikanClient(session=http_session),
@@ -205,11 +212,10 @@ async def build_runtime(
         pending, steam_news_tool, messages_repo, gaps=gap_notes
     )
     translator = PydanticTranslateAgent(models)
-    metrics_repo = PostgresMetricsRepository(sessions)
-    metrics_recorder = MetricsRecorder(metrics_repo)
-    metrics_retention = MetricsRetentionService(metrics_repo)
-    stats = StatsService(metrics_repo, config, recorder=metrics_recorder)
-    docs = DocsPublishService(config)
+    docs = DocsPublishService(
+        config,
+        TelegraphClient(api_base=config.telegraph_api_base, session=http_session),
+    )
     # Size-capped disk cache for catalog/poster bytes (Telegram file_id is primary).
     image_cache = ImageDiskCache(Path("data/image_cache"), session=http_session)
     catalog_browse = CatalogBrowseService(

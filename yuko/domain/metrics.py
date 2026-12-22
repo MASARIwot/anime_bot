@@ -25,6 +25,19 @@ class MetricName:
     TOOL_ENTITY_LOOKUP: Final = "tool.entity_lookup"
     CATALOG_BROWSE_MENU: Final = "catalog_browse.menu"
     CATALOG_BROWSE_CARD: Final = "catalog_browse.card"
+    API_JIKAN: Final = "api.jikan"
+    API_ANILIST: Final = "api.anilist"
+    API_STEAM: Final = "api.steam"
+    API_STEAM_NEWS: Final = "api.steam_news"
+    API_DDG: Final = "api.ddg"
+    API_GALLERY40K: Final = "api.gallery40k"
+    API_FANDOM: Final = "api.fandom"
+    API_TELEGRAPH: Final = "api.telegraph"
+    API_GENSHIN: Final = "api.genshin"
+    API_STARRAIL: Final = "api.starrail"
+    API_WARHAMMER: Final = "api.warhammer"
+    API_IMAGE: Final = "api.image"
+    API_OTHER: Final = "api.other"
 
 
 # Age TTL + downsample (primary). Max raw rows is emergency backpressure only.
@@ -54,6 +67,24 @@ STATS_GROUPS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
         "Catalog browse",
         (MetricName.CATALOG_BROWSE_MENU, MetricName.CATALOG_BROWSE_CARD),
     ),
+    (
+        "Outbound HTTP",
+        (
+            MetricName.API_JIKAN,
+            MetricName.API_ANILIST,
+            MetricName.API_STEAM,
+            MetricName.API_STEAM_NEWS,
+            MetricName.API_DDG,
+            MetricName.API_GALLERY40K,
+            MetricName.API_FANDOM,
+            MetricName.API_TELEGRAPH,
+            MetricName.API_GENSHIN,
+            MetricName.API_STARRAIL,
+            MetricName.API_WARHAMMER,
+            MetricName.API_IMAGE,
+            MetricName.API_OTHER,
+        ),
+    ),
 )
 
 STATS_LABELS: Final[dict[str, str]] = {
@@ -69,6 +100,19 @@ STATS_LABELS: Final[dict[str, str]] = {
     MetricName.TOOL_ENTITY_LOOKUP: "entity_lookup",
     MetricName.CATALOG_BROWSE_MENU: "menu",
     MetricName.CATALOG_BROWSE_CARD: "card",
+    MetricName.API_JIKAN: "jikan",
+    MetricName.API_ANILIST: "anilist",
+    MetricName.API_STEAM: "steam",
+    MetricName.API_STEAM_NEWS: "steam_news",
+    MetricName.API_DDG: "ddg",
+    MetricName.API_GALLERY40K: "gallery40k",
+    MetricName.API_FANDOM: "fandom",
+    MetricName.API_TELEGRAPH: "telegraph",
+    MetricName.API_GENSHIN: "genshin",
+    MetricName.API_STARRAIL: "starrail",
+    MetricName.API_WARHAMMER: "warhammer",
+    MetricName.API_IMAGE: "image",
+    MetricName.API_OTHER: "other",
 }
 
 

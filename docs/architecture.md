@@ -98,7 +98,7 @@ flowchart LR
 
 `build_runtime` is the only place that should `new` shared process-local collaborators (browse cache, browse busy lock, metrics recorder, catalog clients, outbound HTTP session, …) and pass them in. Handlers read collaborators from the dispatcher; they do not construct them.
 
-**Outbound HTTP:** `integrations/http_session.create_outbound_session` builds one keep-alive `aiohttp.ClientSession` (bounded connector + DNS cache). It is injected into Jikan, AniList, franchise catalogs, Steam store/news, DuckDuckGo, Gallery40k (Primarch portraits), Fandom pageimages helper, and `ImageDiskCache`, then closed in `yuko.main.close_runtime`. Clients still accept `session=None` for tests (ephemeral session per call).
+**Outbound HTTP:** `integrations/http_session.create_outbound_session` builds one keep-alive `aiohttp.ClientSession` (bounded connector + DNS cache). It is injected into Jikan, AniList, franchise catalogs, Steam store/news, DuckDuckGo, Gallery40k (Primarch portraits), Fandom pageimages helper, Telegraph, and `ImageDiskCache`, then closed in `yuko.main.close_runtime`. Clients still accept `session=None` for tests (ephemeral session per call). When a `MetricsRecorder` is passed in, `OutboundHttpSession` wraps that session and records each `get` / `post` / `head` (counts, latency including body read, HTTP ≥400 and transport errors) without awaiting Postgres.
 
 Bot session middlewares (registered in `yuko.main` after runtime exists): **`RetryAfterMiddleware`** (inner) sleeps on Telegram 429 `retry_after` with a retry cap; **`DepartureMiddleware`** (outer) notes send failures that look like the bot left a chat — it does not treat flood-control `TelegramRetryAfter` as departure.
 
@@ -150,8 +150,9 @@ Support `/stats` (no Prometheus). Hot-path timing writes samples; the scheduler 
 | `services/metrics/timing.py` | `span` / `timed` (talks to `SampleSink` only) |
 | `services/metrics/retention.py` | Age TTL + minute/hour downsample |
 | `services/metrics/stats.py` | Support gate + aggregate render |
+| `integrations/http_metrics.py` | Classify outbound URLs; meter the shared session |
 
-Wired in the composition root: `MetricsRecorder`, `MetricsRetentionService`, `StatsService`. Catalog browse records `catalog_browse.menu` / `catalog_browse.card` through the injected recorder.
+Wired in the composition root: `MetricsRecorder`, `MetricsRetentionService`, `StatsService`. Catalog browse records `catalog_browse.menu` / `catalog_browse.card` through the injected recorder. The shared outbound session records `api.*` samples (Jikan, AniList, Steam, DuckDuckGo, Gallery40k, Fandom, Telegraph, franchise catalogs, image fetches) through the same recorder.
 
 ## Docs publish (Support `/docs`)
 
@@ -161,7 +162,7 @@ Wired in the composition root: `MetricsRecorder`, `MetricsRetentionService`, `St
 | `services/docs_markdown.py` | Repo Markdown → Telegraph Node arrays |
 | `services/docs_publish.py` | Support gate + disk read + edit-or-create |
 
-Wired in the composition root as `DocsPublishService`. Always re-reads the catalog file from disk so deploys that change `docs/architecture.md` show up on the next `/docs`. The Docker image must include `docs/` (see Dockerfile); Compose only bind-mounts `./data`, so host `docs/` is not visible otherwise.
+Wired in the composition root as `DocsPublishService`, with `TelegraphClient` on the shared outbound HTTP session. Always re-reads the catalog file from disk so deploys that change `docs/architecture.md` show up on the next `/docs`. The Docker image must include `docs/` (see Dockerfile); Compose only bind-mounts `./data`, so host `docs/` is not visible otherwise.
 
 ## Config surface (rewrite)
 
@@ -200,7 +201,7 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 
 - `/stats` is Support-only: `ADMIN_IDS` inside `MODERATION_CHAT_ID`. Module map: [Metrics package](#metrics-package).
 - Retention: raw → **minute** (~90s), minutes keep **48h** → **hourly**, hourly keep **14 days**. A raw-row cap is only an emergency backstop.
-- Display: last 24h handlers / LLM / external tools / catalog browse (`n`, `p50`, `p95`, `max`, optional `err`).
+- Display: last 6h handlers / LLM / external tools / catalog browse / outbound HTTP (`n`, `p50`, `p95`, `max`, optional `err`).
 
 ## Operator `/docs` (Support)
 

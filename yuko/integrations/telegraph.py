@@ -8,6 +8,8 @@ from typing import Any, Protocol
 
 import aiohttp
 
+from yuko.integrations.http_session import request_timeout_kwargs, session_scope
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_TELEGRAPH_API = "https://api.telegra.ph"
@@ -76,9 +78,11 @@ class TelegraphClient:
         *,
         api_base: str = DEFAULT_TELEGRAPH_API,
         timeout: aiohttp.ClientTimeout | None = None,
+        session: aiohttp.ClientSession | None = None,
     ) -> None:
         self._api_base = (api_base or DEFAULT_TELEGRAPH_API).rstrip("/")
         self._timeout = timeout or _REQUEST_TIMEOUT
+        self._session = session
 
     async def create_account(
         self,
@@ -148,13 +152,20 @@ class TelegraphClient:
 
     async def _post(self, method: str, payload: dict[str, Any]) -> dict[str, Any]:
         url = f"{self._api_base}/{method}"
+        headers = {"User-Agent": _USER_AGENT}
         try:
-            async with aiohttp.ClientSession(
+            async with session_scope(
+                self._session,
                 timeout=self._timeout,
-                headers={"User-Agent": _USER_AGENT},
-                skip_auto_headers=["Accept-Encoding"],
+                headers=headers,
+                session_cls=aiohttp.ClientSession,
             ) as session:
-                async with session.post(url, json=payload) as response:
+                async with session.post(
+                    url,
+                    json=payload,
+                    headers=headers,
+                    **request_timeout_kwargs(self._session, self._timeout),
+                ) as response:
                     try:
                         data = await response.json(content_type=None)
                     except Exception as exc:

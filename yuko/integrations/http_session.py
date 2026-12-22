@@ -2,9 +2,10 @@
 
 Creating a ``ClientSession`` per request pays a fresh TCP+TLS handshake and
 empties the DNS / keep-alive pools. One shared session (wired at the composition
-root) reuses connections across Jikan, AniList, franchise catalogs, and the
-image disk cache. Callers still pass per-request timeouts and headers on
-``get`` / ``post``.
+root) reuses connections across Jikan, AniList, franchise catalogs, Steam,
+DuckDuckGo, Telegraph, and the image disk cache. Callers still pass per-request
+timeouts and headers on ``get`` / ``post``. Optional metrics on the session
+record each outbound call without blocking.
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ from collections.abc import AsyncIterator, Mapping
 from typing import Any
 
 import aiohttp
+
+from yuko.integrations.http_metrics import OutboundHttpSession, OutboundSampleSink
 
 # Bounded pool: café bursts fan out to a few hosts, not hundreds of sockets.
 _DEFAULT_LIMIT = 64
@@ -28,8 +31,13 @@ def create_outbound_session(
     timeout: aiohttp.ClientTimeout | None = None,
     limit: int = _DEFAULT_LIMIT,
     limit_per_host: int = _DEFAULT_LIMIT_PER_HOST,
-) -> aiohttp.ClientSession:
-    """Build a keep-alive session suitable for the bot process lifetime."""
+    metrics: OutboundSampleSink | None = None,
+) -> aiohttp.ClientSession | OutboundHttpSession:
+    """Build a keep-alive session suitable for the bot process lifetime.
+
+    Pass ``metrics`` to record each outbound call (counts, latency, errors)
+    through the injected sink. ``record`` stays fire-and-forget.
+    """
     connector = aiohttp.TCPConnector(
         limit=max(1, limit),
         limit_per_host=max(1, limit_per_host),
@@ -37,11 +45,14 @@ def create_outbound_session(
         keepalive_timeout=_DEFAULT_KEEPALIVE_SECONDS,
         enable_cleanup_closed=True,
     )
-    return aiohttp.ClientSession(
+    inner = aiohttp.ClientSession(
         connector=connector,
         timeout=timeout or _DEFAULT_TIMEOUT,
         skip_auto_headers=["Accept-Encoding"],
     )
+    if metrics is None:
+        return inner
+    return OutboundHttpSession(inner, metrics)
 
 
 @asynccontextmanager
@@ -73,7 +84,7 @@ async def session_scope(
         yield session
 
 
-async def close_outbound_session(session: aiohttp.ClientSession | None) -> None:
+async def close_outbound_session(session: Any | None) -> None:
     if session is None or session.closed:
         return
     await session.close()
