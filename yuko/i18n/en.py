@@ -84,6 +84,62 @@ POSTER_UNAVAILABLE = "I couldn't fetch the poster image right now."
 DOCS_PUBLISH_FAILED = "Could not publish docs to Telegraph."
 STATS_WRONG_BOT = "That command is for @{username}. Send /stats or /stats@{username}."
 STATS_RESEND = "Send /stats for this bot."
+STATS_TITLE = "Yuko /stats"
+STATS_WINDOW = "Window: last {hours} h"
+STATS_WINDOW_DETAIL = "Minute rollups + raw tip"
+STATS_LEGEND = "🟢 ok  🟡 slow  🔴 errors"
+STATS_DROPPED = "Queue: dropped {count}"
+STATS_EMPTY = "No samples in this window yet."
+STATS_RETENTION_TITLE = "Retention"
+STATS_RETENTION_RAW = "raw → minute after ~{seconds} s"
+STATS_RETENTION_MINUTE = "minutes kept {hours} h"
+STATS_RETENTION_HOURLY = "hourly kept {days} d"
+STATS_RETENTION_CAP = "raw cap {limit}"
+STATS_RETENTION_CAP_NOTE = "emergency backstop only"
+STATS_COL_NAME = "name"
+STATS_COL_N = "n"
+STATS_COL_ERR = "err"
+STATS_COL_P50 = "p50"
+STATS_COL_P95 = "p95"
+STATS_COL_MAX = "max"
+STATS_UNIT_MS = "ms"
+STATS_UNIT_S = "s"
+STATS_THOUSANDS_SEP = ","
+STATS_GROUP_TITLES = {
+    "handlers": "Handlers",
+    "llm": "LLM",
+    "tools": "External tools",
+    "catalog": "Catalog browse",
+    "http": "Outbound HTTP",
+    "other": "Other",
+}
+STATS_METRIC_LABELS = {
+    "handler.turn": "turn",
+    "llm.vibe": "vibe",
+    "llm.intent": "intent",
+    "llm.reply": "reply",
+    "tool.anime": "anime",
+    "tool.steam": "steam",
+    "tool.web": "web",
+    "tool.franchise": "franchise",
+    "tool.steam_news": "steam news",
+    "tool.entity_lookup": "lookup",
+    "catalog_browse.menu": "menu",
+    "catalog_browse.card": "card",
+    "api.jikan": "jikan",
+    "api.anilist": "anilist",
+    "api.steam": "steam",
+    "api.steam_news": "steam news",
+    "api.ddg": "ddg",
+    "api.gallery40k": "gallery40k",
+    "api.fandom": "fandom",
+    "api.telegraph": "telegraph",
+    "api.genshin": "genshin",
+    "api.starrail": "starrail",
+    "api.warhammer": "warhammer",
+    "api.image": "image",
+    "api.other": "other",
+}
 WATCH_LATER = "I am not setting up scheduled watches from this message yet. You can just ask."
 PENDING_WAIT = "Please finish the earlier question first."
 MEMORY_TITLE = "Memory in this chat"

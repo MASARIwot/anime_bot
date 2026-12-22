@@ -292,10 +292,10 @@ async def test_stats_renders_outbound_http_group(
         p95_ms=148.0,
     )
     text = await stats.render(hours=6)
-    assert "Outbound HTTP" in text
-    assert "jikan:" in text
-    assert "n=4" in text
-    assert "err=1" in text
-    assert "image:" in text
-    assert "p50=" in text
-    assert "p95=" in text
+    assert "Вихідний HTTP" in text
+    assert "jikan" in text
+    assert "🔴" in text
+    assert "фото" in text
+    assert "<pre>" in text
+    assert "p50" in text
+    assert "p95" in text

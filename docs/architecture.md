@@ -162,7 +162,8 @@ Operator `/stats` (no Prometheus). Hot-path timing writes samples; the scheduler
 | `services/metrics/recorder.py` | Non-blocking queue → Postgres samples |
 | `services/metrics/timing.py` | `span` / `timed` (talks to `SampleSink` only) |
 | `services/metrics/retention.py` | Age TTL + minute/hour downsample |
-| `services/metrics/stats.py` | Maintenance gate + aggregate render |
+| `services/metrics/stats.py` | Maintenance gate + load the display window |
+| `services/metrics/render.py` | Telegram HTML table for that window (UA default) |
 | `integrations/http_metrics.py` | Classify outbound URLs; meter the shared session |
 
 Wired in the composition root: `MetricsRecorder`, `MetricsRetentionService`, `StatsService`, `MaintenanceOperatorGate`. Catalog browse records `catalog_browse.menu` / `catalog_browse.card` through the injected recorder. The shared outbound session records `api.*` samples (Jikan, AniList, Steam, DuckDuckGo, Gallery40k, Fandom, Telegraph, franchise catalogs, image fetches) through the same recorder.
@@ -221,7 +222,7 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 
 - `/stats` is operator-only: `ADMIN_IDS` inside `MAINTENANCE_CHAT_ID`. Gate: [Operator command gate](#operator-command-gate). Module map: [Metrics package](#metrics-package). Bare `/stats` from that admin in Maintenance replies with the metrics window.
 - Retention: raw → **minute** (~90s), minutes keep **48h** → **hourly**, hourly keep **14 days**. A raw-row cap is only an emergency backstop.
-- Display: last 6h handlers / LLM / external tools / catalog browse / outbound HTTP (`n`, `p50`, `p95`, `max`, optional `err`).
+- Display: last 6h handlers / LLM / external tools / catalog browse / outbound HTTP (`n`, errors, `p50`, `p95`, `max`). Layout is a monospace `<pre>` table with 🟢 / 🟡 / 🔴 marks (Telegram cannot color text). Ukrainian by default; English when the admin language is English. Large latencies render as seconds. Retention copy stays on short unbroken lines.
 
 ## `/docs` (any chat)
 

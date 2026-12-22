@@ -85,6 +85,62 @@ POSTER_UNAVAILABLE = "Не вдалося підтягнути постер за
 DOCS_PUBLISH_FAILED = "Не вдалося опублікувати docs на Telegraph."
 STATS_WRONG_BOT = "Ця команда для @{username}. Надішли /stats або /stats@{username}."
 STATS_RESEND = "Надішли /stats для цього бота."
+STATS_TITLE = "Yuko /stats"
+STATS_WINDOW = "Вікно: останні {hours} год"
+STATS_WINDOW_DETAIL = "Хвилинні згортки + свіжий хвіст"
+STATS_LEGEND = "🟢 норма  🟡 повільно  🔴 помилки"
+STATS_DROPPED = "Черга: відкинуто {count}"
+STATS_EMPTY = "Поки немає семплів у вікні."
+STATS_RETENTION_TITLE = "Зберігання"
+STATS_RETENTION_RAW = "сирі → хвилина ~{seconds} с"
+STATS_RETENTION_MINUTE = "хвилини зберігаються {hours} год"
+STATS_RETENTION_HOURLY = "погодинні зберігаються {days} дн"
+STATS_RETENTION_CAP = "сирих макс. {limit}"
+STATS_RETENTION_CAP_NOTE = "лише аварійний запобіжник"
+STATS_COL_NAME = "назва"
+STATS_COL_N = "n"
+STATS_COL_ERR = "пом"
+STATS_COL_P50 = "p50"
+STATS_COL_P95 = "p95"
+STATS_COL_MAX = "макс"
+STATS_UNIT_MS = "мс"
+STATS_UNIT_S = "с"
+STATS_THOUSANDS_SEP = " "
+STATS_GROUP_TITLES = {
+    "handlers": "Обробники",
+    "llm": "Модель",
+    "tools": "Зовнішні інструменти",
+    "catalog": "Каталог",
+    "http": "Вихідний HTTP",
+    "other": "Інше",
+}
+STATS_METRIC_LABELS = {
+    "handler.turn": "хід",
+    "llm.vibe": "вайб",
+    "llm.intent": "намір",
+    "llm.reply": "відповідь",
+    "tool.anime": "аніме",
+    "tool.steam": "steam",
+    "tool.web": "веб",
+    "tool.franchise": "франшиза",
+    "tool.steam_news": "steam news",
+    "tool.entity_lookup": "пошук",
+    "catalog_browse.menu": "меню",
+    "catalog_browse.card": "картка",
+    "api.jikan": "jikan",
+    "api.anilist": "anilist",
+    "api.steam": "steam",
+    "api.steam_news": "steam news",
+    "api.ddg": "ddg",
+    "api.gallery40k": "gallery40k",
+    "api.fandom": "fandom",
+    "api.telegraph": "telegraph",
+    "api.genshin": "genshin",
+    "api.starrail": "starrail",
+    "api.warhammer": "warhammer",
+    "api.image": "фото",
+    "api.other": "інше",
+}
 WATCH_LATER = "Стеження за розкладом ще не налаштовую з цього повідомлення. Можеш просто запитати."
 PENDING_WAIT = "Спочатку заверши попереднє питання, будь ласка."
 MEMORY_TITLE = "Пам'ять у цьому чаті"
