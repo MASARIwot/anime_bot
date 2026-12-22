@@ -1,14 +1,17 @@
-"""Detect a group flirt addressed to Yuko, and pick a PG-17 café reply.
+"""Detect a flirt, sort it into a tier, and pick a PG-17 café reply.
 
-Lexical only: no model call. A line opens the unnamed group path only when it
-is second-person or a direct address *and* a flirt or personal come-on.
-Ambient chat, third-person gossip, and a bare room hello stay out.
+Lexical only: no model call. The gate decides *who* a line is for
+(``domain/addressee.py``); this module decides whether it is a flirt and how
+bold it is. A compliment gets a warm flirt back, a bold come-on gets a tease,
+and an explicit line gets the café-rules refusal. Third-person gossip stays out.
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Collection
+from enum import StrEnum
 
 # Second-person pronouns (UA + EN). Word boundaries keep «стільки» / «bathroom» out.
 _SECOND_PERSON = re.compile(
@@ -91,7 +94,69 @@ _SPEAKER_COME_ON = re.compile(
     re.IGNORECASE | re.UNICODE,
 )
 
-_UA_REPLIES: tuple[str, ...] = (
+# Explicit asks in the inbound line. Word-anchored so «сексуальна» stays bold,
+# not explicit. The outbound check below uses the broader marker list.
+_EXPLICIT_CUE = re.compile(
+    r"(?:"
+    r"\b(?:секс(?:у|ом|і|а)?|sex|трах\w*|порн\w*|porn\w*|nudes?|naked|"
+    r"гол(?:а|ий|енька|енький)|оргазм\w*|orgasm\w*|pussy|cock|dick|"
+    r"мінет\w*|піхв\w*|роздягн\w*|undress\w*)\b|"
+    r"під\s+юбк|під\s+спідниц|"
+    r"покажи\s+(?:ніжки|декольте|груди|цицьки)|"
+    r"show\s+me\s+your\s+(?:body|boobs|tits)"
+    r")",
+    re.IGNORECASE | re.UNICODE,
+)
+
+# Bold come-ons: physical or date asks, «hot / sexy». Not explicit.
+_BOLD_CUE = re.compile(
+    r"(?:"
+    r"поцілу|цілуй|цілую|обійм|побаченн|будь\s+моєю|вийдеш\s+(?:зі\s+мною|на)|"
+    r"хочу\s+тебе|сексуальн|гаряч|спокуслив|підморг|флірт|"
+    r"\bkiss|\bhug|\bdate\s+me\b|\bgo\s+out\s+with\s+me\b|\bi\s+want\s+you\b|"
+    r"\bhot\b|\bsexy\b|\bflirt"
+    r")",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+class FlirtTier(StrEnum):
+    COMPLIMENT = "compliment"
+    BOLD = "bold"
+    EXPLICIT = "explicit"
+
+
+_UA_COMPLIMENT_REPLIES: tuple[str, ...] = (
+    "Ой, ще трохи — і я тобі пінку сердечком намалюю~",
+    "Ти теж нічого. Тримай лате з подвійною пінкою ☕",
+    "Записала в меню: «комплімент дня»~",
+    "Щоки вже теплі. Ще одне таке — і кава за мій рахунок~",
+    "Мур~ знаєш, як розтопити бариста.",
+    "Ой, приємно. Тобі сьогодні з корицею, як завжди?",
+    "Ти мене балуєш. Я ж так і звикну~",
+    "Трохи почервоніла. Тільки нікому не кажи ☕",
+    "Взаємно, сонечко. Ти сьогодні теж сяєш~",
+    "Ммм, солодше за карамельний сироп.",
+    "Ну все, ти мій улюблений відвідувач на сьогодні~",
+    "А ти вмієш. Намалюю тобі зірочку на капучино~",
+)
+
+_UA_BOLD_REPLIES: tuple[str, ...] = (
+    "Сміливо~ Спершу допий лате, а там подивимось.",
+    "Обійми? Хіба через стійку, і то коротко~",
+    "Побачення? Ти вже в моїй кав'ярні. Рахується~",
+    "Тихіше, тихіше. Бариста теж уміє червоніти.",
+    "Хм, а ти заслужив? Почни з чайових~",
+    "Ой, нахаба. Мені подобається, але далі — тільки матча.",
+    "Підморгну у відповідь. І досить, бо піна збіжить~",
+    "Записую в чергу: одне лате і одна мрія. Мрія — пізніше~",
+    "Граєшся з вогнем, а в мене тут кавоварка гаряча ☕",
+    "Бал за спробу. Решта — за стійкою~",
+    "Поцілунок тільки повітряний. Лови~",
+    "Будь моєю? Спершу запам'ятай моє улюблене лате~",
+)
+
+_UA_EXPLICIT_REPLIES: tuple[str, ...] = (
     "Під юбку не можна~ тут кав'ярня, не закулісся ☕",
     "Не в цій кімнаті, любчику. Спершу матча.",
     "Ой, тихо~ піна на лате вже червоніє.",
@@ -104,7 +169,25 @@ _UA_REPLIES: tuple[str, ...] = (
     "Любчику, у залі тільки жарти й кава. Далі не сьогодні.",
 )
 
-_EN_REPLIES: tuple[str, ...] = (
+_EN_COMPLIMENT_REPLIES: tuple[str, ...] = (
+    "Careful, or I'll draw a heart in your latte foam~",
+    "You're not so bad yourself. Double foam for you ☕",
+    "Cheeks warm already. One more and the coffee's on me~",
+    "Sweeter than caramel syrup.",
+    "Okay, you're my favourite regular today~",
+    "Flattery works on baristas, you know.",
+)
+
+_EN_BOLD_REPLIES: tuple[str, ...] = (
+    "Bold~ Finish your latte first, then we'll see.",
+    "A date? You're already in my café. That counts~",
+    "Easy, easy. Baristas blush too.",
+    "Points for trying. The rest stays behind the counter~",
+    "Air kiss only. Catch~",
+    "Playing with fire next to a hot espresso machine ☕",
+)
+
+_EN_EXPLICIT_REPLIES: tuple[str, ...] = (
     "Not under the skirt — this is the café floor, not the back room ☕",
     "Not in this room, darling. Matcha first.",
     "Easy~ the latte foam is already blushing.",
@@ -167,54 +250,95 @@ def decide_group_flirt_reply(
     last_answered: str | None = None,
     cooling: bool = False,
 ) -> bool:
-    """Decide whether an unnamed group flirt deserves a short PG-17 answer.
+    """Decide whether a flirt already addressed to Yuko gets a canned café answer.
 
-    A fresh addressed flirt replies. Repeats, the same tease again, and a
-    pile-on while this chat is still on the last flirt answer stay quiet.
-    Room chatter and lines that are not addressed to her stay quiet too.
+    The caller has settled the addressee. A fresh flirt replies. The same tease
+    again, or another flirt while this chat is still on the last flirt answer,
+    stays quiet. A line that is not a flirt stays quiet too.
     """
-    if not looks_like_addressed_flirt(text):
+    if not looks_like_flirt(text):
         return False
     if last_answered and same_group_flirt_tease(text, last_answered) and cooling:
         return False
-    if cooling:
+    return not cooling
+
+
+def _is_gossip(cleaned: str) -> bool:
+    """Third-person talk about someone else, unless the speaker's own come-on wins."""
+    if not _THIRD_PERSON.search(cleaned) or _VOCATIVE.search(cleaned):
         return False
-    return True
+    if not _SPEAKER_COME_ON.search(cleaned):
+        return True
+    # «вона любить тебе» is gossip even with «тебе».
+    if re.search(r"\b(?:він|вона|вони|he|she|they)\b.{0,40}\b(?:тебе|тобі|you)\b", cleaned):
+        return not re.search(r"\b(?:я|i)\b", cleaned)
+    return False
 
 
-def looks_like_addressed_flirt(text: str) -> bool:
-    """True when the line is a flirt clearly spoken *to* Yuko, without her name.
-
-    Requires second-person or a direct address *and* a flirt / come-on.
-    Third-person gossip and room chatter stay false.
-    """
+def looks_like_flirt(text: str) -> bool:
+    """True when the line is a flirt or come-on, whoever it is for. Gossip stays false."""
     cleaned = _normalize(text)
     if not cleaned:
         return False
-    addressed = bool(_SECOND_PERSON.search(cleaned) or _VOCATIVE.search(cleaned))
-    if not addressed:
+    if not (_FLIRT_CUE.search(cleaned) or _EXPLICIT_CUE.search(cleaned)):
         return False
-    if not _FLIRT_CUE.search(cleaned):
+    return not _is_gossip(cleaned)
+
+
+def looks_like_addressed_flirt(text: str) -> bool:
+    """True when a flirt is spoken in the second person or with a direct address («ти», «любчику»).
+
+    This says nothing about *which* person «ти» means; in a group the
+    addressee resolver decides that.
+    """
+    cleaned = _normalize(text)
+    if not (_SECOND_PERSON.search(cleaned) or _VOCATIVE.search(cleaned)):
         return False
-    if _THIRD_PERSON.search(cleaned) and not _VOCATIVE.search(cleaned):
-        if not _SPEAKER_COME_ON.search(cleaned):
-            return False
-        # «вона любить тебе» is gossip even with «тебе».
-        if re.search(r"\b(?:він|вона|вони|he|she|they)\b.{0,40}\b(?:тебе|тобі|you)\b", cleaned):
-            if not re.search(r"\b(?:я|i)\b", cleaned):
-                return False
-    return True
+    return looks_like_flirt(cleaned)
 
 
-def flirt_reply_pool(language: str) -> tuple[str, ...]:
-    """Canned group flirt replies for tests and the picker."""
-    return _EN_REPLIES if language == "en" else _UA_REPLIES
+def flirt_tier(text: str) -> FlirtTier:
+    """Explicit beats bold; anything else that is a flirt is a compliment."""
+    cleaned = _normalize(text)
+    if _EXPLICIT_CUE.search(cleaned):
+        return FlirtTier.EXPLICIT
+    if _BOLD_CUE.search(cleaned):
+        return FlirtTier.BOLD
+    return FlirtTier.COMPLIMENT
 
 
-def pick_cafe_flirt_reply(language: str, *, seed: str) -> str:
-    """Pick one PG-17 café flirt reply. ``seed`` keeps the choice testable."""
-    pool = flirt_reply_pool(language)
-    return pool[_stable_index(seed, len(pool))]
+_POOLS: dict[tuple[str, FlirtTier], tuple[str, ...]] = {
+    ("uk", FlirtTier.COMPLIMENT): _UA_COMPLIMENT_REPLIES,
+    ("uk", FlirtTier.BOLD): _UA_BOLD_REPLIES,
+    ("uk", FlirtTier.EXPLICIT): _UA_EXPLICIT_REPLIES,
+    ("en", FlirtTier.COMPLIMENT): _EN_COMPLIMENT_REPLIES,
+    ("en", FlirtTier.BOLD): _EN_BOLD_REPLIES,
+    ("en", FlirtTier.EXPLICIT): _EN_EXPLICIT_REPLIES,
+}
+
+
+def flirt_reply_pool(language: str, tier: FlirtTier | None = None) -> tuple[str, ...]:
+    """Canned group flirt replies for one tier, or every tier when ``tier`` is None."""
+    lang = "en" if language == "en" else "uk"
+    tiers = (tier,) if tier is not None else tuple(FlirtTier)
+    return tuple(line for each in tiers for line in _POOLS[(lang, each)])
+
+
+def pick_cafe_flirt_reply(
+    language: str,
+    tier: FlirtTier,
+    *,
+    seed: str,
+    avoid: Collection[str] = (),
+) -> str:
+    """Pick one PG-17 line from the tier pool, skipping lines this chat just heard.
+
+    ``seed`` keeps the choice testable. When every line was used recently the
+    whole pool is back in play.
+    """
+    pool = flirt_reply_pool(language, tier)
+    fresh = tuple(line for line in pool if line not in avoid) or pool
+    return fresh[_stable_index(seed, len(fresh))]
 
 
 def group_flirt_reply_is_pg17(text: str) -> bool:
