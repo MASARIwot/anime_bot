@@ -86,7 +86,9 @@ class RecallService:
         summaries = [
             item
             for item in chat_summaries
-            if item.kind == "chat" or (item.kind == "user" and item.user_id == request.user_id)
+            if item.kind in {"chat", "chat_open"} or (
+                item.kind == "user" and item.user_id == request.user_id
+            )
         ]
         for item in user_summaries:
             if item.user_id == request.user_id and item not in summaries:

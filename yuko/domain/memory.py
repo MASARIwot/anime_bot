@@ -19,6 +19,7 @@ class Sensitivity(StrEnum):
 class SummaryKind(StrEnum):
     CHAT = "chat"
     USER = "user"
+    CHAT_OPEN = "chat_open"
 
 
 @dataclass(frozen=True, slots=True)

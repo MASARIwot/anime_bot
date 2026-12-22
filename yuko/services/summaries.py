@@ -1,4 +1,4 @@
-"""Remember important closed discussions so later turns can use them."""
+"""Remember important discussions so later turns can use them."""
 
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ from yuko.domain.discussion import (
     is_important_discussion,
     split_discussions,
 )
-from yuko.domain.memory import Message, SummaryKind
+from yuko.domain.group_talk import GroupTalkMemoryPolicy
+from yuko.domain.memory import Message, Summary, SummaryKind
 from yuko.repositories.messages import MessageRepository
 from yuko.repositories.summaries import SummaryRepository
 from yuko.repositories.users import UserRepository
@@ -37,6 +38,12 @@ def covered(message_id: int, ranges: list[tuple[int, int]]) -> bool:
     return any(start <= message_id <= end for start, end in ranges)
 
 
+def overlaps(summary: Summary, rows: list[Message]) -> bool:
+    if not rows or summary.from_message_id is None or summary.to_message_id is None:
+        return False
+    return summary.from_message_id <= rows[-1].id and summary.to_message_id >= rows[0].id
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -56,6 +63,7 @@ class SummaryService:
         users: UserRepository | None = None,
         embedder: SummaryEmbedder | None = None,
         clock: Callable[[], datetime] | None = None,
+        group_talks: GroupTalkMemoryPolicy | None = None,
     ) -> None:
         self._messages = messages
         self._summaries = summaries
@@ -63,6 +71,7 @@ class SummaryService:
         self._users = users
         self._embedder = embedder
         self._clock = clock or _utc_now
+        self._group_talks = group_talks or GroupTalkMemoryPolicy()
 
     async def _visible(self, rows: list[Message]) -> list[Message]:
         if self._users is None:
@@ -92,27 +101,24 @@ class SummaryService:
             return None
         return vectors[0]
 
-    async def _write(self, chat_id: int, thread_id: int, rows: list[Message]) -> bool:
+    async def _summarize_text(self, rows: list[Message]) -> str | None:
         visible = await self._visible(rows)
         lines = format_lines(visible)
         if not lines or not rows:
-            return False
+            return None
         try:
             text = (await self._summarizer.summarize(lines)).strip()
         except Exception as exc:
             logger.warning("Summary generation failed: %s", type(exc).__name__)
-            return False
+            return None
         if not text:
             text = " ".join(lines)[:500]
-        await self._summaries.add(
-            chat_id=chat_id,
-            thread_id=thread_id,
-            kind=SummaryKind.CHAT,
-            summary=text[:2000],
-            from_message_id=rows[0].id,
-            to_message_id=rows[-1].id,
-            embedding=await self._embed(text[:2000]),
-        )
+        return text[:2000]
+
+    async def _write_user_episodes(
+        self, chat_id: int, thread_id: int, rows: list[Message]
+    ) -> None:
+        visible = await self._visible(rows)
         by_user: dict[int, list[Message]] = {}
         for row in visible:
             if row.role == "user":
@@ -137,6 +143,78 @@ class SummaryService:
                 to_message_id=user_rows[-1].id,
                 embedding=await self._embed(episode[:2000]),
             )
+
+    async def _write(self, chat_id: int, thread_id: int, rows: list[Message]) -> bool:
+        text = await self._summarize_text(rows)
+        if text is None:
+            return False
+        await self._summaries.add(
+            chat_id=chat_id,
+            thread_id=thread_id,
+            kind=SummaryKind.CHAT,
+            summary=text,
+            from_message_id=rows[0].id,
+            to_message_id=rows[-1].id,
+            embedding=await self._embed(text),
+        )
+        await self._write_user_episodes(chat_id, thread_id, rows)
+        return True
+
+    async def _upsert_open(
+        self,
+        chat_id: int,
+        thread_id: int,
+        rows: list[Message],
+        current: Summary | None,
+    ) -> bool:
+        if current is not None and current.to_message_id == rows[-1].id:
+            return False
+        text = await self._summarize_text(rows)
+        if text is None:
+            return False
+        embedding = await self._embed(text)
+        if current is not None:
+            updated = await self._summaries.replace(
+                current.id,
+                summary=text,
+                kind=SummaryKind.CHAT_OPEN,
+                from_message_id=rows[0].id,
+                to_message_id=rows[-1].id,
+                embedding=embedding,
+            )
+            return updated is not None
+        await self._summaries.add(
+            chat_id=chat_id,
+            thread_id=thread_id,
+            kind=SummaryKind.CHAT_OPEN,
+            summary=text,
+            from_message_id=rows[0].id,
+            to_message_id=rows[-1].id,
+            embedding=embedding,
+        )
+        return True
+
+    async def _finalize_open(
+        self,
+        chat_id: int,
+        thread_id: int,
+        rows: list[Message],
+        current: Summary,
+    ) -> bool:
+        text = await self._summarize_text(rows)
+        if text is None:
+            return False
+        updated = await self._summaries.replace(
+            current.id,
+            summary=text,
+            kind=SummaryKind.CHAT,
+            from_message_id=rows[0].id,
+            to_message_id=rows[-1].id,
+            embedding=await self._embed(text),
+        )
+        if updated is None:
+            return False
+        await self._write_user_episodes(chat_id, thread_id, rows)
         return True
 
     def _quiet(self, rows: list[Message]) -> bool:
@@ -144,25 +222,78 @@ class SummaryService:
             return False
         return self._clock() - _aware(rows[-1].created_at) >= QUIET_AFTER
 
-    async def _closed_rows(self, chat_id: int, thread_id: int, rows: list[Message]) -> list[Message]:
-        if self._quiet(rows):
-            return rows
+    async def _live_floor(self, chat_id: int, thread_id: int) -> int | None:
         recent = await self._messages.recent_in_thread(chat_id, thread_id, RECENT_WINDOW)
         if len(recent) < RECENT_WINDOW:
-            return []
-        oldest_live_id = min(row.id for row in recent)
-        return [row for row in rows if row.id < oldest_live_id]
+            return None
+        return min(row.id for row in recent)
+
+    def _segment_open(
+        self,
+        segment: list[Message],
+        *,
+        last: bool,
+        quiet: bool,
+        live_floor: int | None,
+    ) -> bool:
+        if not last or quiet or not segment:
+            return False
+        if live_floor is None:
+            return True
+        return segment[-1].id >= live_floor
 
     async def summarize_topic(self, chat_id: int, thread_id: int) -> bool:
-        after_id = await self._summaries.latest_chat_to_id(chat_id, thread_id)
+        closed_to = await self._summaries.latest_chat_to_id(chat_id, thread_id)
+        open_summary = await self._summaries.latest_open_chat(chat_id, thread_id)
+        after_id = closed_to
+        if open_summary is not None and open_summary.from_message_id is not None:
+            after_id = min(closed_to, max(open_summary.from_message_id - 1, 0))
         rows = await self._messages.messages_after(chat_id, thread_id, after_id)
-        closed = await self._closed_rows(chat_id, thread_id, rows)
+        rows = [row for row in rows if row.id > closed_to]
+        if not rows:
+            return False
+        quiet = self._quiet(rows)
+        live_floor = await self._live_floor(chat_id, thread_id)
         wrote = False
-        for segment in split_discussions(closed):
+        segments = split_discussions(rows)
+        for index, segment in enumerate(segments):
+            last = index == len(segments) - 1
+            current_open = (
+                open_summary if open_summary is not None and overlaps(open_summary, segment) else None
+            )
+            if self._segment_open(segment, last=last, quiet=quiet, live_floor=live_floor):
+                if self._group_talks.is_memorable(segment, chat_id=chat_id):
+                    if await self._upsert_open(chat_id, thread_id, segment, current_open):
+                        wrote = True
+                        open_summary = await self._summaries.latest_open_chat(chat_id, thread_id)
+                elif live_floor is not None:
+                    prefix = [row for row in segment if row.id < live_floor]
+                    if prefix and is_important_discussion(prefix):
+                        if await self._write(chat_id, thread_id, prefix):
+                            wrote = True
+                continue
+            if current_open is not None:
+                if is_important_discussion(segment) or self._group_talks.is_memorable(
+                    segment, chat_id=chat_id
+                ):
+                    if await self._finalize_open(chat_id, thread_id, segment, current_open):
+                        wrote = True
+                        open_summary = None
+                else:
+                    await self._summaries.delete_open_chat(chat_id, thread_id)
+                    open_summary = None
+                continue
             if not is_important_discussion(segment):
                 continue
-            if await self._write(chat_id, thread_id, segment):
+            closed_segment = segment
+            if live_floor is not None and not quiet:
+                closed_segment = [row for row in segment if row.id < live_floor]
+            if not closed_segment or not is_important_discussion(closed_segment):
+                continue
+            if await self._write(chat_id, thread_id, closed_segment):
                 wrote = True
+        if quiet:
+            await self._summaries.delete_open_chat(chat_id, thread_id)
         return wrote
 
     async def run(self) -> int:
@@ -181,6 +312,16 @@ class SummaryService:
             return
         chat_id = rows[0].chat_id
         thread_id = rows[0].thread_id
+        open_summary = await self._summaries.latest_open_chat(chat_id, thread_id)
+        if open_summary is not None:
+            await self._summaries.replace(
+                open_summary.id,
+                summary=open_summary.summary,
+                kind=SummaryKind.CHAT,
+                from_message_id=open_summary.from_message_id,
+                to_message_id=open_summary.to_message_id,
+                embedding=open_summary.embedding,
+            )
         ranges = await self._summaries.ranges_for_topic(chat_id, thread_id)
         pending = [row for row in rows if not covered(row.id, ranges)]
         if len(pending) < EXPIRING_SUMMARY_MIN:
