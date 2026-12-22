@@ -190,6 +190,10 @@ def test_parse_catalog_browse_ask_primarchs_and_genshin() -> None:
     assert parse_catalog_browse_ask("меню genshin") is not None
     assert parse_catalog_browse_ask("геншин меню") is not None
     assert parse_catalog_browse_ask("genshin character menu") is not None
+    # Live café 22 Dec: parser already accepted these; the group gate did not.
+    for phrase in ("Меню для геншин", "меню genshin", "меню для геншин імпакту"):
+        parsed = parse_catalog_browse_ask(phrase)
+        assert parsed is not None and parsed.set_id == "genshin:characters", phrase
     # Named photo asks must stay on franchise attach, not the roster keyboard.
     assert parse_catalog_browse_ask("Yuko send Albedo photo from genshin") is None
     assert parse_catalog_browse_ask("Є фото Фуріни з геншин?") is None
@@ -494,6 +498,20 @@ async def test_turn_routes_genshin_same_as_menu_without_llm_reply(sessions) -> N
     assert result.screen is not None
     assert "Genshin" in result.messages[0].text
     assert "Обери ім" in result.messages[0].text
+    assert reply.calls == 0
+
+    unnamed = await turns.handle(
+        turn(
+            chat_id=-5530821534,
+            chat_type="group",
+            text="Меню для геншин",
+            language_code="uk",
+            telegram_message_id=11,
+        )
+    )
+    assert unnamed.kind == "reply"
+    assert unnamed.screen is not None
+    assert "Genshin" in unnamed.messages[0].text
     assert reply.calls == 0
     # Pick → photo card with Далі/Меню, still no freeform LLM list.
     browse_set = await browse.load_set("genshin:characters", language="uk")
