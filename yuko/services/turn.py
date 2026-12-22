@@ -14,6 +14,7 @@ from yuko.agents.deps import AgentDeps
 from yuko.agents.intent import IntentClassifier, IntentResult
 from yuko.agents.reply import ReplyGenerator
 from yuko.agents.vibe import VibeClassifier
+from yuko.domain.catalog_browse import CatalogBrowseAsk, parse_catalog_browse_ask
 from yuko.domain.gap import GapKind
 from yuko.domain.steam import SteamNewsAsk, SteamNewsFeed
 from yuko.domain.turn import OutgoingMessage, ReplyDraft, TurnRequest, TurnResult
@@ -567,6 +568,9 @@ class TurnService:
         if early is not None:
             return early
         await self._note_capability_ask(state)
+        early = await self.catalog_browse(state)
+        if early is not None:
+            return early
         await self.recall(state)
         await self.classify_vibe(state)
         early = await self.route_intent(state)
@@ -812,6 +816,24 @@ class TurnService:
         await self.persist(state)
         return self.present(state)
 
+    async def catalog_browse(self, state: _TurnState) -> TurnResult | None:
+        """Named catalog menu: parse the ask and open the set before recall or models.
+
+        Photo/video analysis still wins when the message carries media. A parsed
+        ask with an empty live set stays the honest empty menu copy.
+        """
+        if self._catalog_browse is None:
+            return None
+        request = state.request
+        has_bytes = bool(request.media_bytes_list or request.media_bytes)
+        if wants_media_analysis(state.text, request.media_kind, has_bytes=has_bytes):
+            return None
+        ask = parse_catalog_browse_ask(state.text)
+        if ask is None:
+            return None
+        state.steps.append("catalog_browse")
+        return await self._open_catalog_browse(state, ask)
+
     async def recall(self, state: _TurnState) -> None:
         state.steps.append("recall")
         query_embedding = await self._embed_one(state.text)
@@ -869,9 +891,6 @@ class TurnService:
         steam_news = await self._maybe_steam_news_menu(state)
         if steam_news is not None:
             return steam_news
-        catalog_browse = await self._maybe_catalog_browse(state)
-        if catalog_browse is not None:
-            return catalog_browse
         poll = await self._maybe_poll(state)
         if poll is not None:
             return poll
@@ -1446,14 +1465,11 @@ class TurnService:
             screen=screen,
         )
 
-    async def _maybe_catalog_browse(self, state: _TurnState) -> TurnResult | None:
+    async def _open_catalog_browse(
+        self, state: _TurnState, ask: CatalogBrowseAsk
+    ) -> TurnResult | None:
         """Named catalog set as menu → photo/blurb → next (Primarchs, Genshin, …)."""
         if self._catalog_browse is None:
-            return None
-        from yuko.domain.catalog_browse import parse_catalog_browse_ask
-
-        ask = parse_catalog_browse_ask(state.text)
-        if ask is None:
             return None
         screen = await self._catalog_browse.screen_for_ask(
             ask,
