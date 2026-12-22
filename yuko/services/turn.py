@@ -40,6 +40,11 @@ from yuko.repositories.messages import MessageRepository
 from yuko.repositories.moderation import ModerationRepository
 from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.repositories.users import UserRepository
+from yuko.services.cafe_aside import (
+    obvious_grammar_fix,
+    pick_grammar_aside,
+    pick_swear_aside,
+)
 from yuko.services.cafe_flirt import looks_like_addressed_flirt, pick_cafe_flirt_reply
 from yuko.services.entity_lookup import (
     EntityLookupChain,
@@ -567,6 +572,9 @@ class TurnService:
         early = await self.cafe_flirt(state)
         if early is not None:
             return early
+        early = await self.cafe_aside(state)
+        if early is not None:
+            return early
         await self._note_capability_ask(state)
         early = await self.catalog_browse(state)
         if early is not None:
@@ -813,6 +821,33 @@ class TurnService:
             text=pick_cafe_flirt_reply(state.language, seed=seed),
             language=state.language,
         )
+        await self.persist(state)
+        return self.present(state)
+
+    async def cafe_aside(self, state: _TurnState) -> TurnResult | None:
+        """Unnamed group swear or grammar aside: canned café line, no model.
+
+        Named, mentioned, and reply-to-bot turns stay on the ordinary directed
+        path. DMs never enter this pool — private turns keep reason ``private``.
+        """
+        if state.gate_reason not in {"swear", "grammar"}:
+            return None
+        if state.request.chat_type not in {"group", "supergroup"}:
+            return None
+        seed = (
+            f"{state.request.user_id}|"
+            f"{state.request.telegram_message_id}|"
+            f"{state.text}"
+        )
+        if state.gate_reason == "swear":
+            reply = pick_swear_aside(state.language, seed=seed)
+        else:
+            fix = obvious_grammar_fix(state.text)
+            if fix is None:
+                return None
+            reply = pick_grammar_aside(state.language, fix)
+        state.steps.append("cafe_aside")
+        state.draft = ReplyDraft(text=reply, language=state.language)
         await self.persist(state)
         return self.present(state)
 
@@ -1156,6 +1191,12 @@ class TurnService:
             )
         ):
             self._clock.mark_group_flirt(state.request.chat_id, state.text)
+        if (
+            draft.text
+            and state.request.chat_type in {"group", "supergroup"}
+            and state.gate_reason in {"swear", "grammar"}
+        ):
+            self._clock.mark_group_aside(state.request.chat_id)
 
     def present(self, state: _TurnState) -> TurnResult:
         state.steps.append("present")
