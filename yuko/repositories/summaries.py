@@ -33,6 +33,21 @@ class SummaryRepository(Protocol):
 
     async def latest_chat_to_id(self, chat_id: int, thread_id: int) -> int: ...
 
+    async def latest_open_chat(self, chat_id: int, thread_id: int) -> Summary | None: ...
+
+    async def replace(
+        self,
+        summary_id: int,
+        *,
+        summary: str,
+        kind: str | None = None,
+        from_message_id: int | None = None,
+        to_message_id: int | None = None,
+        embedding: list[float] | None = None,
+    ) -> Summary | None: ...
+
+    async def delete_open_chat(self, chat_id: int, thread_id: int) -> int: ...
+
     async def ranges_for_topic(self, chat_id: int, thread_id: int) -> list[tuple[int, int]]: ...
 
     async def delete_older_than(self, *, days: int) -> int: ...
@@ -150,7 +165,12 @@ class PostgresSummaryRepository(SessionOwner):
             return 0
         async with self.session_scope() as session:
             result = await session.execute(
-                text("DELETE FROM summaries WHERE kind = 'chat' AND chat_id = ANY(:chat_ids)"),
+                text(
+                    """
+                    DELETE FROM summaries
+                    WHERE kind IN ('chat', 'chat_open') AND chat_id = ANY(:chat_ids)
+                    """
+                ),
                 {"chat_ids": chat_ids},
             )
             return int(result.rowcount or 0)
@@ -168,6 +188,74 @@ class PostgresSummaryRepository(SessionOwner):
             )
             return int(value or 0)
 
+    async def latest_open_chat(self, chat_id: int, thread_id: int) -> Summary | None:
+        async with self.session_scope() as session:
+            row = (
+                await session.execute(
+                    text(
+                        """
+                        SELECT * FROM summaries
+                        WHERE chat_id = :chat_id AND thread_id = :thread_id AND kind = 'chat_open'
+                        ORDER BY created_at DESC, id DESC
+                        LIMIT 1
+                        """
+                    ),
+                    {"chat_id": chat_id, "thread_id": thread_id},
+                )
+            ).first()
+            return _summary(row) if row else None
+
+    async def replace(
+        self,
+        summary_id: int,
+        *,
+        summary: str,
+        kind: str | None = None,
+        from_message_id: int | None = None,
+        to_message_id: int | None = None,
+        embedding: list[float] | None = None,
+    ) -> Summary | None:
+        async with self.session_scope() as session:
+            row = (
+                await session.execute(
+                    text(
+                        """
+                        UPDATE summaries SET
+                            summary = :summary,
+                            kind = COALESCE(:kind, kind),
+                            from_message_id = COALESCE(:from_message_id, from_message_id),
+                            to_message_id = COALESCE(:to_message_id, to_message_id),
+                            embedding = :embedding,
+                            created_at = now()
+                        WHERE id = :summary_id
+                        RETURNING *
+                        """
+                    ),
+                    {
+                        "summary_id": summary_id,
+                        "summary": summary,
+                        "kind": kind,
+                        "from_message_id": from_message_id,
+                        "to_message_id": to_message_id,
+                        "embedding": embedding,
+                    },
+                )
+            ).first()
+            return _summary(row) if row else None
+
+    async def delete_open_chat(self, chat_id: int, thread_id: int) -> int:
+        async with self.session_scope() as session:
+            result = await session.execute(
+                text(
+                    """
+                    DELETE FROM summaries
+                    WHERE chat_id = :chat_id AND thread_id = :thread_id AND kind = 'chat_open'
+                    """
+                ),
+                {"chat_id": chat_id, "thread_id": thread_id},
+            )
+            return int(result.rowcount or 0)
+
     async def ranges_for_topic(self, chat_id: int, thread_id: int) -> list[tuple[int, int]]:
         async with self.session_scope() as session:
             rows = (
@@ -175,7 +263,8 @@ class PostgresSummaryRepository(SessionOwner):
                     text(
                         """
                         SELECT from_message_id, to_message_id FROM summaries
-                        WHERE chat_id = :chat_id AND thread_id = :thread_id AND kind = 'chat'
+                        WHERE chat_id = :chat_id AND thread_id = :thread_id
+                          AND kind IN ('chat', 'chat_open')
                           AND from_message_id IS NOT NULL AND to_message_id IS NOT NULL
                         """
                     ),

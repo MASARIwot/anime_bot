@@ -34,7 +34,16 @@ UA_DISCUSSION = (
     "Мені зайшов спокійний темп і музика",
     "Після неї хочу щось таке ж тепле",
     "Можна «Мандражну подорож» або «Віолетту»",
-    "Юко потім підкаже, якщо зависнемо",
+    "Потім підкажемо одне одному, якщо зависнемо",
+)
+
+UA_GROUP_TALK_WITH_YUKO = (
+    "Юко, давайте сьогодні глянемо Фрірен",
+    "Так, друга серія якраз про іспит магів",
+    "Мені зайшов спокійний темп і музика",
+    "Юко, що порадиш після неї?",
+    "Можна «Мандражну подорож» або «Віолетту»",
+    "Після Фрірен хочу щось таке ж тепле",
 )
 
 
@@ -86,6 +95,63 @@ async def test_live_window_discussion_is_not_summarized_yet(sessions) -> None:
 
 
 @pytest.mark.asyncio
+async def test_open_group_talk_with_yuko_is_summarized_before_close(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    messages = PostgresMessageRepository(sessions)
+    summaries = PostgresSummaryRepository(sessions)
+    stub = StubSummarizer()
+    service = SummaryService(messages, summaries, stub, users)
+    discussion = await _seed_messages(messages, UA_GROUP_TALK_WITH_YUKO)
+    await messages.add(
+        chat_id=-10,
+        thread_id=0,
+        user_id=7,
+        role="assistant",
+        content="Після Фрірен добре зайде «Віолетта Евергарден».",
+    )
+    assert await service.summarize_topic(-10, 0) is True
+    stored = await summaries.list_for_chat(-10, 0)
+    open_rows = [item for item in stored if item.kind == "chat_open"]
+    assert len(open_rows) == 1
+    assert open_rows[0].from_message_id == discussion[0].id
+    assert open_rows[0].to_message_id is not None
+    assert "Підсумок:" in open_rows[0].summary
+    assert await summaries.list_for_chat(-11, 0) == []
+    first_len = len(stub.calls[0])
+    await messages.add(
+        chat_id=-10,
+        thread_id=0,
+        user_id=7,
+        role="user",
+        content="Тоді беремо Віолетту на вихідні",
+    )
+    assert await service.summarize_topic(-10, 0) is True
+    updated = [item for item in await summaries.list_for_chat(-10, 0) if item.kind == "chat_open"]
+    assert len(updated) == 1
+    assert updated[0].id == open_rows[0].id
+    assert updated[0].to_message_id is not None
+    assert updated[0].to_message_id > open_rows[0].to_message_id
+    assert stub.calls[-1] != stub.calls[0]
+    assert len(stub.calls[-1]) > first_len
+    loaded = await RecallService(
+        messages,
+        PostgresFactRepository(sessions),
+        summaries,
+        users,
+    ).load(
+        TurnRequest(
+            chat_id=-10,
+            user_id=7,
+            chat_type="supergroup",
+            thread_id=0,
+            text="Юко, про що ми говорили?",
+        )
+    )
+    assert "Підсумок:" in loaded.prompt_block
+
+
+@pytest.mark.asyncio
 async def test_important_discussion_is_summarized_after_it_leaves_the_window(sessions) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")
@@ -125,6 +191,18 @@ async def test_greeting_burst_is_not_dumped_into_a_summary(sessions) -> None:
 
 
 @pytest.mark.asyncio
+async def test_chatter_aimed_at_yuko_is_not_dumped_into_a_summary(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    messages = PostgresMessageRepository(sessions)
+    summaries = PostgresSummaryRepository(sessions)
+    service = SummaryService(messages, summaries, StubSummarizer(), users)
+    await _seed_messages(messages, ["Юко, привіт", "хай", "ок", "дякую"] * 8)
+    assert await service.summarize_topic(-10, 0) is False
+    assert await summaries.list_for_chat(-10, 0) == []
+
+
+@pytest.mark.asyncio
 async def test_quiet_important_discussion_is_summarized_without_eighty_lines(sessions) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")
@@ -137,6 +215,23 @@ async def test_quiet_important_discussion_is_summarized_without_eighty_lines(ses
     stored = await summaries.list_for_chat(-10, 0)
     assert any("Підсумок:" in item.summary for item in stored if item.kind == "chat")
     assert await summaries.list_for_chat(-11, 0) == []
+
+
+@pytest.mark.asyncio
+async def test_open_yuko_talk_is_finalized_when_the_topic_goes_quiet(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    messages = PostgresMessageRepository(sessions)
+    summaries = PostgresSummaryRepository(sessions)
+    service = SummaryService(messages, summaries, StubSummarizer(), users)
+    rows = await _seed_messages(messages, UA_GROUP_TALK_WITH_YUKO)
+    assert await service.summarize_topic(-10, 0) is True
+    assert any(item.kind == "chat_open" for item in await summaries.list_for_chat(-10, 0))
+    await _backdate(sessions, [row.id for row in rows], minutes=20)
+    assert await service.summarize_topic(-10, 0) is True
+    stored = await summaries.list_for_chat(-10, 0)
+    assert any(item.kind == "chat" for item in stored)
+    assert all(item.kind != "chat_open" for item in stored)
 
 
 @pytest.mark.asyncio

@@ -13,7 +13,7 @@ Living map for humans and coding agents. Prefer this file over older planning no
 - In groups, an unnamed line may occasionally get a short canned aside (`services/cafe_aside.py`) when it contains a clear swear, or a short grammar hint when the miss is obvious (missing labial apostrophe, or `-тся` instead of `-ться`). These unsolicited asides share a **3-minute** per-chat cooldown on `ReplyClock`, separate from the flirt stamp. She does not echo the swear. Ordinary unnamed chat without a swear or a clear grammar miss stays silent. Named turns, mentions, replies, catalog menus, directed keywords, and flirt rules are unchanged. DMs stay on the ordinary reply path.
 - Hard auto-nudges stay one short café line (UA-first pool, light recent-chat flavor, optional shy / warn-light / clown sticker); 30-minute per-user cooldown still applies.
 - Durable state is **chat-scoped** (personal state is chat + user).
-- Important closed discussions become chat-scoped summaries (`domain/discussion.py`, `services/summaries.py`). Ambient greetings stay out. Later gated turns load those summaries through recall.
+- Important closed discussions become chat-scoped summaries (`domain/discussion.py`, `services/summaries.py`). An important open group talk that involves Yuko (`domain/group_talk.py`) gets a running summary that updates while people are still talking with her. Ambient greetings stay out. Later gated turns load those summaries through recall.
 - Postgres is the production store for the rewrite. The legacy SQLite bot (`main.py`) remains until cutover.
 
 ## Two entrypoints
@@ -185,7 +185,7 @@ Optional operator `/docs` Telegraph: `TELEGRAPH_ACCESS_TOKEN`, `TELEGRAPH_DOCS_P
 
 ## Discussion memory
 
-The scheduler still runs summaries about every five minutes. A topic no longer waits for 80 stored lines. `SummaryService` looks at lines that have left the 30-line live window, or at a topic that has been quiet for 10 minutes, splits idle gaps, and writes a summary only when a stretch has enough non-chatter talk. Retention uses the same importance gate before raw messages expire. Summaries stay scoped to `chat_id` + `thread_id`. Recall puts up to five of them into the later-turn prompt; embeddings rank them when present, otherwise recency wins.
+The scheduler still runs summaries about every five minutes. A topic no longer waits for 80 stored lines. `SummaryService` looks at lines that have left the 30-line live window, or at a topic that has been quiet for 10 minutes, splits idle gaps, and writes a closed summary only when a stretch has enough non-chatter talk. Separately, `GroupTalkMemoryPolicy` marks an open group talk as memorable when people addressed Yuko or she already replied, and the stretch has enough non-chatter substance. That open talk is stored as a running `chat_open` summary and updated as the talk continues, so later turns still have it after the live window moves on, even before the talk is fully closed. When the talk closes, the running row is finalized as a normal chat summary. Chatter-only traffic, including greetings aimed at her, stays out. Retention uses the same importance gate before raw messages expire. Summaries stay scoped to `chat_id` + `thread_id`. Ukrainian talks stay Ukrainian. Recall puts up to five of them into the later-turn prompt; embeddings rank them when present, otherwise recency wins. Facts stay a separate path and are written only when the reply model emits remember candidates.
 
 ## Tests and ops
 
