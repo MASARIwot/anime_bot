@@ -15,19 +15,31 @@ _BOT_NOISE = re.compile(
 _POLL_NOISE = re.compile(r"\b(?:опитування|голосування|polls?)\b", re.IGNORECASE)
 _MENU_NOISE = re.compile(r"\b(?:меню|каталог|список|menu|list|board)\b", re.IGNORECASE)
 
+# «розклад» is also a bus schedule and «тягнути» is any pull, so these stems
+# only count next to a tarot noun.
 _SPREAD_CUE = re.compile(
-    r"(?:"
-    r"розклад\w*|розклади|розкласти|"
-    r"розкид\w*|розкинь|"
-    r"витягн\w*|тягн\w*|"
-    r"погада\w*|ворож\w*|"
-    r"spread|reading|\bdeal\b|\bdraw\b"
-    r")",
+    r"\b(?:"
+    r"розклад\w*|розклас\w*|розкид\w*|розкин\w*|"
+    r"витягн\w*|витягай\w*|тягн\w*|тягни|"
+    r"погада\w*|гада\w*|поворож\w*|ворожи\w*|"
+    r"spread|reading|deal|draw|pull"
+    r")\b",
     re.IGNORECASE,
 )
-# «картинка» is a picture, not a card.
-_TAROT_OR_CARDS = re.compile(r"(?:таро|tarot|карт(?!ин)\w*|cards?)", re.IGNORECASE)
-_TAROT_WORD = re.compile(r"(?:таро|tarot)", re.IGNORECASE)
+_TAROT_WORD = re.compile(r"\b(?:таро|tarot)\b", re.IGNORECASE)
+# Without a tarot noun, only an imperative deal verb directly before a card noun
+# counts («розкинь карти», «витягни мені одну карту»). «картоплю», «картинку»,
+# «на карті», «картка» and «credit cards» are not card nouns in this position.
+_CARD_DEAL_VERB = (
+    r"(?:розклади|розкладіть|розкинь|розкиньте|розкидай|розкидайте|розкласти|"
+    r"погадай|погадайте|витягни|витягніть|тягни|тягніть|draw|pull)"
+)
+_CARD_FILLER = r"(?:мені|нам|на|одну|три|me|us|a|one|three|\d)"
+_CARD_NOUN = r"(?:карт(?:а|и|у|ою|ами|ах)?|cards?)"
+_CARD_DEAL = re.compile(
+    rf"\b{_CARD_DEAL_VERB}(?:\s+{_CARD_FILLER})*\s+{_CARD_NOUN}\b",
+    re.IGNORECASE,
+)
 # Short asks that only make sense as a deal when tarot is named.
 _TAROT_REQUEST = re.compile(
     r"(?:"
@@ -38,18 +50,17 @@ _TAROT_REQUEST = re.compile(
     re.IGNORECASE,
 )
 _TAROT_LORE = re.compile(
-    r"(?:історі\w*|що\s+таке|чому|звідки|як\s+працю\w*|значенн\w*|означа\w*|"
-    r"\bhistory\b|what\s+is|\bwhy\b|\bmeaning\b)",
+    r"\b(?:історі\w*|що\s+таке|чому|звідки|як\s+працю\w*|значенн\w*|означа\w*|"
+    r"history|what\s+is|why|meaning)\b",
     re.IGNORECASE,
 )
 _ONE_CARD = re.compile(
-    r"(?:"
-    r"одн\w*\s+карт\w*|"
-    r"витягн\w*\s+карт\w*|"
-    r"тягн\w*\s+карт\w*|"
+    r"\b(?:"
+    r"одн\w*\s+карт[уа]|"
+    r"(?:витягн|тягн|тягни)\w*(?:\s+мені)?\s+карт[уа]|"
     r"one\s+card|"
-    r"draw\s+(?:a\s+)?card"
-    r")",
+    r"(?:draw|pull)\s+(?:me\s+)?(?:a\s+)?card"
+    r")\b",
     re.IGNORECASE,
 )
 
@@ -93,6 +104,12 @@ def _clean_ask(text: str) -> str:
     return " ".join(cleaned.split()).strip()
 
 
+def _names_tarot_deal(cleaned: str) -> bool:
+    if not _TAROT_WORD.search(cleaned) or _TAROT_LORE.search(cleaned):
+        return False
+    return bool(_SPREAD_CUE.search(cleaned) or _TAROT_REQUEST.search(cleaned))
+
+
 def parse_tarot_spread_ask(text: str) -> TarotSpreadAsk | None:
     """Detect a deal/spread ask. Catalog menus and poll asks stay out."""
     raw = (text or "").strip()
@@ -103,13 +120,7 @@ def parse_tarot_spread_ask(text: str) -> TarotSpreadAsk | None:
         return None
     if _POLL_NOISE.search(cleaned) or _MENU_NOISE.search(cleaned):
         return None
-    spread = _SPREAD_CUE.search(cleaned) and _TAROT_OR_CARDS.search(cleaned)
-    named = (
-        _TAROT_WORD.search(cleaned)
-        and _TAROT_REQUEST.search(cleaned)
-        and not _TAROT_LORE.search(cleaned)
-    )
-    if not spread and not named:
+    if not (_names_tarot_deal(cleaned) or _CARD_DEAL.search(cleaned)):
         return None
     count = ONE_CARD_COUNT if _ONE_CARD.search(cleaned) else THREE_CARD_COUNT
     return TarotSpreadAsk(count=count, raw_text=cleaned)
