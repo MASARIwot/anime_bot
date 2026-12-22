@@ -79,6 +79,10 @@ async def test_command_scopes_cover_languages_and_tasks() -> None:
     assert {item.command: item.description for item in private_commands("en")}["docs"] == "Docs"
     assert {item.command: item.description for item in group_commands("uk")}["docs"] == "Документація"
     assert {item.command: item.description for item in group_commands("en")}["docs"] == "Docs"
+    assert {item.command: item.description for item in private_commands("uk")}["taro"] == "Розклад таро"
+    assert {item.command: item.description for item in private_commands("en")}["taro"] == "Tarot spread"
+    assert {item.command: item.description for item in group_commands("uk")}["taro"] == "Розклад таро"
+    assert {item.command: item.description for item in group_commands("en")}["taro"] == "Tarot spread"
     assert any(call[0] == "menu" for call in bot.calls)
     descriptions = {item.description for item in private_commands("uk")}
     assert "Задачі" in descriptions
