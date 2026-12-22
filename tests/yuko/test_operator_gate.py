@@ -1,4 +1,4 @@
-"""Shared maintenance-chat gate for operator /stats and /docs."""
+"""Maintenance-chat gate for operator /stats; public /docs in any chat."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 from aiogram.types import Chat, User
 
+from yuko.i18n import en, uk
 from yuko.services.operator_gate import MaintenanceOperatorGate
 from yuko.settings import ConfigLoader
 from yuko.telegram.context import BotIdentity
@@ -27,14 +28,32 @@ def test_maintenance_gate_requires_admin_and_maintenance_chat(settings: ConfigLo
 
 
 class _ReplyMessage:
-    def __init__(self, *, user_id: int, chat_id: int, text: str) -> None:
-        self.from_user = User(id=user_id, is_bot=False, first_name="Адмін", language_code="uk")
-        self.chat = Chat(id=chat_id, type="supergroup", title="Staff")
+    def __init__(
+        self,
+        *,
+        user_id: int,
+        chat_id: int,
+        text: str,
+        chat_type: str = "supergroup",
+        language_code: str = "uk",
+    ) -> None:
+        self.from_user = User(
+            id=user_id, is_bot=False, first_name="Адмін", language_code=language_code
+        )
+        self.chat = Chat(id=chat_id, type=chat_type, title="Staff")
         self.text = text
         self.replies: list[str] = []
 
     async def reply(self, text: str, **_kwargs) -> None:
         self.replies.append(text)
+
+
+class _Commands:
+    def __init__(self, language: str = "uk") -> None:
+        self.language = language
+
+    async def language_for(self, *_args, **_kwargs) -> str:
+        return self.language
 
 
 class _Stats:
@@ -51,22 +70,21 @@ class _Stats:
 
 
 class _Docs:
-    def __init__(self, gate: MaintenanceOperatorGate) -> None:
-        self._gate = gate
+    def __init__(self, *, fail: bool = False) -> None:
         self.published = 0
-
-    def allowed(self, *, user_id: int, chat_id: int) -> bool:
-        return self._gate.allowed(user_id=user_id, chat_id=chat_id)
+        self.fail = fail
 
     async def publish(self, doc_id: str = "architecture"):
         self.published += 1
+        if self.fail:
+            raise RuntimeError("telegraph down")
         return SimpleNamespace(url="https://telegra.ph/Yuko-architecture")
 
 
 @pytest.mark.asyncio
-async def test_stats_and_docs_reply_only_in_maintenance(settings: ConfigLoader) -> None:
+async def test_stats_replies_only_in_maintenance(settings: ConfigLoader) -> None:
     gate = MaintenanceOperatorGate(settings)
-    bot = BotIdentity(id=99, username="yuko_bot")
+    bot = BotIdentity(id=99, username="mvsyukobot")
     admin = settings.admin_ids[0]
     cafe_chat_id = -2004
 
@@ -77,46 +95,103 @@ async def test_stats_and_docs_reply_only_in_maintenance(settings: ConfigLoader) 
     )
     for chat_id, expect_reply in cases:
         stats = _Stats(gate)
-        docs = _Docs(gate)
         stats_message = _ReplyMessage(user_id=admin, chat_id=chat_id, text="/stats")
-        docs_message = _ReplyMessage(user_id=admin, chat_id=chat_id, text="/docs")
 
         await stats_command(stats_message, bot, stats)  # type: ignore[arg-type]
-        await docs_command(docs_message, bot, docs)  # type: ignore[arg-type]
 
         if expect_reply:
             assert stats_message.replies == ["<b>Yuko /stats</b>"]
-            assert docs_message.replies == ["https://telegra.ph/Yuko-architecture"]
             assert stats.rendered == 1
-            assert docs.published == 1
         else:
             assert stats_message.replies == []
-            assert docs_message.replies == []
             assert stats.rendered == 0
-            assert docs.published == 0
 
 
 @pytest.mark.asyncio
-async def test_stats_and_docs_stay_silent_for_non_admin_in_maintenance(
+async def test_docs_replies_in_any_chat(settings: ConfigLoader) -> None:
+    bot = BotIdentity(id=99, username="mvsyukobot")
+    stranger = 999999
+    chats = (
+        (settings.maintenance_chat_id, "supergroup"),
+        (settings.moderation_chat_id, "supergroup"),
+        (-2004, "supergroup"),
+        (stranger, "private"),
+    )
+    for chat_id, chat_type in chats:
+        docs = _Docs()
+        docs_message = _ReplyMessage(
+            user_id=stranger, chat_id=chat_id, text="/docs", chat_type=chat_type
+        )
+        await docs_command(docs_message, bot, docs, _Commands())  # type: ignore[arg-type]
+        assert docs_message.replies == ["https://telegra.ph/Yuko-architecture"]
+        assert docs.published == 1
+
+
+@pytest.mark.asyncio
+async def test_stats_stays_silent_for_non_admin_in_maintenance(
     settings: ConfigLoader,
 ) -> None:
     gate = MaintenanceOperatorGate(settings)
-    bot = BotIdentity(id=99, username="yuko_bot")
+    bot = BotIdentity(id=99, username="mvsyukobot")
     stats = _Stats(gate)
-    docs = _Docs(gate)
     stats_message = _ReplyMessage(
         user_id=999999,
         chat_id=settings.maintenance_chat_id,
-        text="/stats@yuko_bot",
-    )
-    docs_message = _ReplyMessage(
-        user_id=999999,
-        chat_id=settings.maintenance_chat_id,
-        text="/docs@yuko_bot",
+        text="/stats@mvsyukobot",
     )
 
     await stats_command(stats_message, bot, stats)  # type: ignore[arg-type]
-    await docs_command(docs_message, bot, docs)  # type: ignore[arg-type]
+
+    assert stats_message.replies == []
+    assert stats.rendered == 0
+
+
+@pytest.mark.asyncio
+async def test_stats_and_docs_accept_live_bot_mention(settings: ConfigLoader) -> None:
+    gate = MaintenanceOperatorGate(settings)
+    bot = BotIdentity(id=99, username="mvsyukobot")
+    admin = settings.admin_ids[0]
+    stats = _Stats(gate)
+    docs = _Docs()
+    stats_message = _ReplyMessage(
+        user_id=admin,
+        chat_id=settings.maintenance_chat_id,
+        text="/stats@mvsyukobot",
+    )
+    docs_message = _ReplyMessage(
+        user_id=admin,
+        chat_id=settings.maintenance_chat_id,
+        text="/docs@MVSYukoBot",
+    )
+
+    await stats_command(stats_message, bot, stats)  # type: ignore[arg-type]
+    await docs_command(docs_message, bot, docs, _Commands())  # type: ignore[arg-type]
+
+    assert stats_message.replies == ["<b>Yuko /stats</b>"]
+    assert docs_message.replies == ["https://telegra.ph/Yuko-architecture"]
+
+
+@pytest.mark.asyncio
+async def test_commands_aimed_at_former_username_stay_silent(settings: ConfigLoader) -> None:
+    """Live OVH process is @mvsyukobot; /cmd@melvoice_bot is another bot."""
+    gate = MaintenanceOperatorGate(settings)
+    bot = BotIdentity(id=99, username="mvsyukobot")
+    admin = settings.admin_ids[0]
+    stats = _Stats(gate)
+    docs = _Docs()
+    stats_message = _ReplyMessage(
+        user_id=admin,
+        chat_id=settings.maintenance_chat_id,
+        text="/stats@melvoice_bot",
+    )
+    docs_message = _ReplyMessage(
+        user_id=admin,
+        chat_id=settings.maintenance_chat_id,
+        text="/docs@melvoice_bot",
+    )
+
+    await stats_command(stats_message, bot, stats)  # type: ignore[arg-type]
+    await docs_command(docs_message, bot, docs, _Commands())  # type: ignore[arg-type]
 
     assert stats_message.replies == []
     assert docs_message.replies == []
@@ -125,25 +200,13 @@ async def test_stats_and_docs_stay_silent_for_non_admin_in_maintenance(
 
 
 @pytest.mark.asyncio
-async def test_stats_and_docs_accept_bot_mention_in_maintenance(settings: ConfigLoader) -> None:
-    gate = MaintenanceOperatorGate(settings)
-    bot = BotIdentity(id=99, username="yuko_bot")
-    admin = settings.admin_ids[0]
-    stats = _Stats(gate)
-    docs = _Docs(gate)
-    stats_message = _ReplyMessage(
-        user_id=admin,
-        chat_id=settings.maintenance_chat_id,
-        text="/stats@yuko_bot",
-    )
-    docs_message = _ReplyMessage(
-        user_id=admin,
-        chat_id=settings.maintenance_chat_id,
-        text="/docs@yuko_bot",
-    )
+async def test_docs_publish_failure_uses_uk_and_en() -> None:
+    bot = BotIdentity(id=99, username="mvsyukobot")
+    uk_message = _ReplyMessage(user_id=7, chat_id=-2004, text="/docs", language_code="uk")
+    en_message = _ReplyMessage(user_id=7, chat_id=-2004, text="/docs", language_code="en")
 
-    await stats_command(stats_message, bot, stats)  # type: ignore[arg-type]
-    await docs_command(docs_message, bot, docs)  # type: ignore[arg-type]
+    await docs_command(uk_message, bot, _Docs(fail=True), _Commands("uk"))  # type: ignore[arg-type]
+    await docs_command(en_message, bot, _Docs(fail=True), _Commands("en"))  # type: ignore[arg-type]
 
-    assert stats_message.replies == ["<b>Yuko /stats</b>"]
-    assert docs_message.replies == ["https://telegra.ph/Yuko-architecture"]
+    assert uk_message.replies == [uk.DOCS_PUBLISH_FAILED]
+    assert en_message.replies == [en.DOCS_PUBLISH_FAILED]

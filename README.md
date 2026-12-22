@@ -70,7 +70,7 @@ Copy `.env.example` → `.env`. **Chat titles/names are free-form and ignored fo
 | `OPENAI_API_KEY` | OpenAI API key |
 | `ADMIN_IDS` | Comma-separated Telegram **user** IDs (admins) |
 | `MODERATION_CHAT_ID` | Numeric chat ID for `/report` cases |
-| `MAINTENANCE_CHAT_ID` | Numeric chat ID for maintenance notices and operator `/stats` / `/docs` |
+| `MAINTENANCE_CHAT_ID` | Numeric chat ID for maintenance notices and operator `/stats` |
 | `ALARM_CHAT_ID` | Numeric chat ID for alarm / membership notices |
 
 ### Optional
@@ -197,14 +197,15 @@ anime_bot/
 | `/idea <text>` | Feedback to the café team |
 | `/privacy` | Privacy policy |
 | `/report` | Report a message for moderation |
+| `/docs` | Publish architecture docs to Telegraph (any chat) |
 
-Admin menu CRUD (`/menu_add`, `/menu_remove`, `/menu_price`, …) is limited to `ADMIN_IDS`.
+Admin menu CRUD (`/menu_add`, `/menu_remove`, `/menu_price`, …) is limited to `ADMIN_IDS`. Operator `/stats` is limited to `ADMIN_IDS` inside `MAINTENANCE_CHAT_ID`.
 
 ---
 
 ## Deeper docs
 
-- [`docs/architecture.md`](docs/architecture.md) — rewrite intent, stack defaults, module boundaries. Support `/docs` publishes this file to Telegraph; Mermaid fences become Instant View images.
+- [`docs/architecture.md`](docs/architecture.md) — rewrite intent, stack defaults, module boundaries. `/docs` publishes this file to Telegraph from any chat; Mermaid fences become Instant View images.
 - [`AGENTS.md`](AGENTS.md) — short pointer for coding agents
 - `.env.example` — full env template with comments
 - `yuko/settings.py` — validated settings and `ConfigLoader`

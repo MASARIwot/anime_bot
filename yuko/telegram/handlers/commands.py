@@ -15,7 +15,7 @@ from yuko.services.menu import MenuService
 from yuko.services.picker import AnimePickerService
 from yuko.services.privacy import PrivacyService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
-from yuko.telegram.context import BotIdentity, command_target, thread_id_of
+from yuko.telegram.context import BotIdentity, command_aimed_elsewhere, thread_id_of
 from yuko.telegram.handlers.staff import post_staff_case
 from yuko.telegram.presenters.send import send_screen, try_ephemeral
 from yuko.telegram.presenters.keyboards import markup_for
@@ -47,10 +47,7 @@ async def _maybe_event_sticker(
 
 
 def _aimed_elsewhere(message: Message, bot: BotIdentity) -> bool:
-    _, target = command_target(message.text or "")
-    if not target:
-        return False
-    return target != (bot.username or "").lower()
+    return command_aimed_elsewhere(message.text or "", bot)
 
 
 async def _language(commands: CommandService, message: Message) -> str:

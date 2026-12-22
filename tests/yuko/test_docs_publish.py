@@ -1,4 +1,4 @@
-"""Operator /docs: Markdown→Telegraph publish + maintenance gating."""
+"""Public /docs: Markdown→Telegraph publish."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from yuko.settings import ConfigLoader
 
 def test_doc_catalog_files_exist_on_disk() -> None:
     """Runtime /docs reads these paths; the Docker image must ship the same tree."""
-    assert DOC_CATALOG, "DOC_CATALOG must list at least one operator doc"
+    assert DOC_CATALOG, "DOC_CATALOG must list at least one published doc"
     for doc_id, relative in DOC_CATALOG.items():
         path = (REPO_ROOT / relative).resolve()
         assert path.is_file(), f"{doc_id}: missing {relative} under {REPO_ROOT}"
@@ -169,24 +169,6 @@ def test_architecture_telegraph_payload_stays_under_64kb() -> None:
         and "flowchart" in str(node.get("children"))
         for node in nodes
     )
-
-
-@pytest.mark.asyncio
-async def test_docs_gated_to_maintenance_admins(settings: ConfigLoader, tmp_path: Path) -> None:
-    (tmp_path / "docs").mkdir()
-    (tmp_path / "docs" / "architecture.md").write_text("# Arch\n\nBody.\n", encoding="utf-8")
-    docs = DocsPublishService(
-        settings,
-        FakeTelegraph(),
-        repo_root=tmp_path,
-        diagrams=_NoDiagrams(),
-    )
-    admin = settings.admin_ids[0]
-    cafe_chat_id = -2004
-    assert docs.allowed(user_id=admin, chat_id=settings.maintenance_chat_id)
-    assert not docs.allowed(user_id=admin, chat_id=settings.moderation_chat_id)
-    assert not docs.allowed(user_id=admin, chat_id=cafe_chat_id)
-    assert not docs.allowed(user_id=999999, chat_id=settings.maintenance_chat_id)
 
 
 @pytest.mark.asyncio
