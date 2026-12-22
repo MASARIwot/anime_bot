@@ -83,7 +83,7 @@ Startup and wiring are split on purpose:
 
 | Piece | Role |
 |---|---|
-| `yuko/main.py` | Process entry: load config → engine/pool → Alembic → `build_runtime` → poll + scheduler |
+| `yuko/main.py` | Process entry: load config → engine/pool → Alembic → `build_runtime` → poll + scheduler; registers Bot session middlewares (`RetryAfterMiddleware`, `DepartureMiddleware`) |
 | `yuko/app.py` | **Composition root**: construct repositories, integrations, services, inject them into `RewriteRuntime`, build the aiogram dispatcher |
 
 ```mermaid
@@ -97,6 +97,8 @@ flowchart LR
 ```
 
 `build_runtime` is the only place that should `new` shared process-local collaborators (browse cache, browse busy lock, metrics recorder, catalog clients, …) and pass them in. Handlers read collaborators from the dispatcher; they do not construct them.
+
+Bot session middlewares (registered in `yuko.main` after runtime exists): **`RetryAfterMiddleware`** (inner) sleeps on Telegram 429 `retry_after` with a retry cap; **`DepartureMiddleware`** (outer) notes send failures that look like the bot left a chat — it does not treat flood-control `TelegramRetryAfter` as departure.
 
 Compose sets `DATABASE_URL` to the in-stack `postgres` service.
 

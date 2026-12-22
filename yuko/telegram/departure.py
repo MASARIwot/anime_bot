@@ -7,6 +7,7 @@ from typing import Any
 
 from aiogram import Bot
 from aiogram.client.session.middlewares.base import BaseRequestMiddleware, NextRequestMiddlewareType
+from aiogram.exceptions import TelegramRetryAfter
 from aiogram.methods.base import TelegramType
 
 from yuko.services.ops import OpsService
@@ -28,6 +29,9 @@ class DepartureMiddleware(BaseRequestMiddleware):
     ) -> Any:
         try:
             return await make_request(bot, method)
+        except TelegramRetryAfter:
+            # Flood control is transient; RetryAfterMiddleware owns the wait/retry.
+            raise
         except Exception as exc:
             chat_id = getattr(method, "chat_id", None)
             if self._busy or not isinstance(chat_id, int):
