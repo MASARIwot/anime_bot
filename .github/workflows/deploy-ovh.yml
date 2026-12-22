@@ -204,7 +204,7 @@ jobs:
           SSH_USER: ${{ secrets.OVH_SSH_USER }}
         run: |
           set -euo pipefail
-          scp -o IdentitiesOnly=yes \
+          scp \
             docker-compose.yml \
             "${SSH_USER}@${SSH_HOST}:${DEPLOY_PATH}/docker-compose.yml"
 
@@ -225,7 +225,7 @@ jobs:
           # Remote commands only. Do not print env files or secret values.
           # Pull the commit SHA tag, retag as :latest for compose, then
           # recreate only yuko. Leave postgres and the VPS .env untouched.
-          ssh -o IdentitiesOnly=yes "${SSH_USER}@${SSH_HOST}" \
+          ssh "${SSH_USER}@${SSH_HOST}" \
             "set -euo pipefail
              cd '${DEPLOY_PATH}'
              test -f docker-compose.yml
