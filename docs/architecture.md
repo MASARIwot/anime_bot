@@ -1,6 +1,6 @@
 # Yuko architecture (code on `main`)
 
-Short map for humans and coding agents. Prefer this file over older planning notes when they disagree with the tree.
+Living map for humans and coding agents. Prefer this file over older planning notes when they disagree with the tree. Update it when a boundary or composition-root wire changes — not when every leaf file moves.
 
 ## Product intent
 
@@ -34,41 +34,132 @@ Do not delete `main.py`, `agent/`, `handlers/`, `services/`, `config.py`, or `pe
 
 Dependency ranges live in **`pyproject.toml`**. Docker/CI install the pinned **`requirements.txt`** (`pip-compile` output). There is no `project.toml`.
 
-## Runtime shape
+## Layers (rewrite)
 
-```text
-Telegram update
-  → aiogram dispatcher / handlers (yuko/telegram)
-      → services (turn, commands, callbacks, watch, …)
-          → PydanticAI agents (model I/O only)
-          → repositories (Postgres)
-          → integrations (Jikan, search, media, ModelClient)
-  → scheduler (watch, summaries, retention, metrics rollup, pending expiry)
+Dependencies point inward. Document **boundaries**, not every file under a package.
+
+```mermaid
+flowchart TB
+  subgraph presentation ["Presentation — yuko/telegram"]
+    H[handlers / middleware]
+    P[presenters / delivery]
+  end
+  subgraph application ["Application — yuko/services"]
+    S[turn / commands / callbacks / watch / …]
+  end
+  subgraph domain_layer ["Domain — yuko/domain"]
+    D[dataclasses / enums — no I/O]
+  end
+  subgraph adapters ["Adapters"]
+    R[repositories — Postgres SQL]
+    A[agents — PydanticAI model I/O]
+    I[integrations — HTTP / media / ModelClient]
+  end
+  H --> S
+  H --> P
+  S --> D
+  S --> R
+  S --> A
+  S --> I
+  R --> D
+  A --> D
+  I --> D
 ```
 
-Startup (`yuko/main.py`): load `ConfigLoader` → open engine/pool → run Alembic → wire `yuko/app.py` → register command scopes → poll. Compose sets `DATABASE_URL` to the in-stack `postgres` service.
-
-## Package map (`yuko/`)
-
-| Area | Responsibility |
-|---|---|
-| `settings.py` | Env validation; single `ConfigLoader` |
-| `domain/` | Plain dataclasses/enums; no I/O |
-| `repositories/` | SQLAlchemy sessions; SQL stays here |
-| `services/` | Turn pipeline, gate, memory, menu, reports, watch, polls, gap notes, metrics/stats, Support `/docs` publisher, scheduler, entity lookup chain, … |
-| `agents/` | PydanticAI agents (reply, vibe, intent, triage, …) |
-| `telegram/` | Handlers, middleware, presenters, delivery |
-| `integrations/` | External HTTP / media / OpenAI client wrapper; `anime.py` + `anilist.py` fallback chain; `franchise.py` registry + `genshin.py` Project Amber catalog + `warhammer40k.py` Wahapedia 11e CSV catalog + `starrail.py` Project Yatta catalog; `steam.py` public Steam store game lookup; `steam_news.py` official per-app Steam store RSS; `telegraph.py` Support `/docs` publisher; `catalog_names.py` UA Cyrillic→Latin name resolver |
-| `db/` | Engine/pool, Alembic env, blocklist seed |
-| `importer/` | One-shot SQLite → Postgres cutover helper |
-| `i18n/` / `data/` | Strings and static menu/sticker data |
+| Layer | Package | Owns | Must not |
+|---|---|---|---|
+| **Presentation** | `yuko/telegram/` | aiogram handlers, middleware, presenters, send/delivery | Business rules, SQL, model prompts |
+| **Application** | `yuko/services/` | Turn pipeline, commands, callbacks, browse, metrics, Support `/docs` publish, scheduler | Import aiogram types; raw SQL |
+| **Domain** | `yuko/domain/` | Plain dataclasses/enums (`turn`, `catalog_browse`, `metrics`, `view`, …) | I/O of any kind |
+| **Adapters** | `repositories/`, `agents/`, `integrations/` | Postgres, PydanticAI, external HTTP/media (incl. Telegraph) | Call each other sideways into handlers |
 
 **Boundary rule:** handlers depend on services; services depend on repository protocols, agent facades, and clients. Layers below handlers should not import aiogram types.
+
+Other packages: `settings.py` (one `ConfigLoader`), `db/` (engine + Alembic), `importer/` (SQLite → Postgres cutover), `i18n/` + `data/` (strings and static menu/sticker data).
+
+## Composition root
+
+Startup and wiring are split on purpose:
+
+| Piece | Role |
+|---|---|
+| `yuko/main.py` | Process entry: load config → engine/pool → Alembic → `build_runtime` → poll + scheduler |
+| `yuko/app.py` | **Composition root**: construct repositories, integrations, services, inject them into `RewriteRuntime`, build the aiogram dispatcher |
+
+```mermaid
+flowchart LR
+  ENV[env / ConfigLoader] --> MAIN["yuko.main.run"]
+  MAIN --> APP["app.build_runtime"]
+  APP --> RT[RewriteRuntime]
+  RT --> DISP["build_dispatcher"]
+  DISP --> TG[Telegram poll]
+  RT --> SCH[Scheduler]
+```
+
+`build_runtime` is the only place that should `new` shared process-local collaborators (browse cache, browse busy lock, metrics recorder, catalog clients, …) and pass them in. Handlers read collaborators from the dispatcher; they do not construct them.
+
+Compose sets `DATABASE_URL` to the in-stack `postgres` service.
+
+## Catalog browse + cache
+
+Reusable café UX: named set → inline menu → photo + short sourced blurb → **Далі** / **Меню**. Ask → menu first (no LLM reply). New sets plug in as providers on `CatalogBrowseService`, not Warhammer-only forks.
+
+| Module | Responsibility |
+|---|---|
+| `domain/catalog_browse.py` | Ask parsing, set/card shapes — no I/O |
+| `services/catalog_browse.py` | Load set, build menu/card screens, pending callbacks |
+| `services/catalog_browse_cache.py` | **Injected** in-process TTL store for built `CatalogBrowseSet` + menu `Screen` |
+| `services/catalog_browse_busy.py` | **Injected** per-session busy gate; second Далі/Меню/pick → toast only |
+
+**`CatalogBrowseCache` is its own module**, constructed once in `app.build_runtime` and passed as `cache=` into `CatalogBrowseService`. It is not a module-global dict and not a bag other services mutate. Keys are `chat_id` + `set_id` + `language` + `thread_id` (default TTL 1h). Redis is out of scope: café session reuse inside one bot process is enough; process restart → cold miss.
+
+**`CatalogBrowseBusyLock`** is likewise injected at the composition root (not a global). While a catalog callback is in flight, further taps get «Чекай…» / «Wait…»; the lock releases after Telegram delivery so double-taps do not queue a photo train.
+
+```mermaid
+flowchart TB
+  ASK[UA/EN browse ask] --> TURN[TurnService]
+  CB[callback Далі/Меню/pick] --> CBSVC[CallbackService]
+  CBSVC --> BUSY[CatalogBrowseBusyLock]
+  TURN --> BROWSE[CatalogBrowseService]
+  CBSVC --> BROWSE
+  BROWSE --> CACHE[CatalogBrowseCache]
+  BROWSE --> CAT[CatalogRegistry / providers]
+  BROWSE --> MET[MetricsRecorder]
+  BROWSE --> PENDING[pending_actions repo]
+```
+
+Live sets today: Primarchs (`warhammer40k:primarchs`), Genshin characters (`genshin:characters`). Portrait/egress quirks stay under [Live UX / ops debt](#live-ux--ops-debt-pointer).
+
+## Metrics package
+
+Support `/stats` (no Prometheus). Hot-path timing writes samples; the scheduler rolls them up.
+
+| Module | Responsibility |
+|---|---|
+| `domain/metrics.py` | `MetricName`, sample/aggregate shapes, retention constants |
+| `repositories/metrics.py` | SQL for samples / minute / hourly |
+| `services/metrics/recorder.py` | Non-blocking queue → Postgres samples |
+| `services/metrics/timing.py` | `span` / `timed` (talks to `SampleSink` only) |
+| `services/metrics/retention.py` | Age TTL + minute/hour downsample |
+| `services/metrics/stats.py` | Support gate + aggregate render |
+
+Wired in the composition root: `MetricsRecorder`, `MetricsRetentionService`, `StatsService`. Catalog browse records `catalog_browse.menu` / `catalog_browse.card` through the injected recorder.
+
+## Docs publish (Support `/docs`)
+
+| Module | Responsibility |
+|---|---|
+| `integrations/telegraph.py` | Thin Telegraph HTTP client (`createAccount` / `createPage` / `editPage`) |
+| `services/docs_markdown.py` | Repo Markdown → Telegraph Node arrays |
+| `services/docs_publish.py` | Support gate + disk read + edit-or-create |
+
+Wired in the composition root as `DocsPublishService`. Always re-reads the catalog file from disk so deploys that change `docs/architecture.md` show up on the next `/docs`.
 
 ## Config surface (rewrite)
 
 Required env: `BOT_TOKEN`, `OPENAI_API_KEY`, `DATABASE_URL` (Compose-provided), `ADMIN_IDS`, `MODERATION_CHAT_ID`, `MAINTENANCE_CHAT_ID`, `ALARM_CHAT_ID`.  
 `FEEDBACK_CHAT_ID` defaults to `MAINTENANCE_CHAT_ID`. Repeated honest gaps (catalog/Steam miss, English-only news asked in Ukrainian, repeated asks to add a capability) post a few short Ukrainian lines with a count and gap type to `FEEDBACK_CHAT_ID`. That is not moderation Support. The job does not change code, prompt rules, or deploy.  
+Optional Support `/docs` Telegraph: `TELEGRAPH_ACCESS_TOKEN`, `TELEGRAPH_DOCS_PATH` (stable `editPage` path), `TELEGRAPH_AUTHOR_NAME` (default `Yuko`), `TELEGRAPH_API_BASE` (default `https://api.telegra.ph`). Without token/path the bot creates an account and page per process.  
 **Only numeric Telegram IDs matter**; chat display names are irrelevant to config.
 
 ## Tests and ops
@@ -97,11 +188,15 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 
 ## Operator `/stats` (Support)
 
-- `/stats` is Support-only: `ADMIN_IDS` inside `MODERATION_CHAT_ID`. No Prometheus.
-- Small metrics module (`yuko/services/metrics/`): **recorder** (non-blocking queue writes), **timing** (`span`/`timed`), **retention** (age TTL + downsample), **stats** (Support gate + aggregate render). Domain names live in `yuko/domain/metrics.py`; SQL in `yuko/repositories/metrics.py`.
-- Retention is age TTL + downsample, not a crude max-row-only policy: raw → **minute** (~90s), minutes keep **48h** then → **hourly**, hourly keep **14 days**. A raw-row cap is only an emergency backstop.
-- `/stats` reads minute rollups (+ any still-raw tip) for the last 24h: handlers, LLM, external tools, catalog browse.
-- `/docs` is Support-only (same gate as `/stats`). It reads `docs/architecture.md` from disk on every call and publishes to Telegraph (`yuko/integrations/telegraph.py` + `yuko/services/docs_publish.py`), then replies with the plain `telegra.ph` URL (Instant View / page — not a Mini App). Prefer `editPage` when `TELEGRAPH_ACCESS_TOKEN` + `TELEGRAPH_DOCS_PATH` are set (stable URL); otherwise create a page (token/path remembered in-process for later edits). Fresh after deploy because the Markdown is always re-read from the repo file.
+- `/stats` is Support-only: `ADMIN_IDS` inside `MODERATION_CHAT_ID`. Module map: [Metrics package](#metrics-package).
+- Retention: raw → **minute** (~90s), minutes keep **48h** → **hourly**, hourly keep **14 days**. A raw-row cap is only an emergency backstop.
+- Display: last 24h handlers / LLM / external tools / catalog browse (`n`, `p50`, `p95`, `max`, optional `err`).
+
+## Operator `/docs` (Support)
+
+- Same gate as `/stats`: `ADMIN_IDS` inside `MODERATION_CHAT_ID`.
+- Reads `docs/architecture.md` from disk on every call (fresh after deploy), publishes via Telegraph (`integrations/telegraph.py` + `services/docs_publish.py` + `services/docs_markdown.py`), replies with a plain `telegra.ph` URL (Instant View / page — not a Mini App).
+- Prefer `editPage` when `TELEGRAPH_ACCESS_TOKEN` + `TELEGRAPH_DOCS_PATH` are set (stable URL); otherwise create a page (token/path remembered in-process). Edit failure falls back to create.
 
 ## Moderation → Support (`MODERATION_CHAT_ID`)
 
@@ -122,7 +217,7 @@ Known themes agents should not re-discover blindly:
 - **Posters** — success often depends on **AniList** when Jikan is down (verified Totoro/Mushishi).
 - **Genshin catalog** — live path is **Project Amber** (`gi.yatta.moe`) only: current roster (Raiden, Furina, …) and character splash/icon PNGs. A catalog miss stays an honest miss — no genshin.dev / gsi.fly.dev chain, and an LLM-only answer is not a catalog hit. UA Cyrillic names (Альбедо, Ху Тао, Фуріна, Райден) and common case forms (фото Фуріни) resolve via `CatalogNameResolver` alias + nominative guesses + transliteration before index match. Character photo asks attach catalog media via the same Telegram `send_photo` path as anime posters. Photo captions use the café UA name when one exists (`Фуріна`); catalog search and API ids stay Latin.
 - **Warhammer 40k catalog** — live path is **Wahapedia 11th-edition CSV** (`wahapedia.ru/wh40k11ed`) only: current datasheets (Guilliman, Captain Titus, Intercessor Squad, …). Wahapedia has no query API, so the client parses the public export. OpenHammer is a thinner Railway wrapper without art; Lexicanum’s API returned 403; Fandom is a lore wiki rather than the current unit roster. Datasheet pages have no unit portraits, so ordinary single-unit photo asks stay honest. UA names (Гілліман, Гіллімана, Абаддон) resolve via `CatalogNameResolver` before index match.
-- **Catalog browse menu** — reusable café UX (`CatalogBrowseService`): named set → inline menu → photo + short sourced UA blurb → **Далі** / **Меню**. Primarchs are the first live set (Wahapedia Primarch Epic Hero legends; portraits from `40k.gallery` / `artwork.40k.gallery` because Fandom `pageimages` CDN is Cloudflare-blocked for Telegram attach). Genshin character menus reuse Project Amber splash art and match UA/EN «меню genshin», «те саме для геншин», and character-roster phrasing (named single-character photo asks stay on franchise attach). New sets plug in as providers, not Warhammer-only code. Ask → menu first (no LLM reply); cards never dump English Role/Edition/Loadout spam; UA faction labels fold curly apostrophes (`Emperor’s Children` → `Діти Імператора`). Built card sets + menu screens reuse an in-process `CatalogBrowseCache` keyed by chat + set id (+ language/thread) with a short TTL — no Redis; process restart is a cold miss. `CatalogBrowseBusyLock` (injected) ignores further Далі/Меню/name taps while a catalog callback is in flight — toast «Чекай…» / «Wait…», release after delivery so double-taps do not queue a photo train.
+- **Catalog browse menu** — module map: [Catalog browse + cache](#catalog-browse--cache) (includes injected `CatalogBrowseCache` + `CatalogBrowseBusyLock`). Live Primarch portraits from `40k.gallery` / `artwork.40k.gallery` (Fandom `pageimages` CDN Cloudflare-blocked for Telegram attach). Genshin menus reuse Project Amber splash art; UA/EN «меню genshin» / «те саме для геншин» / roster phrasing open browse (named single-character photo asks stay on franchise attach). Cards never dump English Role/Edition/Loadout spam; UA faction labels fold curly apostrophes (`Emperor’s Children` → `Діти Імператора`).
 - **Honkai: Star Rail catalog** — live path is **Project Yatta** (`sr.yatta.moe`) only: current playable roster (Kafka, Firefly, Castorice, Cyrene, …) and character splash/icon PNGs on the same host. A catalog miss stays an honest miss — no StarRailRes / Hakush / Fandom chain. StarRailRes is a GitHub JSON dump without a query API; Hakush.in did not resolve here; Honey Hunter is Cloudflare-walled; Fandom is a lore wiki; Enka is a player showcase. UA Cyrillic names (Кафка, Світлячок, Ахерон) and common case forms (фото Кафки) resolve via `CatalogNameResolver` before index match. Character photo asks attach catalog media via the same Telegram `send_photo` path as anime posters. Splash PNGs over Telegram’s 5 MB URL cap fall back to the medium icon.
 - **Steam game lookup** — live path is the public **Steam store** (`store.steampowered.com`) only: `/api/storesearch/` to resolve a UA/EN name, then `/api/appdetails` for name, public price, platforms, short description, and header/capsule image. No Steam Web API key. A miss stays an honest miss — no SteamSpy / CheapShark chain, and an LLM-only answer is not a store hit. UA titles (Відьмак 3, Елден Рінг, Кіберпанк) resolve via `CatalogNameResolver` alias + transliteration before search. Header image attaches on a store hit via the same Telegram `send_photo` path as anime posters. UA captions use the café name when one exists (`Елден Рінг`); store search stays on the English alias. UA price copy uses `грн`. The café menu currency wording is unchanged.
 - **Steam news** — `/news` stays anime. Free-text «новини Steam», «що нового в іграх», and a Steam row on the anime news board open a pick/detail/back menu of official headlines. Named asks («новини Відьмак 3») resolve through the existing store lookup, then that app's official RSS (`/feeds/news/app/{appid}/?l=ukrainian&cc=UA`, English otherwise). The unnamed board is seeded from games people already ask (Witcher 3, Hades, Elden Ring, Cyberpunk, and similar) and merged by date — not all of Steam. Empty or English-only feeds are stated honestly. The reply model can also call the same `steam_news` tool during a turn. Unfiltered `GetNewsForApp` and the global `/feeds/news/` board are not used. Free-text Steam news must not fall through to DuckDuckGo.
@@ -135,3 +230,7 @@ Known themes agents should not re-discover blindly:
 - Do not port legacy LangGraph nodes into `yuko/` one-for-one; reimplement behind services.
 - Do not read env ad hoc outside `ConfigLoader` / legacy `config.py` loaders.
 - Do not introduce free-threaded Python or a second ORM beside SQLAlchemy async for the rewrite.
+
+## Keeping this doc alive
+
+When you change a **boundary** (new layer dependency, new injected collaborator in `app.build_runtime`, new browse/metrics module), update the matching section here in the same PR. Do not dump file inventories; name the module and what it owns.
