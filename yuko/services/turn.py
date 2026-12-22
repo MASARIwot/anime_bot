@@ -39,7 +39,7 @@ from yuko.repositories.messages import MessageRepository
 from yuko.repositories.moderation import ModerationRepository
 from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.repositories.users import UserRepository
-from yuko.services.cafe_flirt import pick_cafe_flirt_reply
+from yuko.services.cafe_flirt import looks_like_addressed_flirt, pick_cafe_flirt_reply
 from yuko.services.entity_lookup import (
     EntityLookupChain,
     _BOT_NOISE,
@@ -1128,6 +1128,15 @@ class TurnService:
             )
             state.confirmations = tuple(prompts)
         self._clock.mark(state.request.chat_id)
+        if (
+            draft.text
+            and state.request.chat_type in {"group", "supergroup"}
+            and (
+                state.gate_reason == "flirt"
+                or looks_like_addressed_flirt(state.text)
+            )
+        ):
+            self._clock.mark_group_flirt(state.request.chat_id, state.text)
 
     def present(self, state: _TurnState) -> TurnResult:
         state.steps.append("present")
