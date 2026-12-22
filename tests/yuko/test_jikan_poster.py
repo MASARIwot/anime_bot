@@ -33,7 +33,7 @@ class _SlowSession:
     async def __aexit__(self, *args):
         return False
 
-    def get(self, url):
+    def get(self, url, **_kwargs):
         return _SlowResponse(self.timeout)
 
 
@@ -107,7 +107,7 @@ async def test_jikan_search_cache_avoids_second_network_call() -> None:
         async def __aexit__(self, *args):
             return False
 
-        def get(self, url):
+        def get(self, url, **_kwargs):
             return _OkResponse(payload)
 
     class _OkResponse:

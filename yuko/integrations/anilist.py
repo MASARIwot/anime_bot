@@ -11,6 +11,8 @@ from typing import Any
 
 import aiohttp
 
+from yuko.integrations.http_session import session_scope
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_ANILIST_URL = "https://graphql.anilist.co"
@@ -136,11 +138,13 @@ class AniListClient:
         timeout: aiohttp.ClientTimeout | None = None,
         max_attempts: int = _MAX_ATTEMPTS,
         retry_delay: float = _RETRY_DELAY_SECONDS,
+        session: aiohttp.ClientSession | None = None,
     ) -> None:
         self._endpoint = (endpoint or DEFAULT_ANILIST_URL).rstrip("/")
         self._timeout = timeout or _REQUEST_TIMEOUT
         self._max_attempts = max(1, max_attempts)
         self._retry_delay = max(0.0, retry_delay)
+        self._session = session
         self._airing: list[dict[str, Any]] | None = None
         self._fetched_at: datetime | None = None
         self._search_cache: dict[str, tuple[datetime, dict[str, Any]]] = {}
@@ -227,11 +231,14 @@ class AniListClient:
         payload = {"query": query, "variables": variables}
         for attempt in range(1, self._max_attempts + 1):
             try:
-                async with aiohttp.ClientSession(
+                async with session_scope(
+                    self._session,
                     timeout=self._timeout,
-                    skip_auto_headers=["Accept-Encoding"],
+                    session_cls=aiohttp.ClientSession,
                 ) as session:
-                    async with session.post(self._endpoint, json=payload) as response:
+                    async with session.post(
+                        self._endpoint, json=payload, timeout=self._timeout
+                    ) as response:
                         try:
                             data = await response.json(content_type=None)
                         except Exception:

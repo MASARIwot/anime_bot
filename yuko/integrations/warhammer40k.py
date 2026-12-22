@@ -26,6 +26,8 @@ from urllib.parse import quote
 
 import aiohttp
 
+from yuko.integrations.http_session import session_scope
+
 from yuko.domain.franchise import CatalogEntry
 from yuko.integrations.catalog_names import (
     CatalogNameResolver,
@@ -171,12 +173,14 @@ class Warhammer40kCatalogClient:
         max_attempts: int = _MAX_ATTEMPTS,
         retry_delay: float = _RETRY_DELAY_SECONDS,
         name_resolver: CatalogNameResolver | None = None,
+        session: aiohttp.ClientSession | None = None,
     ) -> None:
         self._base = (base_url or DEFAULT_WARHAMMER40K_BASE).rstrip("/")
         self._timeout = timeout or _REQUEST_TIMEOUT
         self._max_attempts = max(1, max_attempts)
         self._retry_delay = max(0.0, retry_delay)
         self._names = name_resolver or default_warhammer40k_name_resolver()
+        self._session = session
         self._index_cache: tuple[datetime, list[dict[str, Any]]] | None = None
         self._entry_cache: dict[str, tuple[datetime, CatalogEntry]] = {}
         self._last_transport_error = False
@@ -397,12 +401,15 @@ class Warhammer40kCatalogClient:
         self._last_transport_error = False
         for attempt in range(1, self._max_attempts + 1):
             try:
-                async with aiohttp.ClientSession(
+                async with session_scope(
+                    self._session,
                     timeout=self._timeout,
                     headers=_CSV_HEADERS,
-                    skip_auto_headers=["Accept-Encoding"],
+                    session_cls=aiohttp.ClientSession,
                 ) as session:
-                    async with session.get(url) as response:
+                    async with session.get(
+                        url, headers=_CSV_HEADERS, timeout=self._timeout
+                    ) as response:
                         if response.status == 404:
                             return None
                         text = await response.text(encoding="utf-8", errors="replace")

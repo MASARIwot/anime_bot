@@ -30,10 +30,10 @@ class _SlowSession:
     async def __aexit__(self, *args):
         return False
 
-    def get(self, url):
+    def get(self, url, **_kwargs):
         return _SlowResponse(self.timeout)
 
-    def head(self, url, allow_redirects=True):
+    def head(self, url, allow_redirects=True, **_kwargs):
         return _SlowResponse(self.timeout)
 
 
@@ -65,10 +65,10 @@ class _ScriptedSession:
     async def __aexit__(self, *args):
         return False
 
-    def get(self, url: str):
+    def get(self, url: str, **_kwargs):
         return _ScriptedResponse(url, self.responses)
 
-    def head(self, url: str, allow_redirects: bool = True):
+    def head(self, url: str, allow_redirects: bool = True, **_kwargs):
         return _ScriptedHead(url, self.heads)
 
 
@@ -566,11 +566,11 @@ async def test_starrail_entry_cache_avoids_second_network_call() -> None:
     calls: list[str] = []
 
     class _CountingSession(_ScriptedSession):
-        def get(self, url: str):
+        def get(self, url: str, **_kwargs):
             calls.append(url)
             return _ScriptedResponse(url, self.responses)
 
-        def head(self, url: str, allow_redirects: bool = True):
+        def head(self, url: str, allow_redirects: bool = True, **_kwargs):
             calls.append(f"HEAD:{url}")
             return _ScriptedHead(url, self.heads)
 

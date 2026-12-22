@@ -40,7 +40,15 @@ async def open_runtime(
     return resolved, engine, sessions, models
 
 
-async def close_runtime(engine: AsyncEngine, models: ModelClient | None = None) -> None:
+async def close_runtime(
+    engine: AsyncEngine,
+    models: ModelClient | None = None,
+    *,
+    http_session=None,
+) -> None:
+    from yuko.integrations.http_session import close_outbound_session
+
+    await close_outbound_session(http_session)
     if models is not None:
         await models.aclose()
     await dispose_engine(engine)
@@ -125,7 +133,11 @@ async def run() -> None:
         raise
     finally:
         await bot.session.close()
-        await close_runtime(engine, models)
+        await close_runtime(
+            engine,
+            models,
+            http_session=runtime.http_session if runtime is not None else None,
+        )
 
 
 def main() -> None:
