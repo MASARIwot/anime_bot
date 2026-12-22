@@ -9,6 +9,7 @@ import aiohttp
 import pytest
 
 from yuko.integrations.anime import JikanClient
+from yuko.integrations.http_metrics import OutboundHttpSession
 from yuko.integrations.http_session import (
     close_outbound_session,
     create_outbound_session,
@@ -21,6 +22,24 @@ async def test_create_outbound_session_has_pooled_connector() -> None:
     session = create_outbound_session(limit=8, limit_per_host=4)
     try:
         assert isinstance(session, aiohttp.ClientSession)
+        assert not session.closed
+        assert isinstance(session.connector, aiohttp.TCPConnector)
+        assert session.connector.limit == 8
+        assert session.connector.limit_per_host == 4
+    finally:
+        await close_outbound_session(session)
+        assert session.closed
+
+
+@pytest.mark.asyncio
+async def test_create_outbound_session_with_metrics_keeps_pool() -> None:
+    class _Sink:
+        def record(self, name: str, duration_ms: float, *, ok: bool = True) -> None:
+            return None
+
+    session = create_outbound_session(limit=8, limit_per_host=4, metrics=_Sink())
+    try:
+        assert isinstance(session, OutboundHttpSession)
         assert not session.closed
         assert isinstance(session.connector, aiohttp.TCPConnector)
         assert session.connector.limit == 8
