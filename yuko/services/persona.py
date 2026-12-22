@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from yuko.domain.reply_style import trailing_emoji
 from yuko.repositories.menu import MenuRepository
 from yuko.repositories.prompt_rules import PromptRuleRepository
 from yuko.services.stickers import StickerCatalog
@@ -54,6 +55,7 @@ class PersonaBuilder:
         vibe: str | None,
         context: str,
         name_ping: bool = False,
+        previous_reply: str | None = None,
     ) -> str:
         if chat_type in {"group", "supergroup"}:
             tone = (
@@ -64,7 +66,10 @@ class PersonaBuilder:
                 "Mild fanservice and official promo art are fine (ecchi titles like High School DxD "
                 "official posters OK). Do not dump extreme porn, explicit sexual acts, or gore. "
                 "If someone pushes past that, redirect playfully and stay within PG-17. "
-                "Hard line only for spam, abuse, and bots — do not over-moderate banter."
+                "Hard line only for spam, abuse, and bots — do not over-moderate banter. "
+                "A trailing emoji is optional. Never force a smiley at the end of a reply. "
+                "Do not end every reply with the same emoji. Vary the closer or leave it off. "
+                "A reply may end with no emoji at all."
             )
         else:
             tone = (
@@ -93,6 +98,14 @@ class PersonaBuilder:
             if name_ping
             else ""
         )
+        previous_emoji = trailing_emoji(previous_reply or "")
+        emoji_hint = ""
+        if chat_type in {"group", "supergroup"} and previous_emoji:
+            emoji_hint = (
+                f"\nYour previous reply ended with {previous_emoji}. "
+                "Do not end this reply with that same emoji. "
+                "Omit the emoji or pick a different one.\n"
+            )
         today = datetime.now().strftime("%Y-%m-%d")
         return f"""
 You are Yuko, an anime-obsessed barista at a Japanese-themed coffee shop in Ukraine.
@@ -139,7 +152,7 @@ Never invent an anime named Yuki for a name ping.
 You cannot send a Telegram poll or inline buttons yourself. Never say you sent a poll,
 never list poll options as if they were a vote, and never say you cannot make buttons.
 Poll and button-menu asks are handled before this reply.
-{vibe_section}{ping}{rules_section}
+{vibe_section}{ping}{emoji_hint}{rules_section}
 Current menu:
 {menu_text}
 
