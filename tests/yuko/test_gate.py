@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from yuko.domain.addressing import YUKO
 from yuko.domain.turn import Mention, TurnRequest
 from yuko.services.gate import (
     ReplyClock,
+    addresses_bot,
     decide,
     is_moderation_tag_request,
     looks_like_clear_report,
@@ -55,6 +57,66 @@ def test_name_trigger_opens_the_gate() -> None:
     decision = decide(_request(text="youko, ти тут?"))
     assert decision.should_reply is True
     assert decision.reason == "name"
+
+
+NAME_LOOKALIKES = (
+    "ну ти й падлюка",
+    "гадюка в траві",
+    "яка ж злюка сьогодні",
+    "Злюка!",
+    "Йоко Оно співає",
+    "yoko ono is overrated",
+    "каюка всім",
+    "@yuko_bot2 привіт",
+    "юкон це річка",
+)
+
+NAME_CALLS = (
+    "Юко, привіт",
+    "юко ти тут?",
+    "Привіт, Юко!",
+    "Юка, глянь",
+    "Юкочко, порадь щось",
+    "дякую, юкочка",
+    "Юко-тян, кава?",
+    "YUKO help",
+    "youko, ти тут?",
+)
+
+
+def test_name_lookalikes_are_not_a_name_call() -> None:
+    for text in NAME_LOOKALIKES:
+        decision = decide(_request(text=text))
+        assert decision.reason not in {"name", "mention"}, text
+        assert decision.name_ping is False, text
+        assert addresses_bot(_request(text=text)) is False, text
+
+
+def test_name_lookalikes_in_plain_chat_stay_silent() -> None:
+    for text in ("гадюка в траві", "Йоко Оно співає", "юкон це річка", "каюка всім"):
+        assert decide(_request(text=text)).should_reply is False, text
+
+
+def test_name_and_case_forms_open_the_gate() -> None:
+    for text in NAME_CALLS:
+        decision = decide(_request(text=text))
+        assert decision.should_reply is True, text
+        assert decision.reason == "name", text
+        assert decision.name_ping is True, text
+        assert addresses_bot(_request(text=text)) is True, text
+
+
+def test_handle_in_text_matches_only_the_whole_handle() -> None:
+    assert decide(_request(text="привіт @yuko_bot")).reason == "mention"
+    assert decide(_request(text="привіт @YUKO_BOT!")).reason == "mention"
+    assert addresses_bot(_request(text="привіт @yuko_bot"))
+    assert not addresses_bot(_request(text="привіт @yuko_bot_fan"))
+
+
+def test_bot_address_matcher_strips_name_and_handle_noise() -> None:
+    assert " ".join(YUKO.strip("@yuko_bot Юко спам").split()) == "спам"
+    assert YUKO.strip("падлюка") == "падлюка"
+    assert looks_like_clear_report("Юко, тут спам")
 
 
 def test_keyword_chime_in_respects_cooldown() -> None:

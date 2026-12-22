@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
-from contextlib import asynccontextmanager
 
 from aiogram import Bot, Router
-from aiogram.enums import ChatAction
 from aiogram.types import Message
 
 from yuko.integrations.anime import AnimeLookup
@@ -17,12 +14,13 @@ from yuko.services.ops import OpsService
 from yuko.services.privacy import PrivacyService
 from yuko.services.reports import ReportService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
-from yuko.services.turn import TurnService, wants_nearby_media
+from yuko.services.turn import TurnService
 from yuko.settings import ConfigLoader
-from yuko.telegram.context import BotIdentity, apply_prepared_media, command_target, turn_request_from_message
+from yuko.telegram.admission import TelegramReplyAdmission
+from yuko.telegram.context import BotIdentity, command_target, turn_request_from_message
 from yuko.telegram.handlers.commands import _refresh_delete_rights
 from yuko.telegram.handlers.staff import post_staff_case
-from yuko.telegram.media import prepare_media, recent_media_cache
+from yuko.telegram.media import MessageMedia, recent_media_cache
 from yuko.telegram.notices import send_notice
 from yuko.telegram.presenters.reaction import set_quiet_reaction
 from yuko.telegram.presenters.send import send_turn_result
@@ -30,35 +28,6 @@ from yuko.telegram.presenters.send import send_turn_result
 logger = logging.getLogger(__name__)
 
 router = Router()
-
-
-@asynccontextmanager
-async def typing(bot: Bot, chat_id: int, media_kind: str | None):
-    action = ChatAction.TYPING
-    if media_kind == "photo":
-        action = ChatAction.UPLOAD_PHOTO
-    elif media_kind in {"video", "animation"}:
-        action = ChatAction.UPLOAD_VIDEO
-    stop = asyncio.Event()
-
-    async def keep() -> None:
-        while not stop.is_set():
-            try:
-                await bot.send_chat_action(chat_id, action)
-            except Exception as exc:
-                logger.debug("chat action failed: %s", type(exc).__name__)
-            await asyncio.sleep(4)
-
-    try:
-        await bot.send_chat_action(chat_id, action)
-    except Exception:
-        pass
-    task = asyncio.create_task(keep())
-    try:
-        yield
-    finally:
-        stop.set()
-        task.cancel()
 
 
 @router.message()
@@ -109,34 +78,17 @@ async def handle_message(
 
     await _maybe_quiet_reaction(message, bot, privacy=privacy, config=config)
 
-    # Show typing/draft before media download + tools so the chat is not dead during waits.
-    private = str(message.chat.type) == "private"
-    if private:
-        from yuko.telegram.presenters.send import show_draft
-
-        await show_draft(bot, message.chat.id, message.message_id or 1, "")
     # Keep delete-rights fresh so flood /moderate Support cases can offer Delete.
-    if reports is not None and not private:
+    if reports is not None and str(message.chat.type) != "private":
         await _refresh_delete_rights(bot, message, reports, bot_identity)
-    async with typing(bot, message.chat.id, None):
-        prepared = await prepare_media(bot, message)
-        cache = recent_media_cache()
-        text_for_media = message.text or message.caption or ""
-        # Follow-up "на фото ти" may reply to the bot, not the photo — reuse nearby bytes.
-        if prepared.kind is None and wants_nearby_media(text_for_media):
-            nearby = cache.get(message.chat.id)
-            if nearby is not None and nearby.kind is not None:
-                prepared = nearby
-        elif prepared.kind is not None:
-            cache.remember(message.chat.id, prepared)
-        request = apply_prepared_media(turn_request_from_message(message, bot=bot_identity), prepared)
-        if request.media_kind in {"photo", "video", "animation"}:
-            try:
-                action = ChatAction.UPLOAD_PHOTO if request.media_kind == "photo" else ChatAction.UPLOAD_VIDEO
-                await bot.send_chat_action(message.chat.id, action)
-            except Exception:
-                pass
-        result = await turns.handle(request)
+    media = MessageMedia(bot, message)
+    nearby = recent_media_cache()
+    nearby.remember(message.chat.id, media)
+    request = turn_request_from_message(message, bot=bot_identity)
+    # The draft/typing cue and the media download start only once the turn
+    # service has decided she replies (see TelegramReplyAdmission.open).
+    async with TelegramReplyAdmission(bot, message, media=media, nearby=nearby) as admission:
+        result = await turns.handle(request, admission=admission)
 
     if result.staff_case is not None and reports is not None:
         await post_staff_case(

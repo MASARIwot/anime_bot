@@ -567,15 +567,34 @@ def test_wants_media_analysis_with_bytes_even_without_hint() -> None:
     assert wants_media_analysis("на фото ти", "photo", has_bytes=False)
 
 
-def test_recent_media_cache_stores_nearby_photo() -> None:
-    from yuko.telegram.media import PreparedMedia, recent_media_cache
+@pytest.mark.asyncio
+async def test_recent_media_cache_stores_nearby_photo_without_downloading() -> None:
+    from yuko.telegram.media import MessageMedia, recent_media_cache
 
     cache = recent_media_cache()
     cache.clear()
-    prepared = PreparedMedia(kind="photo", mime="image/jpeg", data=b"near", frames=(b"near",))
-    cache.remember(-5530821534, prepared)
-    assert cache.get(-5530821534) == prepared
+    bot = FakeDownloadBot(b"near")
+    media = MessageMedia(bot, _photo_message(chat=Chat(id=-5530821534, type="supergroup")))
+    cache.remember(-5530821534, media)
+    assert cache.get(-5530821534) is media
     assert cache.get(-1) is None
+    assert bot.calls == []
+
+    first = await media.load()
+    second = await media.load()
+    assert first.frames == (b"near",)
+    assert second is first
+    assert bot.calls == ["large"]
+
+
+def test_recent_media_cache_ignores_messages_without_media() -> None:
+    from yuko.telegram.media import MessageMedia, recent_media_cache
+
+    cache = recent_media_cache()
+    cache.clear()
+    plain = _photo_message(photo=None, caption=None, text="просто текст")
+    cache.remember(-100, MessageMedia(FakeDownloadBot(b""), plain))
+    assert cache.get(-100) is None
 
 
 @pytest.mark.asyncio
