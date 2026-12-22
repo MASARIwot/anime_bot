@@ -96,6 +96,8 @@ def test_catalog_browse_ask_opens_group_gate_without_name() -> None:
         "меню genshin",
         "меню для геншин імпакту",
         "меню примархів",
+        "Зроби меню карток таро",
+        "меню таро",
     ):
         decision = decide(_request(chat_id=-5530821534, chat_type="group", text=text))
         assert decision.should_reply is True, text

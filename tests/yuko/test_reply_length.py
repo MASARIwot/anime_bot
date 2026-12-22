@@ -55,6 +55,12 @@ def test_live_short_question_is_brief_and_control_stays_open() -> None:
     assert POLICY.classify("Юко, як там вечір?", chat_type="supergroup") is ReplyLength.BRIEF
     assert POLICY.classify("Юко, хто виграв Steam Awards?", chat_type="group") is ReplyLength.BRIEF
     assert POLICY.classify(CONTROL_ASK, chat_type="supergroup") is ReplyLength.OPEN
+    assert POLICY.classify(
+        "Юко це серйозні речі 😂 а не судо наука", chat_type="supergroup"
+    ) is ReplyLength.BRIEF
+    assert POLICY.classify("Інколи виклик", chat_type="supergroup") is ReplyLength.BRIEF
+    assert POLICY.is_joke_ask("Юко це серйозні речі 😂 а не судо наука")
+    assert POLICY.is_joke_ask("Інколи виклик")
     assert POLICY.is_short_reaction("Юко чого так")
     assert not POLICY.is_short_reaction("Юко, хто виграв Steam Awards?")
 
@@ -82,6 +88,29 @@ def test_brief_fit_keeps_the_fact_and_drops_the_lecture() -> None:
     assert "обіцяю" not in corrected.lower()
     assert "аніме" not in corrected.lower()
     assert corrected.count(".") + corrected.count("!") + corrected.count("?") <= 2
+
+
+TAROT_JOKE_ASK = "Юко це серйозні речі 😂 а не судо наука"
+TAROT_LECTURE = (
+    "Жарт зрозуміла: у чаті це звучить серйозніше, ніж картинка на скатертині. "
+    "Вибач, я знову відповіла надто сухо. "
+    "Законопроєкт про штрафи за платне ворожіння — це окрема юридична тема. "
+    "Варто пам'ятати, що карти Таро самі по собі лишаються символічними. "
+    "Обіцяю далі говорити як судова наука, а не як кафе."
+)
+TAROT_JOKE_TAKE = "Серйозні речі лишаю картам. Я тут лише тасую колоду."
+
+
+def test_tarot_joke_drops_the_lecture_and_the_stacked_apology() -> None:
+    fitted = POLICY.fit(TAROT_LECTURE, ask=TAROT_JOKE_ASK, length=ReplyLength.BRIEF)
+    lowered = fitted.lower()
+    assert "вибач" not in lowered
+    assert "обіцяю" not in lowered
+    assert "законопроєкт" not in lowered
+    assert "штраф" not in lowered
+    assert fitted.count(".") + fitted.count("!") + fitted.count("?") <= 2
+    kept = POLICY.fit(TAROT_JOKE_TAKE, ask=TAROT_JOKE_ASK, length=ReplyLength.BRIEF)
+    assert kept == TAROT_JOKE_TAKE
 
 
 @pytest.mark.asyncio
@@ -114,6 +143,8 @@ async def test_group_persona_asks_for_a_brief_take_on_a_short_question(sessions)
     assert "brief take in one or two" not in fuller.lower()
     assert "light joke or light flirt" in brief.lower()
     assert "do not invent news" in brief.lower()
+    assert "match the room" in brief.lower()
+    assert "joke or tease" in brief.lower()
 
 
 @pytest.mark.asyncio
@@ -228,3 +259,54 @@ async def test_misread_word_is_corrected_without_a_second_speech(sessions) -> No
     assert delivered.count(".") <= 2
     assert len(delivered) < len(MISREAD_WALL)
     assert "reply_length" in result.steps
+
+
+@pytest.mark.asyncio
+async def test_tarot_chat_joke_stays_short_and_does_not_lecture(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Owner")
+    reply = FakeReply(ReplyDraft(text=TAROT_LECTURE, language="uk"))
+    turns, fake, _intent, _vibe = await build_turns(sessions, reply=reply)
+    result = await turns.handle(
+        turn(
+            text=TAROT_JOKE_ASK,
+            chat_id=-1001393208724,
+            display_name="Owner",
+        )
+    )
+    assert result.kind == "reply"
+    delivered = result.messages[0].text
+    lowered = delivered.lower()
+    assert "вибач" not in lowered
+    assert "обіцяю" not in lowered
+    assert "законопроєкт" not in lowered
+    assert "штраф" not in lowered
+    assert delivered.count(".") + delivered.count("!") + delivered.count("?") <= 2
+    assert "brief take" in fake.last_system.lower()
+    assert "match the room" in fake.last_system.lower()
+    assert "do not invent" in fake.last_system.lower()
+    assert "reply_length" in result.steps
+
+
+@pytest.mark.asyncio
+async def test_inkoly_vyklyk_does_not_get_a_careful_lecture(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Owner")
+    wall = (
+        "Так, інколи люди жартують про виклик. "
+        "Водночас платне ворожіння можуть штрафувати за новим законопроєктом. "
+        "Важливо розуміти юридичну відповідальність і не плутати символ із наукою."
+    )
+    reply = FakeReply(ReplyDraft(text=wall, language="uk"))
+    turns, fake, _intent, _vibe = await build_turns(sessions, reply=reply)
+    result = await turns.handle(
+        turn(text="Юко, інколи виклик", chat_id=-1001393208724, display_name="Owner")
+    )
+    delivered = result.messages[0].text
+    assert "законопроєкт" not in delivered.lower()
+    assert "штраф" not in delivered.lower()
+    assert "відповідальн" not in delivered.lower()
+    assert delivered.count(".") <= 2
+    assert "reply_length" in result.steps
+    assert "match the room" in fake.last_system.lower()
+

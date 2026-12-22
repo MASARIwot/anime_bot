@@ -24,7 +24,7 @@ intent is one of:
 - web_search: asking to search, find news, or get current info not about one anime title or game entity. A follow-up «Погугли» / “google it” is web_search; query is the recent topic, not the word погугли.
 - watch_create: asking to watch, follow, or periodically check a subject later
 - poll_create: asking to make a poll, vote, or опитування; query is empty unless they named the topic
-- none: casual chat, coffee, opinions
+- none: casual chat, coffee, opinions, and named catalog menus (tarot cards, Genshin, Primarchs)
 Set ambiguous when the subject is unclear.
 Prefer entity_lookup over anime_search or game_search when the user only names a person/thing without saying anime or a game franchise.
 Use steam_search when the user names Steam, стім, or asks about a PC/Steam game title, price, or platforms.
@@ -53,6 +53,8 @@ Ukrainian examples:
 "давай голосування, що дивимось" → poll_create
 "зроби опитування хто з них краще" → poll_create
 "зроби меню з кнопочками і текстом і фото" → poll_create
+"зроби меню карток таро" → none (catalog menu, not a poll)
+"меню персонажів геншин" → none (catalog menu, not a poll)
 """
 
 

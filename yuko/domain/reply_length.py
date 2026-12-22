@@ -79,7 +79,31 @@ _PROCESS = re.compile(
 _CAVEAT = re.compile(
     r"(?:я\s+не\s+юрист|i\s+am\s+not\s+a\s+lawyer|"
     r"це\s+лише\s+моя\s+думка|звісно,?\s+це\s+складна\s+тема|"
-    r"варто\s+зазначити|it\s+is\s+worth\s+noting)",
+    r"варто\s+зазначити|варто\s+пам['’]?ятати|важливо\s+розуміти|"
+    r"it\s+is\s+worth\s+noting)",
+    re.IGNORECASE,
+)
+
+# Room jokes and teases. Answer the tone; do not switch into a lecture.
+_JOKE_ASK = re.compile(
+    r"(?:"
+    r"[😂🤣😅😆]|"
+    r"серйозн\w*\s+реч|"
+    r"зануд|"
+    r"інколи\s+виклик|"
+    r"just\s+kidding|jk\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_PREACH = re.compile(
+    r"(?:"
+    r"законопро[єе]кт|штраф|заборон|кримінальн|"
+    r"юридичн|з\s+точки\s+зору\s+закону|"
+    r"відповідальн\w*\s+за|"
+    r"судов\w*\s+наук|псевдонаук|"
+    r"bill|statute|legal(?:ly)?"
+    r")",
     re.IGNORECASE,
 )
 
@@ -164,6 +188,11 @@ class ReplyLengthPolicy:
             return True
         return False
 
+    def is_joke_ask(self, text: str) -> bool:
+        """True when the line is a tease or a laugh, not a request to explain."""
+        body = ask_body(text)
+        return bool(body) and _JOKE_ASK.search(body) is not None
+
     def instruction(self, length: ReplyLength) -> str:
         if length is ReplyLength.BRIEF:
             return (
@@ -171,6 +200,8 @@ class ReplyLengthPolicy:
                 "Reply with a brief take in one or two short sentences: "
                 "answer, then a light joke or light flirt when it fits, then stop. "
                 "Keep the useful fact. Do not lecture. "
+                "Match the room: if they joke or tease, answer that tone "
+                "with a light joke, not a legal or moral lecture. "
                 "Do not add topic switches, process talk, extra caveats, "
                 "stacked apologies, or extra promises. "
                 "If you misread a word, correct it in one short line. "
@@ -196,6 +227,8 @@ class ReplyLengthPolicy:
             for sentence in sentences[1:]
             if not self._is_padding(sentence, ask=ask, remaining=len(sentences))
         )
+        if self.is_joke_ask(ask):
+            kept = self._drop_preachy(kept, ask=ask)
         kept = self._drop_stacked_apology(kept)
         if len(kept) > BRIEF_MAX_SENTENCES:
             kept = kept[:BRIEF_MAX_SENTENCES]
@@ -234,4 +267,14 @@ class ReplyLengthPolicy:
         ask_lower = (ask or "").lower()
         if _CAFE_TOPIC.search(sentence) and not _CAFE_TOPIC.search(ask_lower):
             return True
+        if self.is_joke_ask(ask) and _PREACH.search(sentence) and not _PREACH.search(ask):
+            return True
         return False
+
+    def _drop_preachy(self, sentences: list[str], *, ask: str) -> list[str]:
+        useful = [
+            sentence
+            for sentence in sentences
+            if not (_PREACH.search(sentence) and not _PREACH.search(ask or ""))
+        ]
+        return useful or sentences[:1]
