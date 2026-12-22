@@ -42,6 +42,12 @@ def test_spread_ask_is_not_a_poll_or_catalog_menu() -> None:
     assert parse_tarot_spread_ask("меню таро") is None
     assert parse_tarot_spread_ask("чому таро пов'язують із темними силами") is None
     assert parse_tarot_spread_ask("зроби опитування про таро") is None
+    taro = parse_tarot_spread_ask("/taro")
+    assert taro is not None and taro.count == 3
+    mentioned = parse_tarot_spread_ask("/taro@mvsyukobot")
+    assert mentioned is not None and mentioned.count == 3
+    assert parse_tarot_spread_ask("/tarot") is None
+    assert looks_like_tarot_spread("/taro")
     assert parse_catalog_browse_ask(SPREAD_ASK) is None
     assert parse_catalog_browse_ask("Зроби меню карток таро") is not None
     assert not looks_like_poll_ask(SPREAD_ASK)
@@ -226,6 +232,45 @@ async def test_reply_spread_uses_the_replied_message_hash(sessions) -> None:
     assert [message.text for message in replied.messages] != [
         message.text for message in plain.messages
     ]
+
+
+@pytest.mark.asyncio
+async def test_taro_command_deals_the_same_reply_seed_as_the_phrase(sessions) -> None:
+    turns, *_rest = await _wired(sessions, intent="none")
+    phrase = await turns.handle(
+        turn(
+            text="Юко, розклад таро",
+            telegram_message_id=51,
+            reply_to_message_id=50,
+            reply_to_user_id=8,
+            reply_text=REPLY_SEED,
+        )
+    )
+    command = await turns.handle(
+        turn(
+            text="/taro",
+            telegram_message_id=52,
+            reply_to_message_id=50,
+            reply_to_user_id=8,
+            reply_text=REPLY_SEED,
+        )
+    )
+    group = await turns.handle(
+        turn(
+            text="/taro",
+            chat_id=-1001393208724,
+            chat_type="supergroup",
+            telegram_message_id=53,
+        )
+    )
+    assert "tarot_spread" in phrase.steps
+    assert "tarot_spread" in command.steps
+    assert "tarot_spread" in group.steps
+    assert [message.text for message in command.messages] == [
+        message.text for message in phrase.messages
+    ]
+    assert len(group.messages) == 4
+    assert group.messages[3].text.startswith("<b>Разом:</b> ")
 
 
 @pytest.mark.asyncio

@@ -110,6 +110,7 @@ class RewriteRuntime:
     picker: AnimePickerService
     steam_news_board: SteamNewsPickerService
     catalog_browse: CatalogBrowseService
+    tarot_spread: TarotSpreadService
     ops: PostgresOpsRepository
     ops_service: OpsService
     reports: ReportService
@@ -266,6 +267,7 @@ async def build_runtime(
         triage=PydanticTriageAgent(models),
         privacy=privacy,
     )
+    tarot_spread = TarotSpreadService()
     turns = TurnService(
         messages=messages_repo,
         users=users,
@@ -288,7 +290,7 @@ async def build_runtime(
         steam_news=steam_news_board,
         steam_news_tool=steam_news_tool,
         catalog_browse=catalog_browse,
-        tarot_spread=TarotSpreadService(),
+        tarot_spread=tarot_spread,
         ops=ops_service,
         watch=watch_service,
         reports=reports,
@@ -367,6 +369,7 @@ async def build_runtime(
         picker=picker,
         steam_news_board=steam_news_board,
         catalog_browse=catalog_browse,
+        tarot_spread=tarot_spread,
         ops=ops,
         ops_service=ops_service,
         reports=reports,
@@ -411,6 +414,7 @@ def build_dispatcher(runtime: RewriteRuntime) -> Dispatcher:
     dispatcher["stats"] = runtime.stats
     dispatcher["docs"] = runtime.docs
     dispatcher["image_cache"] = runtime.image_cache
+    dispatcher["tarot_spread"] = runtime.tarot_spread
     dispatcher.message.middleware(IdentityMiddleware(runtime.chats, runtime.users, runtime.ops_service))
     dispatcher.include_router(commands.router)
     dispatcher.include_router(admin.router)

@@ -59,9 +59,11 @@ def test_command_mention_must_match_live_bot_username() -> None:
     assert not command_aimed_elsewhere("/docs", live)
     assert not command_aimed_elsewhere("/stats@mvsyukobot", live)
     assert not command_aimed_elsewhere("/memory@MVSYukoBot", live)
+    assert not command_aimed_elsewhere("/taro@mvsyukobot", live)
     assert command_aimed_elsewhere("/docs@melvoice_bot", live)
     assert command_aimed_elsewhere("/stats@melvoice_bot", live)
     assert command_aimed_elsewhere("/memory@melvoice_bot", live)
+    assert command_aimed_elsewhere("/taro@melvoice_bot", live)
 
 
 class FakeBot:

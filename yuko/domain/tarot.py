@@ -39,6 +39,9 @@ _ONE_CARD = re.compile(
 THREE_CARD_COUNT = 3
 ONE_CARD_COUNT = 1
 
+# Bare /taro or /taro@username, with optional trailing args.
+_TARO_COMMAND = re.compile(r"^/taro(?:@[A-Za-z0-9_]+)?(?:\s|$)", re.IGNORECASE)
+
 
 @dataclass(frozen=True, slots=True)
 class TarotSpreadAsk:
@@ -59,6 +62,9 @@ def _clean_ask(text: str) -> str:
 
 def parse_tarot_spread_ask(text: str) -> TarotSpreadAsk | None:
     """Detect a deal/spread ask. Catalog menus and poll asks stay out."""
+    raw = (text or "").strip()
+    if _TARO_COMMAND.match(raw):
+        return TarotSpreadAsk(count=THREE_CARD_COUNT, raw_text=raw)
     cleaned = _clean_ask(text)
     if not cleaned:
         return None

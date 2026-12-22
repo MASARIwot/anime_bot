@@ -6,6 +6,8 @@ from aiogram import Bot, Router
 from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
+from yuko.domain.tarot import THREE_CARD_COUNT, TarotSpreadAsk
+from yuko.domain.turn import TurnResult
 from yuko.domain.view import Screen
 from yuko.i18n import catalog
 from yuko.services.commands import CommandService
@@ -15,9 +17,16 @@ from yuko.services.menu import MenuService
 from yuko.services.picker import AnimePickerService
 from yuko.services.privacy import PrivacyService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
-from yuko.telegram.context import BotIdentity, command_aimed_elsewhere, thread_id_of
+from yuko.services.tarot import TarotSpreadService
+from yuko.services.turn import TurnService
+from yuko.telegram.context import (
+    BotIdentity,
+    command_aimed_elsewhere,
+    thread_id_of,
+    turn_request_from_message,
+)
 from yuko.telegram.handlers.staff import post_staff_case
-from yuko.telegram.presenters.send import send_screen, try_ephemeral
+from yuko.telegram.presenters.send import send_screen, send_turn_result, try_ephemeral
 from yuko.telegram.presenters.keyboards import markup_for
 from yuko.telegram.presenters.escaping import prepared_text
 
@@ -374,6 +383,53 @@ async def cmd_help(message: Message, commands: CommandService, bot_identity: Bot
         return
     language = await _language(commands, message)
     await message.reply(await commands.help(chat_type=str(message.chat.type), language=language))
+
+
+@router.message(Command("taro"))
+async def cmd_taro(
+    message: Message,
+    bot: Bot,
+    bot_identity: BotIdentity,
+    commands: CommandService,
+    tarot_spread: TarotSpreadService,
+    turns: TurnService,
+    stickers: StickerCatalog,
+    sticker_cooldown: StickerCooldown,
+    memory: MemoryService | None = None,
+    privacy: PrivacyService | None = None,
+) -> None:
+    """Deal the same 3-card hash-seeded spread as «Розклади карти таро»."""
+    if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
+        return
+    language = await _language(commands, message)
+    request = turn_request_from_message(message, bot=bot_identity)
+    dealt = tarot_spread.messages_for(
+        request,
+        language=language,
+        ask=TarotSpreadAsk(count=THREE_CARD_COUNT, raw_text=request.text),
+    )
+    if not dealt:
+        return
+    result = TurnResult(
+        kind="reply",
+        messages=dealt,
+        chat_id=message.chat.id,
+        thread_id=thread_id_of(message),
+        user_id=message.from_user.id,
+        language=language,
+        steps=("tarot_spread",),
+    )
+    await send_turn_result(
+        bot=bot,
+        message=message,
+        result=result,
+        catalog=stickers,
+        cooldown=sticker_cooldown,
+        turns=turns,
+        memory=memory,
+        privacy=privacy,
+        bot_username=bot_identity.username,
+    )
 
 
 @router.message(Command("privacy"))

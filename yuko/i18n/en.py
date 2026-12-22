@@ -22,11 +22,12 @@ HELP_PRIVATE = (
     "/idea text — send feedback.\n"
     "/report — report a message by replying to it.\n"
     "/moderate — send a message to Support (reply to it).\n"
-    "/docs — bot architecture on Telegraph."
+    "/docs — bot architecture on Telegraph.\n"
+    "/taro — a three-card tarot spread."
 )
 HELP_GROUP = (
     "<b>Group commands</b>\n\n"
-    "/help, /menu, /news, /search, /report, /moderate, /privacy, /idea, /docs\n\n"
+    "/help, /menu, /news, /search, /report, /moderate, /privacy, /idea, /docs, /taro\n\n"
     "Personal commands, including /settings and /memory, are available in the direct chat.\n"
     "Mention me, reply to my message, or say my name, and I will answer.\n"
     "To send a message to Support, reply with /report or /moderate."
