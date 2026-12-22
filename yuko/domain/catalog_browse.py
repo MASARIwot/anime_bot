@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from yuko.domain.tarot import looks_like_tarot_spread
+
 _BOT_NOISE = re.compile(
     r"@?\b(?:yuko|юко|yoko|youko|юка|йоко)(?:_bot)?\b",
     re.IGNORECASE,
@@ -110,6 +112,8 @@ def parse_catalog_browse_ask(text: str) -> CatalogBrowseAsk | None:
     if not cleaned:
         return None
     if _POLL_NOISE.search(cleaned):
+        return None
+    if looks_like_tarot_spread(cleaned):
         return None
     if not _BROWSE_CUE.search(cleaned):
         return None

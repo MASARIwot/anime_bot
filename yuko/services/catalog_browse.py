@@ -420,7 +420,7 @@ class CatalogBrowseService:
         )
 
     async def _load_tarot(self, *, language: str) -> CatalogBrowseSet | None:
-        deck = self._tarot.cards()
+        deck = self._tarot.menu_cards()
         if not deck:
             return None
         english = language == "en"

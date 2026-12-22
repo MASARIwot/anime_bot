@@ -9,7 +9,9 @@ import re
 from aiogram import Bot
 from aiogram.enums import ChatAction, ParseMode
 from aiogram.methods import SendMessage
-from aiogram.types import EphemeralMessageParameters, Message
+from pathlib import Path
+
+from aiogram.types import EphemeralMessageParameters, FSInputFile, Message
 
 from yuko.domain.view import RichDocument
 from yuko.telegram.presenters.rich import rich_message_for
@@ -537,6 +539,7 @@ async def send_turn_result(
                     sticker_file_id=outgoing.sticker_file_id,
                     photo_file_id=outgoing.photo_file_id,
                     photo_url=outgoing.photo_url,
+                    photo_path=outgoing.photo_path,
                     sticker_mood=outgoing.sticker_mood,
                     html=outgoing.html,
                     disable_preview=outgoing.disable_preview,
@@ -554,7 +557,15 @@ async def send_turn_result(
                     thread_id,
                 )
             try:
-                if result.screen is not None and result.screen.rich is not None:
+                photo_path = outgoing.photo_path
+                if photo_path and Path(photo_path).is_file():
+                    sent = await message.reply_photo(
+                        FSInputFile(photo_path),
+                        caption=body[:1024],
+                        parse_mode=ParseMode.HTML,
+                        **reply_kwargs,
+                    )
+                elif result.screen is not None and result.screen.rich is not None:
                     sent = await send_screen(message, result.screen, bot_username=bot_username)
                     if sent is None:
                         continue
@@ -567,7 +578,19 @@ async def send_turn_result(
                     )
             except Exception:
                 logger.warning("Reply send failed for chat %s", message.chat.id)
-                continue
+                if outgoing.photo_path:
+                    try:
+                        sent = await message.reply(
+                            body,
+                            parse_mode=ParseMode.HTML,
+                            disable_web_page_preview=True,
+                            **reply_kwargs,
+                        )
+                    except Exception:
+                        logger.warning("Reply send failed for chat %s", message.chat.id)
+                        continue
+                else:
+                    continue
             if result.kind in {"reply", "fallback"} and result.user_id is not None:
                 await turns.record_sent_reply(
                     chat_id=message.chat.id,

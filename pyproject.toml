@@ -37,7 +37,7 @@ include = ["yuko*", "agent*", "handlers*", "services*"]
 
 [tool.setuptools.package-data]
 "yuko.db" = ["migrations/*.py", "migrations/*.mako", "migrations/versions/*.py"]
-"yuko.data" = ["*.json"]
+"yuko.data" = ["*.json", "tarot/*.jpg", "tarot/*.md"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

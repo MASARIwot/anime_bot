@@ -6,7 +6,7 @@ import pytest
 
 from tests.yuko.fakes import FakeIntent, FakePollClient, FakePollDrafter, FakeReply
 from tests.yuko.helpers import build_turns, turn
-from yuko.data.tarot import MAJOR_ARCANA, TarotDeck
+from yuko.data.tarot import FULL_DECK, MAJOR_ARCANA, TarotDeck
 from yuko.domain.catalog_browse import parse_catalog_browse_ask
 from yuko.domain.turn import ReplyDraft
 from yuko.repositories.facts import PostgresFactRepository
@@ -39,11 +39,15 @@ def test_tarot_menu_ask_is_catalog_browse_not_a_poll() -> None:
 
 
 def test_tarot_deck_has_major_arcana_with_images() -> None:
-    cards = TarotDeck().cards()
+    deck = TarotDeck()
+    cards = deck.menu_cards()
     assert cards == MAJOR_ARCANA
     assert len(cards) == 22
     assert cards[0].title_uk == "Блазень"
     assert all(card.image_url.startswith("https://upload.wikimedia.org/") for card in cards)
+    assert deck.cards() == FULL_DECK
+    assert len(deck.cards()) == 78
+    assert all(card.image_path.is_file() for card in deck.cards())
 
 
 async def _wired(sessions, *, intent: str = "poll_create"):
