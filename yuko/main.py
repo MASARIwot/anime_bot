@@ -11,13 +11,14 @@ import logging
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from yuko.app import RewriteRuntime, build_dispatcher, build_runtime, make_bot, register_command_scopes
+from yuko.app import RewriteRuntime, build_dispatcher, build_runtime, make_bot
 from yuko.db.migrate import prepare_schema
 from yuko.db.pool import create_engine, create_session_factory, dispose_engine
 from yuko.integrations.models import ModelClient
 from yuko.domain.gap import FeedbackNote
 from yuko.services.ops import OpsNotice, OpsService
 from yuko.settings import ConfigLoader
+from yuko.telegram.command_scopes import register_command_scopes
 from yuko.telegram.context import BotIdentity
 from yuko.telegram.delivery import TelegramWatchSender
 from yuko.telegram.polls import TelegramPollClient
