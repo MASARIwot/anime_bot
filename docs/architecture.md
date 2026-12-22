@@ -198,7 +198,7 @@ The scheduler still runs summaries about every five minutes. A topic no longer w
 - `tests/test_*.py` — legacy bot.
 - CI: `.github/workflows/ci.yml` (Python 3.13 + Postgres 16 + `requirements.txt`).
 - Image publish: `.github/workflows/docker-publish.yml` → Docker Hub `oleksandrtretiak/anime-bot`.
-- OVH test deploy (manual only): `.github/workflows/deploy-ovh.yml` — `workflow_dispatch` + `ENABLE_OVH_DEPLOY` + Environment `ovh-test`; not auto-deploy, not DigitalOcean production.
+- OVH test deploy: `.github/workflows/deploy-ovh.yml` — after a successful Docker Publish of a push to `main`, wait for that commit’s Hub SHA tag, then SSH-pull it onto the test VPS; `workflow_dispatch` remains. Gated by `ENABLE_OVH_DEPLOY` + Environment `ovh-test`. Not DigitalOcean production.
 - Local/VPS stack: `docker-compose.yml` (service `yuko` + `postgres`).
 
 ## Chat-lifecycle alarms (rewrite)
