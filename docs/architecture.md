@@ -69,9 +69,9 @@ flowchart TB
 | Layer | Package | Owns | Must not |
 |---|---|---|---|
 | **Presentation** | `yuko/telegram/` | aiogram handlers, middleware, presenters, send/delivery | Business rules, SQL, model prompts |
-| **Application** | `yuko/services/` | Turn pipeline, commands, callbacks, browse, metrics, scheduler | Import aiogram types; raw SQL |
+| **Application** | `yuko/services/` | Turn pipeline, commands, callbacks, browse, metrics, Support `/docs` publish, scheduler | Import aiogram types; raw SQL |
 | **Domain** | `yuko/domain/` | Plain dataclasses/enums (`turn`, `catalog_browse`, `metrics`, `view`, …) | I/O of any kind |
-| **Adapters** | `repositories/`, `agents/`, `integrations/` | Postgres, PydanticAI, external HTTP/media | Call each other sideways into handlers |
+| **Adapters** | `repositories/`, `agents/`, `integrations/` | Postgres, PydanticAI, external HTTP/media (incl. Telegraph) | Call each other sideways into handlers |
 
 **Boundary rule:** handlers depend on services; services depend on repository protocols, agent facades, and clients. Layers below handlers should not import aiogram types.
 
@@ -145,10 +145,21 @@ Support `/stats` (no Prometheus). Hot-path timing writes samples; the scheduler 
 
 Wired in the composition root: `MetricsRecorder`, `MetricsRetentionService`, `StatsService`. Catalog browse records `catalog_browse.menu` / `catalog_browse.card` through the injected recorder.
 
+## Docs publish (Support `/docs`)
+
+| Module | Responsibility |
+|---|---|
+| `integrations/telegraph.py` | Thin Telegraph HTTP client (`createAccount` / `createPage` / `editPage`) |
+| `services/docs_markdown.py` | Repo Markdown → Telegraph Node arrays |
+| `services/docs_publish.py` | Support gate + disk read + edit-or-create |
+
+Wired in the composition root as `DocsPublishService`. Always re-reads the catalog file from disk so deploys that change `docs/architecture.md` show up on the next `/docs`.
+
 ## Config surface (rewrite)
 
 Required env: `BOT_TOKEN`, `OPENAI_API_KEY`, `DATABASE_URL` (Compose-provided), `ADMIN_IDS`, `MODERATION_CHAT_ID`, `MAINTENANCE_CHAT_ID`, `ALARM_CHAT_ID`.  
 `FEEDBACK_CHAT_ID` defaults to `MAINTENANCE_CHAT_ID`. Repeated honest gaps (catalog/Steam miss, English-only news asked in Ukrainian, repeated asks to add a capability) post a few short Ukrainian lines with a count and gap type to `FEEDBACK_CHAT_ID`. That is not moderation Support. The job does not change code, prompt rules, or deploy.  
+Optional Support `/docs` Telegraph: `TELEGRAPH_ACCESS_TOKEN`, `TELEGRAPH_DOCS_PATH` (stable `editPage` path), `TELEGRAPH_AUTHOR_NAME` (default `Yuko`), `TELEGRAPH_API_BASE` (default `https://api.telegra.ph`). Without token/path the bot creates an account and page per process.  
 **Only numeric Telegram IDs matter**; chat display names are irrelevant to config.
 
 ## Tests and ops
@@ -182,6 +193,12 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 - `/stats` is Support-only: `ADMIN_IDS` inside `MODERATION_CHAT_ID`. Module map: [Metrics package](#metrics-package).
 - Retention: raw → **minute** (~90s), minutes keep **48h** → **hourly**, hourly keep **14 days**. A raw-row cap is only an emergency backstop.
 - Display: last 24h handlers / LLM / external tools / catalog browse (`n`, `p50`, `p95`, `max`, optional `err`).
+
+## Operator `/docs` (Support)
+
+- Same gate as `/stats`: `ADMIN_IDS` inside `MODERATION_CHAT_ID`.
+- Reads `docs/architecture.md` from disk on every call (fresh after deploy), publishes via Telegraph (`integrations/telegraph.py` + `services/docs_publish.py` + `services/docs_markdown.py`), replies with a plain `telegra.ph` URL (Instant View / page — not a Mini App).
+- Prefer `editPage` when `TELEGRAPH_ACCESS_TOKEN` + `TELEGRAPH_DOCS_PATH` are set (stable URL); otherwise create a page (token/path remembered in-process). Edit failure falls back to create.
 
 ## Moderation → Support (`MODERATION_CHAT_ID`)
 

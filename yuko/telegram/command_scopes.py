@@ -94,6 +94,7 @@ _ADMIN_EXTRA = {
         ("menu_price", "Змінити ціну"),
         ("menu_show_admin", "Показати меню для адміна"),
         ("stats", "Статистика (Support)"),
+        ("docs", "Документація (Support)"),
     ),
     "en": (
         ("menu_add", "Add a menu item"),
@@ -101,6 +102,7 @@ _ADMIN_EXTRA = {
         ("menu_price", "Change a price"),
         ("menu_show_admin", "Show the admin menu"),
         ("stats", "Stats (Support)"),
+        ("docs", "Docs (Support)"),
     ),
 }
 

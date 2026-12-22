@@ -1,0 +1,187 @@
+"""Minimal Telegraph HTTP client (api.telegra.ph). No Markdown package deps."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+import aiohttp
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_TELEGRAPH_API = "https://api.telegra.ph"
+_REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=12, connect=3, sock_read=8)
+_USER_AGENT = "YukoCafeBot/1.0 (Telegraph docs publish)"
+
+# Telegraph Node: str | {"tag": str, "attrs"?: dict, "children"?: list}
+TelegraphNode = str | dict[str, Any]
+
+
+class TelegraphError(RuntimeError):
+    """Telegraph API returned ok=false or an unexpected payload."""
+
+
+@dataclass(frozen=True, slots=True)
+class TelegraphAccount:
+    short_name: str
+    author_name: str
+    access_token: str
+    author_url: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class TelegraphPage:
+    path: str
+    url: str
+    title: str
+
+
+class TelegraphClientProtocol(Protocol):
+    async def create_account(
+        self,
+        *,
+        short_name: str,
+        author_name: str = "",
+        author_url: str = "",
+    ) -> TelegraphAccount: ...
+
+    async def create_page(
+        self,
+        *,
+        access_token: str,
+        title: str,
+        content: list[TelegraphNode],
+        author_name: str = "",
+        author_url: str = "",
+    ) -> TelegraphPage: ...
+
+    async def edit_page(
+        self,
+        *,
+        access_token: str,
+        path: str,
+        title: str,
+        content: list[TelegraphNode],
+        author_name: str = "",
+        author_url: str = "",
+    ) -> TelegraphPage: ...
+
+
+class TelegraphClient:
+    """Thin aiohttp wrapper around createAccount / createPage / editPage."""
+
+    def __init__(
+        self,
+        *,
+        api_base: str = DEFAULT_TELEGRAPH_API,
+        timeout: aiohttp.ClientTimeout | None = None,
+    ) -> None:
+        self._api_base = (api_base or DEFAULT_TELEGRAPH_API).rstrip("/")
+        self._timeout = timeout or _REQUEST_TIMEOUT
+
+    async def create_account(
+        self,
+        *,
+        short_name: str,
+        author_name: str = "",
+        author_url: str = "",
+    ) -> TelegraphAccount:
+        payload = {
+            "short_name": short_name[:32],
+            "author_name": (author_name or "")[:128],
+            "author_url": (author_url or "")[:512],
+        }
+        result = await self._post("createAccount", payload)
+        token = str(result.get("access_token") or "").strip()
+        if not token:
+            raise TelegraphError("createAccount returned no access_token")
+        return TelegraphAccount(
+            short_name=str(result.get("short_name") or short_name),
+            author_name=str(result.get("author_name") or author_name),
+            access_token=token,
+            author_url=str(result.get("author_url") or author_url),
+        )
+
+    async def create_page(
+        self,
+        *,
+        access_token: str,
+        title: str,
+        content: list[TelegraphNode],
+        author_name: str = "",
+        author_url: str = "",
+    ) -> TelegraphPage:
+        payload = {
+            "access_token": access_token,
+            "title": title[:256],
+            "content": content,
+            "author_name": (author_name or "")[:128],
+            "author_url": (author_url or "")[:512],
+            "return_content": False,
+        }
+        result = await self._post("createPage", payload)
+        return _page_from_result(result)
+
+    async def edit_page(
+        self,
+        *,
+        access_token: str,
+        path: str,
+        title: str,
+        content: list[TelegraphNode],
+        author_name: str = "",
+        author_url: str = "",
+    ) -> TelegraphPage:
+        payload = {
+            "access_token": access_token,
+            "path": path,
+            "title": title[:256],
+            "content": content,
+            "author_name": (author_name or "")[:128],
+            "author_url": (author_url or "")[:512],
+            "return_content": False,
+        }
+        # Path goes in the URL suffix form when present; body still carries fields.
+        result = await self._post(f"editPage/{path}", payload)
+        return _page_from_result(result)
+
+    async def _post(self, method: str, payload: dict[str, Any]) -> dict[str, Any]:
+        url = f"{self._api_base}/{method}"
+        try:
+            async with aiohttp.ClientSession(
+                timeout=self._timeout,
+                headers={"User-Agent": _USER_AGENT},
+                skip_auto_headers=["Accept-Encoding"],
+            ) as session:
+                async with session.post(url, json=payload) as response:
+                    try:
+                        data = await response.json(content_type=None)
+                    except Exception as exc:
+                        raise TelegraphError(
+                            f"Telegraph {method} returned non-JSON ({response.status})"
+                        ) from exc
+        except TelegraphError:
+            raise
+        except Exception as exc:
+            logger.warning("Telegraph %s request failed: %s", method, exc)
+            raise TelegraphError(f"Telegraph {method} request failed") from exc
+
+        if not isinstance(data, dict):
+            raise TelegraphError(f"Telegraph {method} returned unexpected payload")
+        if not data.get("ok"):
+            error = data.get("error") or f"HTTP {response.status}"
+            raise TelegraphError(f"Telegraph {method} failed: {error}")
+        result = data.get("result")
+        if not isinstance(result, dict):
+            raise TelegraphError(f"Telegraph {method} missing result")
+        return result
+
+
+def _page_from_result(result: dict[str, Any]) -> TelegraphPage:
+    path = str(result.get("path") or "").strip()
+    url = str(result.get("url") or "").strip()
+    title = str(result.get("title") or "").strip()
+    if not path or not url:
+        raise TelegraphError("Telegraph page result missing path/url")
+    return TelegraphPage(path=path, url=url, title=title or path)

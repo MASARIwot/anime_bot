@@ -53,6 +53,7 @@ from yuko.services.gap_notes import GapNoteService
 from yuko.services.memory import MemoryService
 from yuko.services.menu import MenuService
 from yuko.services.menu_seed import seed_menu_if_empty
+from yuko.services.docs_publish import DocsPublishService
 from yuko.services.metrics import MetricsRecorder, MetricsRetentionService, StatsService
 from yuko.services.ops import OpsService
 from yuko.services.picker import AnimePickerService
@@ -110,6 +111,7 @@ class RewriteRuntime:
     metrics_recorder: MetricsRecorder
     metrics_retention: MetricsRetentionService
     stats: StatsService
+    docs: DocsPublishService
 
 
 class _Embedder:
@@ -191,6 +193,7 @@ async def build_runtime(
     metrics_recorder = MetricsRecorder(metrics_repo)
     metrics_retention = MetricsRetentionService(metrics_repo)
     stats = StatsService(metrics_repo, config, recorder=metrics_recorder)
+    docs = DocsPublishService(config)
     catalog_browse = CatalogBrowseService(
         pending,
         catalogs,
@@ -338,6 +341,7 @@ async def build_runtime(
         metrics_recorder=metrics_recorder,
         metrics_retention=metrics_retention,
         stats=stats,
+        docs=docs,
     )
 
 
@@ -365,6 +369,7 @@ def build_dispatcher(runtime: RewriteRuntime) -> Dispatcher:
     dispatcher["ops_service"] = runtime.ops_service
     dispatcher["chats"] = runtime.chats
     dispatcher["stats"] = runtime.stats
+    dispatcher["docs"] = runtime.docs
     dispatcher.message.middleware(IdentityMiddleware(runtime.chats, runtime.users, runtime.ops_service))
     dispatcher.include_router(commands.router)
     dispatcher.include_router(admin.router)
