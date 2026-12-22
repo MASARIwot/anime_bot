@@ -1,4 +1,4 @@
-"""Poster/photo asks must attach AniList/Jikan media, not shopping-link replies."""
+"""Poster/photo asks must attach AniList media, not shopping-link replies."""
 
 from __future__ import annotations
 

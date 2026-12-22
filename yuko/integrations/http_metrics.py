@@ -2,7 +2,7 @@
 
 ``record`` is fire-and-forget (``SampleSink`` / ``MetricsRecorder``). The
 request path never awaits Postgres. Classification is URL + content-type so
-Support ``/stats`` can show Jikan, AniList, Steam, image fetches, and the rest
+Support ``/stats`` can show AniList, Steam, image fetches, leftover Jikan, and the rest
 as separate rows.
 
 aiohttp discourages subclassing ``ClientSession``, and ``get`` / ``post`` /

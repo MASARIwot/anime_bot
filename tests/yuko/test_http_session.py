@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiohttp
 import pytest
 
-from yuko.integrations.anime import JikanClient
+from yuko.integrations.anilist import AniListClient
 from yuko.integrations.http_metrics import OutboundHttpSession
 from yuko.integrations.http_session import (
     close_outbound_session,
@@ -85,25 +85,25 @@ async def test_session_scope_opens_ephemeral_when_unshared() -> None:
 
 
 @pytest.mark.asyncio
-async def test_jikan_uses_shared_session_not_ephemeral() -> None:
+async def test_anilist_uses_shared_session_not_ephemeral() -> None:
     shared = MagicMock()
 
     response = MagicMock()
     response.status = 200
-    response.json = AsyncMock(return_value={"data": []})
+    response.json = AsyncMock(return_value={"data": {"Page": {"media": []}}})
 
     @asynccontextmanager
-    async def _get(*args, **kwargs):
+    async def _post(*args, **kwargs):
         yield response
 
-    shared.get = _get
+    shared.post = _post
 
-    client = JikanClient(session=shared, max_attempts=1)
+    client = AniListClient(endpoint="https://anilist.test/graphql", session=shared, max_attempts=1)
     with patch("aiohttp.ClientSession") as ctor:
-        data = await client._get_json("https://example.test/v4/anime", "test")
+        data = await client._graphql("query { Page { media { id } } }", {}, "test")
         ctor.assert_not_called()
 
-    assert data == {"data": []}
+    assert data == {"data": {"Page": {"media": []}}}
 
 
 @pytest.mark.asyncio

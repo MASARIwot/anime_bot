@@ -46,7 +46,7 @@ The deal is seeded from the replied-to message when the ask is a reply, otherwis
 
 Ask in plain language. A photo or poster ask attaches catalog or anime art when a hit exists. A miss stays an honest miss.
 
-- **Anime** — title facts, currently airing via `/news`, posters (Jikan, AniList fallback).
+- **Anime** — title facts, currently airing via `/news`, posters (AniList).
 - **Genshin Impact** — characters and art from Project Amber. Ukrainian names such as Фуріна resolve.
 - **Honkai: Star Rail** — playable roster and art from Project Yatta.
 - **Warhammer 40k** — datasheets from Wahapedia. Ordinary single-unit photo asks stay honest: those pages have no unit portraits. Primarch portraits come from the Primarch menu.

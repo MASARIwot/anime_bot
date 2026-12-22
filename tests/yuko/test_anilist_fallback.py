@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 from unittest.mock import patch
 
 import aiohttp
@@ -9,6 +10,16 @@ import pytest
 from tests.yuko.fakes import FakeAnime, FakeFailingAnime
 from yuko.integrations.anilist import AniListClient, show_from_anilist
 from yuko.integrations.anime import FallbackAnimeLookup
+
+
+def test_rewrite_composition_wires_anilist_without_jikan() -> None:
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[2] / "yuko" / "app.py"
+    text = source.read_text(encoding="utf-8")
+    assert "AniListClient" in text
+    assert "JikanClient" not in text
+    assert "api.jikan.moe" not in text
 
 
 class _SlowSession:
@@ -135,6 +146,51 @@ async def test_anilist_search_maps_payload() -> None:
     assert show is not None
     assert show["title"] == "Mushishi"
     assert show["image_url"] == "https://example.test/m.png"
+
+
+@pytest.mark.asyncio
+async def test_anilist_returns_stale_airing_when_refresh_times_out() -> None:
+    client = AniListClient(
+        timeout=aiohttp.ClientTimeout(total=0.15, connect=0.1, sock_read=0.1),
+        max_attempts=2,
+        retry_delay=0.02,
+    )
+    client._airing = [{"title": "Stale Show", "score": 9, "synopsis": "cached", "image_url": "https://x/y.jpg"}]
+    client._fetched_at = datetime(2000, 1, 1)
+    with patch("yuko.integrations.anilist.aiohttp.ClientSession", _SlowSession):
+        shows = await client.currently_airing(limit=3)
+    assert shows[0]["title"] == "Stale Show"
+
+
+@pytest.mark.asyncio
+async def test_anilist_search_cache_avoids_second_network_call() -> None:
+    _OkSession.payload = {
+        "data": {
+            "Page": {
+                "media": [
+                    {
+                        "id": 457,
+                        "idMal": 457,
+                        "title": {"romaji": "Mushishi"},
+                        "averageScore": 87,
+                        "status": "FINISHED",
+                        "description": "A wandering sage.",
+                        "siteUrl": "https://example.test/mushishi",
+                        "coverImage": {"large": "https://example.test/mushishi.jpg"},
+                        "trailer": None,
+                    }
+                ]
+            }
+        }
+    }
+    client = AniListClient(endpoint="https://anilist.test/graphql")
+    with patch("yuko.integrations.anilist.aiohttp.ClientSession", _OkSession):
+        first = await client.search("Mushishi")
+    assert first is not None
+    assert first["image_url"] == "https://example.test/mushishi.jpg"
+    with patch("yuko.integrations.anilist.aiohttp.ClientSession", _SlowSession):
+        second = await client.search("Mushishi")
+    assert second == first
 
 
 @pytest.mark.asyncio

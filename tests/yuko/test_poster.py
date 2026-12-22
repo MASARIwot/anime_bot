@@ -1,15 +1,11 @@
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime
-from unittest.mock import patch
 
-import aiohttp
 import pytest
 from aiogram.types import Chat, Message, User
 
 from yuko.domain.turn import OutgoingMessage, TurnResult
-from yuko.integrations.anime import JikanClient
 from yuko.services.stickers import StickerCatalog, StickerCooldown
 from yuko.services.turn import (
     extract_poster_query,
@@ -19,118 +15,6 @@ from yuko.services.turn import (
     wants_poster_ask,
 )
 from yuko.telegram.presenters.send import honest_poster_text, send_turn_result
-
-
-class _SlowSession:
-    """Pretend Jikan never answers until the client timeout fires."""
-
-    def __init__(self, *args, **kwargs) -> None:
-        self.timeout = kwargs.get("timeout") or aiohttp.ClientTimeout()
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *args):
-        return False
-
-    def get(self, url, **_kwargs):
-        return _SlowResponse(self.timeout)
-
-
-class _SlowResponse:
-    def __init__(self, timeout: aiohttp.ClientTimeout) -> None:
-        self._timeout = timeout
-
-    async def __aenter__(self):
-        delay = float(self._timeout.total or 30)
-        await asyncio.sleep(delay + 0.05)
-        raise aiohttp.ServerTimeoutError("slow jikan")
-
-    async def __aexit__(self, *args):
-        return False
-
-
-@pytest.mark.asyncio
-async def test_jikan_fail_fast_does_not_block_for_minutes() -> None:
-    client = JikanClient(
-        timeout=aiohttp.ClientTimeout(total=0.2, connect=0.1, sock_read=0.1),
-        max_attempts=2,
-        retry_delay=0.05,
-    )
-    started = asyncio.get_running_loop().time()
-    with patch("yuko.integrations.anime.aiohttp.ClientSession", _SlowSession):
-        result = await client.search("Mushishi")
-    elapsed = asyncio.get_running_loop().time() - started
-    assert result is None
-    assert elapsed < 2.0
-
-
-@pytest.mark.asyncio
-async def test_jikan_returns_stale_airing_when_refresh_times_out() -> None:
-    client = JikanClient(
-        timeout=aiohttp.ClientTimeout(total=0.15, connect=0.1, sock_read=0.1),
-        max_attempts=2,
-        retry_delay=0.02,
-    )
-    client._airing = [{"title": "Stale Show", "score": 9, "synopsis": "cached", "image_url": "https://x/y.jpg"}]
-    client._fetched_at = datetime(2000, 1, 1)
-    with patch("yuko.integrations.anime.aiohttp.ClientSession", _SlowSession):
-        shows = await client.currently_airing(limit=3)
-    assert shows[0]["title"] == "Stale Show"
-
-
-@pytest.mark.asyncio
-async def test_jikan_search_cache_avoids_second_network_call() -> None:
-    client = JikanClient()
-    payload = {
-        "data": [
-            {
-                "mal_id": 457,
-                "title": "Mushishi",
-                "score": 8.7,
-                "status": "Finished Airing",
-                "synopsis": "A wandering sage.",
-                "url": "https://example.test/mushishi",
-                "images": {"jpg": {"large_image_url": "https://example.test/mushishi.jpg"}},
-                "trailer": {},
-            }
-        ]
-    }
-
-    class _OkSession:
-        def __init__(self, *args, **kwargs) -> None:
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        def get(self, url, **_kwargs):
-            return _OkResponse(payload)
-
-    class _OkResponse:
-        def __init__(self, data) -> None:
-            self._data = data
-            self.status = 200
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        async def json(self, content_type=None):
-            return self._data
-
-    with patch("yuko.integrations.anime.aiohttp.ClientSession", _OkSession):
-        first = await client.search("Mushishi")
-    assert first is not None
-    assert first["image_url"] == "https://example.test/mushishi.jpg"
-    with patch("yuko.integrations.anime.aiohttp.ClientSession", _SlowSession):
-        second = await client.search("Mushishi")
-    assert second == first
 
 
 def test_should_send_poster_for_explicit_poster_ask() -> None:

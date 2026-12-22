@@ -1,4 +1,4 @@
-"""AniList GraphQL public anime lookup. No auth. Same show shape as JikanClient."""
+"""AniList GraphQL public anime lookup. No auth. Implements AnimeLookup."""
 
 from __future__ import annotations
 
@@ -91,7 +91,7 @@ def _score(value: Any) -> Any:
     if value is None:
         return "N/A"
     try:
-        # AniList uses 0–100; keep one decimal on the 0–10 scale Jikan uses.
+        # AniList uses 0–100; keep one decimal on a 0–10 scale.
         return round(float(value) / 10.0, 1)
     except (TypeError, ValueError):
         return "N/A"

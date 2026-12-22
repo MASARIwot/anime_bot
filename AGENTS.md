@@ -14,4 +14,4 @@ Dependency source of truth: **`pyproject.toml`** (ranges). Docker/CI install **`
 
 Prefer changing `yuko/` for new behavior. The legacy SQLite bot (`main.py`, `agent/`, `handlers/`, `services/`) is still the image `CMD` and still tested — do not delete it until cutover.
 
-Live UX / egress debt (e.g. `/tasks` keyboard, Jikan vs AniList posters, Genshin catalog flakiness) is summarized under **Live UX / ops debt** in [`docs/architecture.md`](docs/architecture.md); the durable checklist lives in the Project store as `docs/yuko-live-ux-debt.md`. Prefer Ukrainian for user-facing `/tasks` examples (~99% traffic); keep EN i18n working.
+Live UX / egress debt (e.g. `/tasks` keyboard, AniList posters, Genshin catalog flakiness) is summarized under **Live UX / ops debt** in [`docs/architecture.md`](docs/architecture.md); the durable checklist lives in the Project store as `docs/yuko-live-ux-debt.md`. Prefer Ukrainian for user-facing `/tasks` examples (~99% traffic); keep EN i18n working.

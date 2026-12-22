@@ -88,7 +88,7 @@ Copy `.env.example` → `.env`. **Chat titles/names are free-form and ignored fo
 | `STARRAIL_API_BASE` | Honkai: Star Rail catalog host (default `https://sr.yatta.moe/api/v2/en`; Project Yatta, no auth) |
 | `STARRAIL_ASSET_BASE` | Star Rail character/light-cone image CDN (default `https://sr.yatta.moe/hsr/assets/UI`) |
 | `STEAM_STORE_BASE` | Steam store host for game lookup (default `https://store.steampowered.com`; public storesearch/appdetails, no API key) |
-| `ANILIST_API_URL` | AniList GraphQL endpoint used as Jikan fallback (default `https://graphql.anilist.co`) |
+| `ANILIST_API_URL` | AniList GraphQL endpoint for rewrite anime lookup (default `https://graphql.anilist.co`) |
 
 `DATABASE_URL` is set by Compose to the in-stack Postgres. Set it yourself only for host-side rewrite runs, pytest, or the importer (example in `.env.example`).
 
@@ -192,7 +192,7 @@ anime_bot/
 | `/start` | Intro + your Telegram ID |
 | `/help` | What Yuko can do |
 | `/menu` | Café menu |
-| `/news` | Currently airing anime (Jikan) |
+| `/news` | Currently airing anime (AniList) |
 | `/search <query>` | Web search with sources |
 | `/dontreadme` / `/readmeplease` | Privacy opt-out / opt-in |
 | `/idea <text>` | Feedback to the café team |
