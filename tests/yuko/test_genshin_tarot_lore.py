@@ -27,6 +27,7 @@ LIVE_LORE = (
 LIVE_TAROT_TYPO = "Юко рлзкинь таро на це"
 LIVE_TAROT_OK = "Юко розкинь таро на це"
 LIVE_CHECK = "Ну перевіряй"
+LIVE_NAMED_CHECK = "Юко, ну перевіряй"
 
 
 class _LoreGenshinCatalog(FakeGenshinCatalog):
@@ -167,10 +168,43 @@ def test_ordinary_check_asks_are_not_lore_checks() -> None:
     assert looks_like_verify_ask(LIVE_CHECK)
     assert looks_like_verify_ask("перевір це")
     assert looks_like_verify_ask("Юко, перевір це", reply_text=LIVE_LORE)
+    assert looks_like_verify_ask(LIVE_NAMED_CHECK, reply_text=LIVE_LORE)
     assert not looks_like_verify_ask("перевір пошту")
     assert not looks_like_verify_ask("Юко, перевір пошту")
+    assert not looks_like_verify_ask("Юко, перевір пошту", reply_text=LIVE_LORE)
     assert not looks_like_verify_ask("please check the weather")
     assert not looks_like_verify_ask("I need to check the café menu")
+
+
+@pytest.mark.asyncio
+async def test_named_lore_check_reply_searches_the_lore_not_the_check_words(
+    sessions,
+) -> None:
+    """«Юко, ну перевіряй» as a reply to lore must search the lore, not «перевіряй»."""
+    turns, _reply, steam, web, _catalog = await _check_turns(
+        sessions, intent="web_search", query="ну перевіряй"
+    )
+    result = await turns.handle(
+        turn(
+            text=LIVE_NAMED_CHECK,
+            telegram_message_id=45,
+            reply_to_message_id=40,
+            reply_to_user_id=8,
+            reply_text=LIVE_LORE,
+        )
+    )
+    assert result.kind == "reply"
+    assert steam.calls == []
+    assert web.context_calls
+    query = web.context_calls[0]
+    folded = query.casefold()
+    assert "перевіряй" not in folded
+    assert (
+        "гіперборея" in folded
+        or "каенріах" in folded
+        or "архонт" in folded
+        or "genshin" in folded
+    )
 
 
 @pytest.mark.asyncio

@@ -74,7 +74,7 @@ Ask in plain language. A photo or poster ask attaches catalog or anime art when 
 - **Warhammer 40k** — datasheets from Wahapedia. Ordinary single-unit photo asks stay honest: those pages have no unit portraits. Primarch portraits come from the Primarch menu.
 - **Steam games** — store name, public price, platforms, short description, header image. Ukrainian titles such as Відьмак 3 resolve.
 - **Unclear names** — «розкажи про X» tries franchise catalog, then Steam, then anime, then the web.
-- **Web search** — `/search`, «погугли», current-info asks, and a lore or canon check such as «Ну перевіряй». The reply stays on the returned sources. A lore check uses the Genshin catalog topic or the web, not Steam store search.
+- **Web search** — `/search`, «погугли», current-info asks, and a lore or canon check such as «Ну перевіряй» or «Юко, ну перевіряй». The reply stays on the returned sources. A lore check uses the replied lore, the Genshin catalog topic, or the web, not Steam store search.
 
 ## News
 
