@@ -302,7 +302,6 @@ async def test_poster_caption_is_cut_as_plain_text_before_escaping() -> None:
             poster_url="https://example.test/p.jpg",
         ),
         poster_lookup=None,
-        send_kwargs={},
     )
     assert sent is True
     caption = sink.calls[0][1]

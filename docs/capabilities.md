@@ -35,6 +35,7 @@ If a reply model call fails or hits its deadline, she sends «Хвилинку, 
 - A hello or a thanks gets a quiet reaction (🤗 / 🙏).
 - An ordinary new member gets a short Ukrainian café hello.
 - She does not chat with other bots.
+- In a forum topic, her reply, poster, sticker, and menu land in that topic.
 
 ## Café menu
 
