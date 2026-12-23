@@ -39,6 +39,8 @@ class ChatRepository(Protocol):
 
     async def get_member(self, chat_id: int, user_id: int) -> ChatMember | None: ...
 
+    async def list_member_ids(self, chat_id: int) -> list[int]: ...
+
     async def rewrite_chat_id(self, old_chat_id: int, new_chat_id: int) -> None: ...
 
     async def chat_ids_for_member(self, user_id: int) -> list[int]: ...
@@ -203,6 +205,16 @@ class PostgresChatRepository(SessionOwner):
             ).first()
             return _member(row) if row else None
 
+    async def list_member_ids(self, chat_id: int) -> list[int]:
+        async with self.session_scope() as session:
+            rows = (
+                await session.execute(
+                    text("SELECT user_id FROM chat_members WHERE chat_id = :chat_id ORDER BY user_id"),
+                    {"chat_id": chat_id},
+                )
+            ).all()
+            return [int(row[0]) for row in rows]
+
     async def chat_ids_for_member(self, user_id: int) -> list[int]:
         async with self.session_scope() as session:
             rows = (
@@ -363,6 +375,7 @@ async def _rewrite_chat_id(session: AsyncSession, old_id: int, new_id: int) -> N
         "UPDATE pending_actions SET chat_id = :new_id WHERE chat_id = :old_id",
         "UPDATE watch_tasks SET chat_id = :new_id WHERE chat_id = :old_id",
         "UPDATE watch_tasks SET origin_chat_id = :new_id WHERE origin_chat_id = :old_id",
+        "UPDATE work_items SET chat_id = :new_id WHERE chat_id = :old_id",
         "UPDATE reports SET chat_id = :new_id WHERE chat_id = :old_id",
         "UPDATE warns SET chat_id = :new_id WHERE chat_id = :old_id",
         "UPDATE feedback SET chat_id = :new_id WHERE chat_id = :old_id",

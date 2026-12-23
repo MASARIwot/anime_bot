@@ -22,6 +22,7 @@ from yuko.repositories.pending_actions import PostgresPendingActionRepository
 from yuko.repositories.summaries import PostgresSummaryRepository
 from yuko.repositories.users import PostgresUserRepository
 from yuko.repositories.watch_tasks import PostgresWatchTaskRepository
+from yuko.repositories.work_items import PostgresWorkItemRepository
 from yuko.services.callbacks import CallbackService, parse_callback
 from yuko.services.memory import MemoryService, callback_data
 from yuko.services.privacy import PrivacyService
@@ -48,6 +49,7 @@ def _privacy(sessions) -> PrivacyService:
         messages=PostgresMessageRepository(sessions),
         summaries=PostgresSummaryRepository(sessions),
         watches=PostgresWatchTaskRepository(sessions),
+        work_items=PostgresWorkItemRepository(sessions),
         pending=PostgresPendingActionRepository(sessions),
         ops=PostgresOpsRepository(sessions),
         moderation=PostgresModerationRepository(sessions),
@@ -439,6 +441,23 @@ async def test_deletion_follows_accepted_rules(sessions) -> None:
         cadence="weekly",
     )
     await watches.add_run(task_id=task.id, status="ok", delivered_message_id=88, result_summary="звіт")
+    work_items = PostgresWorkItemRepository(sessions)
+    private_item = await work_items.create(
+        chat_id=7,
+        thread_id=0,
+        created_by=7,
+        visibility="private",
+        title="особиста справа",
+        assignee_user_id=7,
+    )
+    shared_item = await work_items.create(
+        chat_id=-100,
+        thread_id=0,
+        created_by=8,
+        visibility="chat",
+        title="спільна справа",
+        assignee_user_id=7,
+    )
     other_task = await watches.create(
         owner_user_id=8,
         chat_id=8,
@@ -500,6 +519,11 @@ async def test_deletion_follows_accepted_rules(sessions) -> None:
     assert await watches.get(task.id) is None
     assert await watches.list_runs(task.id) == []
     assert await watches.get(other_task.id) is not None
+    assert await work_items.get(private_item.id) is None
+    kept = await work_items.get(shared_item.id)
+    assert kept is not None
+    assert kept.title == "спільна справа"
+    assert kept.assignee_user_id is None
     assert await pending.list_open_for_owner(7) == []
 
     async with sessions() as session:

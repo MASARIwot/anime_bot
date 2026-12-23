@@ -1,0 +1,280 @@
+"""Chat work-list shapes and deterministic ask parsing. No I/O."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import datetime
+
+from yuko.domain.addressing import YUKO
+
+STATUSES = ("open", "doing", "blocked", "done", "cancelled")
+OPEN_STATUSES = frozenset({"open", "doing", "blocked"})
+CLOSED_STATUSES = frozenset({"done", "cancelled"})
+VISIBILITIES = ("private", "chat")
+GROUP_TYPES = frozenset({"group", "supergroup"})
+
+TITLE_MAX = 200
+NOTE_MAX = 280
+
+_ITEM = r"#?(\d+)"
+_SPACE = re.compile(r"\s+")
+
+
+@dataclass(frozen=True, slots=True)
+class WorkItem:
+    id: int
+    chat_id: int
+    thread_id: int
+    created_by: int
+    visibility: str
+    title: str
+    status: str
+    assignee_user_id: int | None
+    progress_note: str | None
+    blocker_note: str | None
+    depends_on_id: int | None
+    created_at: datetime
+    updated_at: datetime
+    closed_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class WorkAsk:
+    """One parsed /todo command or named phrase. ``action`` is the verb to run."""
+
+    action: str
+    item_id: int | None = None
+    title: str | None = None
+    note: str | None = None
+    status: str | None = None
+    assignee_token: str | None = None
+    depends_on_id: int | None = None
+    clear_dependency: bool = False
+
+
+def default_visibility(chat_type: str) -> str:
+    """Groups share the list. A private chat keeps the person's own items."""
+    return "chat" if chat_type in GROUP_TYPES else "private"
+
+
+def clip_title(value: str) -> str:
+    return _SPACE.sub(" ", (value or "").strip())[:TITLE_MAX]
+
+
+def clip_note(value: str) -> str:
+    return _SPACE.sub(" ", (value or "").strip())[:NOTE_MAX]
+
+
+def can_view(item: WorkItem, user_id: int) -> bool:
+    if item.visibility == "chat":
+        return True
+    return user_id in {item.created_by, item.assignee_user_id}
+
+
+def can_edit(item: WorkItem, user_id: int) -> bool:
+    return user_id in {item.created_by, item.assignee_user_id}
+
+
+def dependency_cycle(item_id: int, depends_on_id: int, edges: dict[int, int | None]) -> bool:
+    """True when pointing ``item_id`` at ``depends_on_id`` would loop."""
+    if item_id == depends_on_id:
+        return True
+    seen: set[int] = set()
+    current: int | None = depends_on_id
+    while current is not None:
+        if current == item_id or current in seen:
+            return True
+        seen.add(current)
+        current = edges.get(current)
+    return False
+
+
+def parse_todo_command(raw: str | None) -> WorkAsk:
+    """Parse the text after ``/todo``. Empty args list the open shared items."""
+    text = _SPACE.sub(" ", (raw or "").strip())
+    if not text:
+        return WorkAsk(action="list")
+    lowered = text.casefold()
+    if lowered in {"done", "closed", "готові", "закриті", "закрите"}:
+        return WorkAsk(action="list_done")
+    if lowered in {"help", "?", "довідка"}:
+        return WorkAsk(action="usage")
+
+    add = re.match(
+        r"^(?:add|create|додати|додай|створи)\s+(.+)$",
+        text,
+        re.IGNORECASE,
+    )
+    if add:
+        title = clip_title(add.group(1))
+        return WorkAsk(action="create", title=title) if title else WorkAsk(action="usage")
+
+    numbered = re.match(rf"^{_ITEM}(?:\s+(.*))?$", text)
+    if numbered:
+        item_id = int(numbered.group(1))
+        rest = (numbered.group(2) or "").strip()
+        if not rest:
+            return WorkAsk(action="show", item_id=item_id)
+        return _parse_item_rest(item_id, rest)
+
+    title = clip_title(text)
+    return WorkAsk(action="create", title=title) if title else WorkAsk(action="usage")
+
+
+def parse_work_phrase(text: str | None) -> WorkAsk | None:
+    """Match a clear work-list phrase. Ordinary chat stays unmatched."""
+    cleaned = _SPACE.sub(" ", YUKO.strip(text or "")).strip(" \t,.:;!?-")
+    if not cleaned:
+        return None
+    lowered = cleaned.casefold()
+
+    if re.fullmatch(
+        r"(?:список справ|список todo|що в списку|покажи справи|todo list|work list|show todos)",
+        lowered,
+    ):
+        return WorkAsk(action="list")
+    if re.fullmatch(
+        r"(?:закриті справи|готові справи|closed todos|done todos)",
+        lowered,
+    ):
+        return WorkAsk(action="list_done")
+
+    created = re.match(
+        r"^(?:додай|запиши|створи)\s+(?:справу|todo)\s*:?\s*(.+)$",
+        cleaned,
+        re.IGNORECASE,
+    ) or re.match(
+        r"^(?:add|create)\s+(?:a\s+)?(?:todo|work item)\s*:?\s*(.+)$",
+        cleaned,
+        re.IGNORECASE,
+    ) or re.match(
+        r"^(?:нова справа|new todo)\s*:?\s*(.+)$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if created:
+        title = clip_title(created.group(1))
+        return WorkAsk(action="create", title=title) if title else None
+
+    cancel = re.match(
+        rf"^(?:скасуй|скасувати|cancel)\s+(?:справу|todo)\s*{_ITEM}$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if cancel:
+        return WorkAsk(action="cancel", item_id=int(cancel.group(1)))
+
+    close = re.match(
+        rf"^(?:закрий|закрити|close)\s+(?:справу|todo)\s*{_ITEM}$",
+        cleaned,
+        re.IGNORECASE,
+    ) or re.match(
+        rf"^(?:справа|todo)\s*{_ITEM}\s+(?:готова|готово|done|closed)$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if close:
+        return WorkAsk(action="close", item_id=int(close.group(1)))
+
+    depend = re.match(
+        rf"^(?:справа|todo)\s*{_ITEM}\s+(?:залежить від|depends on)\s*{_ITEM}$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if depend:
+        return WorkAsk(
+            action="depend",
+            item_id=int(depend.group(1)),
+            depends_on_id=int(depend.group(2)),
+        )
+
+    assign = re.match(
+        rf"^(?:признач|assign)\s+(?:справу|todo)\s*{_ITEM}\s+(?:на|to)\s+(.+)$",
+        cleaned,
+        re.IGNORECASE,
+    ) or re.match(
+        rf"^(?:справу|справа|todo)\s*{_ITEM}\s+(?:взяла|взяв|бере|takes|assigned to)\s+(.+)$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if assign:
+        token = assign.group(2).strip(" .")
+        return WorkAsk(action="assign", item_id=int(assign.group(1)), assignee_token=token) if token else None
+
+    doing = re.match(
+        rf"^(?:справа|todo)\s*{_ITEM}\s+(?:в роботі|doing)$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if doing:
+        return WorkAsk(action="status", item_id=int(doing.group(1)), status="doing")
+
+    blocked = re.match(
+        rf"^(?:справа|todo)\s*{_ITEM}\s*:\s*(.+)$",
+        cleaned,
+        re.IGNORECASE,
+    ) or re.match(
+        rf"^(?:справа|todo)\s*{_ITEM}\s+(?:заблокована|блокер|blocked)\s*:?\s*(.+)$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if blocked:
+        note = clip_note(blocked.group(2))
+        return WorkAsk(action="block", item_id=int(blocked.group(1)), note=note) if note else None
+
+    progress = re.match(
+        rf"^(?:справа|todo)\s*{_ITEM}\s+(?:прогрес|progress)\s*:?\s*(.+)$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if progress:
+        note = clip_note(progress.group(2))
+        return WorkAsk(action="progress", item_id=int(progress.group(1)), note=note) if note else None
+
+    show = re.fullmatch(rf"(?:справа|todo)\s*{_ITEM}", cleaned, re.IGNORECASE)
+    if show:
+        return WorkAsk(action="show", item_id=int(show.group(1)))
+    return None
+
+
+def looks_like_work_ask(text: str | None) -> bool:
+    return parse_work_phrase(text) is not None
+
+
+def _parse_item_rest(item_id: int, rest: str) -> WorkAsk:
+    lowered = rest.casefold()
+    if lowered in {"done", "close", "готово", "готова", "закрий", "закрити"}:
+        return WorkAsk(action="close", item_id=item_id)
+    if lowered in {"cancel", "cancelled", "скасуй", "скасувати"}:
+        return WorkAsk(action="cancel", item_id=item_id)
+    if lowered in {"open", "відкрита", "відкрити"}:
+        return WorkAsk(action="status", item_id=item_id, status="open")
+    if lowered in {"doing", "в роботі", "беру"}:
+        return WorkAsk(action="status", item_id=item_id, status="doing")
+    if lowered in {"unblock", "розблок", "розблокуй"}:
+        return WorkAsk(action="unblock", item_id=item_id)
+    if lowered in {"blocked", "block", "блок"}:
+        return WorkAsk(action="usage", item_id=item_id)
+
+    progress = re.match(r"^(?:progress|прогрес)\s+(.+)$", rest, re.IGNORECASE)
+    if progress:
+        return WorkAsk(action="progress", item_id=item_id, note=clip_note(progress.group(1)))
+
+    block = re.match(r"^(?:block|блокер|блок)\s+(.+)$", rest, re.IGNORECASE)
+    if block:
+        return WorkAsk(action="block", item_id=item_id, note=clip_note(block.group(1)))
+
+    if lowered in {"assign", "признач"}:
+        return WorkAsk(action="assign", item_id=item_id, assignee_token="")
+    assign = re.match(r"^(?:assign|признач)\s+(.+)$", rest, re.IGNORECASE)
+    if assign:
+        return WorkAsk(action="assign", item_id=item_id, assignee_token=assign.group(1).strip())
+
+    depend = re.match(rf"^(?:depends|depend|залежить)\s+(?:on\s+|від\s+)?{_ITEM}$", rest, re.IGNORECASE)
+    if depend:
+        return WorkAsk(action="depend", item_id=item_id, depends_on_id=int(depend.group(1)))
+    if lowered in {"depends none", "depend none", "залежить ні", "без залежності"}:
+        return WorkAsk(action="depend", item_id=item_id, clear_dependency=True)
+
+    return WorkAsk(action="usage", item_id=item_id)

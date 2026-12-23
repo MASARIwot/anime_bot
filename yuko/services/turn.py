@@ -37,6 +37,7 @@ from yuko.domain.turn import (
     turn_request_payload,
 )
 from yuko.domain.view import Button, ConfirmationPrompt, Screen
+from yuko.domain.work import looks_like_work_ask
 from yuko.i18n import catalog
 from yuko.integrations.anime import AnimeLookup
 from yuko.integrations.catalog_names import default_cafe_display_names
@@ -99,6 +100,7 @@ from yuko.services.steam_news import (
     steam_news_ask_from_text,
 )
 from yuko.services.stock import StockCaller, format_stock_context
+from yuko.services.work import WorkContext
 from yuko.services.web_ask import (
     WEB_GROUNDING_NOTE,
     WEB_SEARCH_EMPTY_QUERY,
@@ -543,6 +545,7 @@ class TurnService:
         tarot_cover: TarotFollowUpCover | None = None,
         ops: object | None = None,
         watch: object | None = None,
+        work: object | None = None,
         reports: object | None = None,
         polls: PollService | None = None,
         gaps: GapNoteService | None = None,
@@ -589,6 +592,7 @@ class TurnService:
         )
         self._ops = ops
         self._watch = watch
+        self._work = work
         self._reports = reports
         self._polls = polls
         self._gaps = gaps
@@ -651,6 +655,9 @@ class TurnService:
         if early is not None:
             return early
         early = await self.catalog_browse(state)
+        if early is not None:
+            return early
+        early = await self.work_list(state)
         if early is not None:
             return early
         early = await self._maybe_poll_turn(state)
@@ -1003,6 +1010,45 @@ class TurnService:
             user_id=request.user_id,
             role="assistant",
             content=history,
+        )
+
+    async def work_list(self, state: _TurnState) -> TurnResult | None:
+        """Named work-list phrases. Slash /todo stays on the command handler."""
+        if self._work is None:
+            return None
+        if not looks_like_work_ask(state.text):
+            return None
+        request = state.request
+        screen = await self._work.handle_phrase(
+            state.text,
+            WorkContext(
+                user_id=request.user_id,
+                chat_id=request.chat_id,
+                thread_id=request.thread_id,
+                chat_type=request.chat_type,
+                language=state.language,
+                reply_to_user_id=request.reply_to_user_id,
+                mentions=request.mentions,
+                bot_id=request.bot_id,
+            ),
+        )
+        if screen is None:
+            return None
+        state.steps.append("work_list")
+        self._clock.mark(request.chat_id)
+        if screen.text:
+            await self._messages.add(
+                chat_id=request.chat_id,
+                thread_id=request.thread_id,
+                user_id=request.user_id,
+                role="assistant",
+                content=plain_screen_text(screen.text),
+            )
+        return self._result(
+            state,
+            "reply",
+            (OutgoingMessage(text=screen.text, html=True),),
+            screen=screen,
         )
 
     async def catalog_browse(self, state: _TurnState) -> TurnResult | None:

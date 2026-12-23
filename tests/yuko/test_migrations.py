@@ -21,6 +21,7 @@ EXPECTED_TABLES = {
     "pending_actions",
     "watch_tasks",
     "watch_runs",
+    "work_items",
     "blocklist_keywords",
     "reports",
     "warns",
@@ -57,7 +58,7 @@ async def test_migrations_create_schema_and_are_idempotent(settings: ConfigLoade
             names = {row[0] for row in rows}
             assert EXPECTED_TABLES <= names
             version = await connection.scalar(text("SELECT version_num FROM alembic_version"))
-            assert version == "0007_bot_message_full_text"
+            assert version == "0008_work_items"
             indexes = (
                 await connection.execute(
                     text("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'")
@@ -67,6 +68,7 @@ async def test_migrations_create_schema_and_are_idempotent(settings: ConfigLoade
             assert "ix_messages_chat_thread_created" in index_names
             assert "ix_messages_chat_user_created" in index_names
             assert "ix_watch_tasks_due" in index_names
+            assert "ix_work_items_chat_thread" in index_names
         await prepare_schema(engine, settings.database_url)
         async with engine.connect() as connection:
             count = await connection.scalar(text("SELECT COUNT(*) FROM blocklist_keywords"))

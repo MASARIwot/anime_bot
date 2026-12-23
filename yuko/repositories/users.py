@@ -21,6 +21,8 @@ class UserRepository(Protocol):
 
     async def get(self, user_id: int) -> User | None: ...
 
+    async def find_by_username(self, username: str) -> User | None: ...
+
     async def set_opt_out(self, user_id: int, opted_out: bool) -> User | None: ...
 
     async def set_preferred_language(self, user_id: int, language: str | None) -> User | None: ...
@@ -86,6 +88,19 @@ class PostgresUserRepository(SessionOwner):
         async with self.session_scope() as session:
             row = (
                 await session.execute(text("SELECT * FROM users WHERE user_id = :user_id"), {"user_id": user_id})
+            ).first()
+            return _user(row) if row else None
+
+    async def find_by_username(self, username: str) -> User | None:
+        handle = (username or "").lstrip("@").strip()
+        if not handle:
+            return None
+        async with self.session_scope() as session:
+            row = (
+                await session.execute(
+                    text("SELECT * FROM users WHERE lower(username) = lower(:username)"),
+                    {"username": handle},
+                )
             ).first()
             return _user(row) if row else None
 

@@ -202,7 +202,7 @@ Wired in the composition root: `MetricsRecorder`, `MetricsRetentionService`, `St
 | `services/docs_markdown.py` | Repo Markdown → Telegraph Node arrays; Mermaid → `figure`/`img` when a URL exists |
 | `services/docs_publish.py` | Disk read + diagram URLs + edit-or-create for `DOC_CATALOG` (`architecture`: `en`; `capabilities`: `uk` default, `en`). Unknown language falls back to the doc's first variant |
 
-Wired in the composition root as `DocsPublishService`, with `TelegraphClient` on the shared outbound HTTP session. Always re-reads the catalog file from disk so deploys that change `docs/architecture.md`, `docs/capabilities.uk.md`, or `docs/capabilities.md` show up on the next `/docs` or `/capabilities`. The Docker image must include `docs/` (see Dockerfile); Compose only bind-mounts `./data`, so host `docs/` is not visible otherwise. Each catalog id and language variant keeps its own Telegraph path.
+Wired as `DocsPublishService` on the shared outbound session. Re-reads catalog files from disk on each `/docs` or `/capabilities`. The Docker image must include `docs/`; Compose bind-mounts only `./data`. Each catalog id and language keeps its own Telegraph path.
 
 ## Config surface (rewrite)
 
@@ -255,6 +255,10 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 - Prefer `editPage` when `TELEGRAPH_ACCESS_TOKEN` is set together with `TELEGRAPH_DOCS_PATH` (`/docs`) or `TELEGRAPH_CAPABILITIES_PATH` / `TELEGRAPH_CAPABILITIES_EN_PATH` (`/capabilities` Ukrainian / English); otherwise create a page (token/path remembered in-process). Edit failure falls back to create. The three pages stay separate.
 - Mermaid fences stay source in this file for GitHub. `/docs` asks mermaid.ink (Kroki if needed) for a PNG and embeds that HTTPS image on the Telegraph page. Telegraph does not run Mermaid. A render miss leaves the fence as a `pre` block.
 
+## Work list (`/todo`)
+
+`/todo` is the chat work list (`domain/work.py`, `services/work.py`, `work_items`). `/tasks` stays watches. `WorkService` is injected in `build_runtime`. Groups share the list; creator and assignee edit.
+
 ## `/taro` (any chat)
 
 - Available in any chat, including café, moderation, maintenance, groups, and DMs. No `ADMIN_IDS` or `MAINTENANCE_CHAT_ID` check.
@@ -298,6 +302,6 @@ Known themes agents should not re-discover blindly:
 
 ## Keeping this doc alive
 
-When you change a **boundary** (new layer dependency, new injected collaborator in `app.build_runtime`, new browse/metrics module), update the matching section here in the same PR. Do not dump file inventories; name the module and what it owns.
+When you change a boundary (new layer dependency, new injected collaborator in `app.build_runtime`, new browse/metrics module), update the matching section here in the same PR.
 
-When you change **behavior** a person can ask, tap, or receive (command, menu, lookup, moderation, memory, café gesture, or similar), update [`capabilities.md`](capabilities.md) in the same PR.
+When you change behavior a person can ask, tap, or receive, update [`capabilities.md`](capabilities.md) in the same PR.

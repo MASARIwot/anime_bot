@@ -19,6 +19,7 @@ from yuko.services.privacy import PrivacyService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
 from yuko.services.tarot import TarotSpreadService
 from yuko.services.turn import TurnService
+from yuko.services.work import WorkContext, WorkService
 from yuko.telegram.context import (
     BotIdentity,
     command_aimed_elsewhere,
@@ -333,6 +334,35 @@ async def _open_tasks(
         user_id=message.from_user.id,
         kind="tasks",
     )
+
+
+@router.message(Command("todo"))
+async def cmd_todo(
+    message: Message,
+    command: CommandObject,
+    commands: CommandService,
+    bot_identity: BotIdentity,
+    work: WorkService | None = None,
+) -> None:
+    if _aimed_elsewhere(message, bot_identity) or message.from_user is None or work is None:
+        return
+    language = await _language(commands, message)
+    reply = message.reply_to_message.from_user if message.reply_to_message is not None else None
+    request = turn_request_from_message(message, bot=bot_identity)
+    screen = await work.handle_command(
+        command.args,
+        WorkContext(
+            user_id=message.from_user.id,
+            chat_id=message.chat.id,
+            thread_id=thread_id_of(message),
+            chat_type=str(message.chat.type),
+            language=language,
+            reply_to_user_id=reply.id if reply is not None else None,
+            mentions=request.mentions,
+            bot_id=bot_identity.id,
+        ),
+    )
+    await send_screen(message, screen, bot_username=bot_identity.username)
 
 
 @router.message(Command("tasks"))

@@ -51,8 +51,11 @@ def test_public_menus_list_only_commands_anyone_can_use() -> None:
         group = {item.command for item in group_commands(language)}
         assert STAFF.isdisjoint(private)
         assert STAFF.isdisjoint(group)
-        assert {"help", "menu", "taro", "capabilities", "docs"} <= private
-        assert {"help", "menu", "taro", "moderate", "report"} <= group
+        assert {"help", "menu", "taro", "capabilities", "docs", "todo"} <= private
+        assert {"help", "menu", "taro", "moderate", "report", "todo"} <= group
+        todo_uk = next(item for item in group_commands("uk") if item.command == "todo")
+        assert todo_uk.description == "Список справ"
+        assert todo_uk.description != "Задачі"
 
 
 @pytest.mark.asyncio
