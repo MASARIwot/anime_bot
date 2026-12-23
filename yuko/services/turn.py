@@ -96,6 +96,8 @@ from yuko.services.web_ask import (
     contentful_search_query,
     looks_like_current_info_ask,
     looks_like_search_ask,
+    looks_like_verify_ask,
+    topic_for_verify_ask,
     topic_from_recent_user_lines,
 )
 from yuko.domain.metrics import MetricName
@@ -1050,6 +1052,8 @@ class TurnService:
         if poll is not None:
             return poll
         await self._apply_web_search_route(state)
+        await self._apply_verify_route(state)
+        self._keep_franchise_off_steam(state)
         if state.intent == "none" and self._catalogs and self._looks_like_game_search(state.text):
             state.intent = "game_search"
             state.query = (
@@ -1124,6 +1128,54 @@ class TurnService:
         state.intent = "web_search"
         resolved = await self._resolve_web_query(state)
         state.query = resolved or None
+
+    async def _apply_verify_route(self, state: _TurnState) -> None:
+        """A lore/canon check uses the recent topic on the web, never Steam.
+
+        The classifier may treat «Ну перевіряй» as a Genshin or Steam follow-up.
+        """
+        if not looks_like_verify_ask(
+            state.text, reply_text=state.request.reply_text
+        ):
+            return
+        if looks_like_steam_ask(state.text):
+            return
+        if state.intent == "watch_create":
+            return
+        state.intent = "web_search"
+        topic = await self._resolve_verify_topic(state)
+        state.query = topic or None
+
+    async def _resolve_verify_topic(self, state: _TurnState) -> str:
+        try:
+            rows = await self._messages.recent_in_thread(
+                state.request.chat_id, state.request.thread_id, limit=12
+            )
+        except Exception:
+            logger.warning("Failed loading recent lines for lore check")
+            rows = []
+        user_lines = [row.content for row in rows if row.role == "user"]
+        return topic_for_verify_ask(
+            user_lines,
+            current_text=state.text,
+            reply_text=state.request.reply_text,
+            classified_query=state.query,
+        )
+
+    def _keep_franchise_off_steam(self, state: _TurnState) -> None:
+        """Genshin / Star Rail / 40k titles are not Steam store lookups."""
+        if state.intent != "steam_search" or self._catalogs is None:
+            return
+        if looks_like_steam_ask(state.text):
+            return
+        hint = " ".join(
+            part
+            for part in (state.text, state.query or "", state.request.reply_text or "")
+            if part
+        )
+        if not (self._catalogs.matching(hint) or self._catalogs.matching(state.query or "")):
+            return
+        state.intent = "game_search"
 
     async def _resolve_web_query(self, state: _TurnState) -> str:
         for candidate in (state.text, state.query):
@@ -1220,12 +1272,35 @@ class TurnService:
                     self._metrics, MetricName.TOOL_STEAM, self._prefetch_steam(state, today=today)
                 )
             elif state.intent == "game_search":
-                if self._catalogs and self._catalogs.matching(state.text):
+                franchise_hint = " ".join(
+                    part
+                    for part in (state.text, state.query or "", state.request.reply_text or "")
+                    if part
+                )
+                franchise_ask = bool(
+                    self._catalogs
+                    and (
+                        self._catalogs.matching(state.text)
+                        or self._catalogs.matching(state.query or "")
+                        or self._catalogs.matching(franchise_hint)
+                    )
+                )
+                if franchise_ask:
                     await timed(
                         self._metrics,
                         MetricName.TOOL_FRANCHISE,
                         self._prefetch_franchise(state, today=today),
                     )
+                    if (
+                        state.franchise_hit is None
+                        and self._steam is not None
+                        and looks_like_steam_ask(state.text)
+                    ):
+                        await timed(
+                            self._metrics,
+                            MetricName.TOOL_STEAM,
+                            self._prefetch_steam(state, today=today),
+                        )
                 elif self._steam is not None:
                     await timed(
                         self._metrics,
