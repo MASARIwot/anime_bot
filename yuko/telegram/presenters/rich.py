@@ -50,9 +50,12 @@ def _source_paragraph(source: str) -> InputRichBlockParagraph:
 
 def blocks_for(document: RichDocument) -> list:
     blocks: list = []
+    # /search puts Yuko's grounded line above the result title.
+    if document.kind == "search" and document.intro:
+        blocks.append(InputRichBlockParagraph(text=document.intro))
     if document.title:
         blocks.append(InputRichBlockSectionHeading(text=document.title, size=2))
-    if document.intro:
+    if document.intro and document.kind != "search":
         blocks.append(InputRichBlockParagraph(text=document.intro))
     for section in document.sections:
         if section.heading:

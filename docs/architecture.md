@@ -1,6 +1,6 @@
 # Yuko architecture (code on `main`)
 
-Living map for humans and coding agents. Prefer this file over older planning notes when they disagree with the tree. Update it when a boundary or composition-root wire changes.
+Living map for humans and coding agents. Update it when a boundary or composition-root wire changes.
 
 What Yuko can do today (commands, menus, lookups, moderation, memory, café, tarot menu and spreads) is listed in [`capabilities.md`](capabilities.md). `/capabilities` publishes that file to Telegraph in any chat. Update that file in the same change that alters user-visible behavior.
 
@@ -35,7 +35,7 @@ The pre-rewrite SQLite + LangGraph bot (`main.py`, `agent/`, `handlers/`, `servi
 - **One injected config** — `yuko.settings.ConfigLoader` (built once at startup from env). No hardcoded admin/chat IDs in the rewrite.
 - **OpenAI** — default chat, classify, and translate model `gpt-6-luna` (reasoning effort `none` for Telegram latency and Chat Completions function calling); embeddings `text-embedding-3-small`. Model names are settings.
 - **Model time budget** — `ModelClient` owns the single `AsyncOpenAI` client (shared with the PydanticAI provider) with a per-request timeout (`MODEL_TIMEOUT_SECONDS`, default 25 s) and a retry cap (`MODEL_MAX_RETRIES`, default 1). Every agent in `yuko/agents/` runs through `ModelClient.run`, which wraps the whole run (retries and tool calls included) in `asyncio.timeout(AGENT_DEADLINE_SECONDS)` (default 45 s); embeddings get the same deadline. A deadline raises `TimeoutError`; callers degrade on model error (reply → `FALLBACK` + owner «Ще раз», vibe → `chill`, intent → `none`, translate → original). Unnamed group keyword failures stay silent. This bounds how long one turn can hold the per-chat `ChatTurnLock`.
-- **Integrations** — Anime lookup (AniList GraphQL), franchise catalogs (Genshin via Project Amber `gi.yatta.moe`; Warhammer 40k via Wahapedia 11th-edition CSV; Honkai: Star Rail via Project Yatta `sr.yatta.moe`), Steam game lookup (`store.steampowered.com` storesearch + appdetails, no API key), Steam news (official per-app store RSS, no API key), MVS-Index reads (`STOCK_API_URL`; GET `/api/v1/prices`, `/index`, `/digest` only), DuckDuckGo (search), ffmpeg keyframes (video) under `yuko/integrations/`. A direct search ask («погугли» / google / пошукай) always runs DuckDuckGo; a follow-up «Погугли» uses the recent chat topic. Current-info asks such as «останні відкриття» also search. A short lore check («Ну перевіряй», «перевір це», «Юко, ну перевіряй») searches the replied lore or the recent topic on the web, not Steam. Franchise titles stay off Steam unless the ask names Steam. The reply must stay grounded in those results and must not treat conspiracy or unverified claims as confirmed.
+- **Integrations** — Anime lookup (AniList GraphQL), franchise catalogs (Genshin via Project Amber `gi.yatta.moe`; Warhammer 40k via Wahapedia 11th-edition CSV; Honkai: Star Rail via Project Yatta `sr.yatta.moe`), Steam game lookup (`store.steampowered.com` storesearch + appdetails, no API key), Steam news (official per-app store RSS, no API key), MVS-Index reads (`STOCK_API_URL`; GET `/api/v1/prices`, `/index`, `/digest` only), DuckDuckGo (search), ffmpeg keyframes (video) under `yuko/integrations/`. A direct search ask («погугли» / google / пошукай) always runs DuckDuckGo; a follow-up «Погугли» uses the recent chat topic. Current-info asks such as «останні відкриття» also search. A short lore check («Ну перевіряй», «перевір це», «Юко, ну перевіряй») searches the replied lore or the recent topic on the web, not Steam. Franchise titles stay off Steam unless the ask names Steam. The reply must stay grounded in those results and must not treat conspiracy or unverified claims as confirmed. `/search` may add one snippet-grounded Yuko line.
 - **Ambiguous-name tools** — for “tell me about X” / unclear entity (`entity_lookup`), `EntityLookupChain` tries an exact franchise catalog name, then Steam, then a weaker franchise token/substring hit, then anime → web, and stops on the first solid hit. Memory embeddings stay for user prefs/facts only (no catalog vector DB).
 
 Dependency ranges live in **`pyproject.toml`**. Docker/CI install the pinned **`requirements.txt`** (`pip-compile` output). There is no `project.toml`.
@@ -112,7 +112,7 @@ flowchart LR
   RT --> SCH[Scheduler]
 ```
 
-`build_runtime` is the only place that should `new` shared process-local collaborators (browse cache, browse busy lock, tarot deck, tarot spread, tarot analysis, tarot follow-up cover, metrics recorder, operator gate, catalog clients, stock client, outbound HTTP session, …) and pass them in. Handlers read collaborators from the dispatcher; they do not construct them. `CallbackService` takes `TurnService`.
+`build_runtime` is the only place that should `new` shared process-local collaborators (browse cache, browse busy lock, tarot deck, tarot spread, tarot analysis, tarot follow-up cover, search take writer, metrics recorder, operator gate, catalog clients, stock client, outbound HTTP session, …) and pass them in. Handlers read collaborators from the dispatcher; they do not construct them. `CallbackService` takes `TurnService`.
 
 **Outbound HTTP:** `integrations/http_session.create_outbound_session` builds one keep-alive `aiohttp.ClientSession` (bounded connector + DNS cache). It is injected into AniList, franchise catalogs, Steam store/news, stock API, DuckDuckGo, Gallery40k (Primarch portraits), Fandom pageimages helper, Telegraph, Mermaid PNG hosts (mermaid.ink / Kroki), and `ImageDiskCache`, then closed in `yuko.main.close_runtime`. Clients still accept `session=None` for tests (ephemeral session per call). When a `MetricsRecorder` is passed in, `OutboundHttpSession` wraps that session and records each `get` / `post` / `head` (counts, latency including body read, HTTP ≥400 and transport errors) without awaiting Postgres.
 
@@ -233,7 +233,7 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 - Another bot joining (`new_chat_members` or `chat_member`) → alarm. Yuko herself is skipped.
 - A bot `chat_join_request` → alarm, and decline when the bot has invite rights.
 - A burst of human joins (8 in 60s) → alarm. A join burst is not greeted.
-- An ordinary single human join gets a short Ukrainian café hello. Bot joins, Yuko’s own join, and staff chats stay without that greeting. A join never opens a Support case.
+- An ordinary join gets one short Yuko hello and a name hint. Bot joins, Yuko’s own join, and staff chats stay without that greeting. A join never opens a Support case.
 - A delivered message from another bot → ignored, alarm. Yuko does not chat with other bots.
 - `chat_member` needs the bot to be a group admin; service-message joins still cover the default case. The same person is greeted once if both updates arrive.
 

@@ -128,7 +128,7 @@ def classify_quiet_reaction(text: str) -> QuietReaction | None:
 
 
 def join_greeting_text(name: str, *, language: str = "uk") -> str:
-    """Short café welcome. Live traffic is Ukrainian; EN catalog stays available."""
+    """Short café welcome plus a hint. Live traffic is Ukrainian; EN catalog stays available."""
     guest = " ".join((name or "").split()) or ("гість" if language != "en" else "friend")
     return catalog(language).JOIN_GREETING.format(name=guest)
 

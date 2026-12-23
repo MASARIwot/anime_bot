@@ -1,4 +1,4 @@
-"""Send a short Ukrainian join greeting into the café."""
+"""Send a short Ukrainian join greeting and hint into the café."""
 
 from __future__ import annotations
 

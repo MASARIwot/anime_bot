@@ -16,6 +16,7 @@ from yuko.agents.poll import PydanticPollDrafter
 from yuko.agents.triage import PydanticTriageAgent
 from yuko.agents.research import PydanticResearchAgent
 from yuko.agents.reply import PydanticReplyAgent
+from yuko.agents.search_take import PydanticSearchTakeAgent
 from yuko.agents.sensitivity import PydanticSensitivityAgent
 from yuko.agents.translate import PydanticTranslateAgent
 from yuko.agents.summarize import PydanticSummarizer
@@ -333,6 +334,7 @@ async def build_runtime(
         config=config,
         privacy_service=privacy,
         gaps=gap_notes,
+        search_take=PydanticSearchTakeAgent(models) if config.chat_model else None,
     )
     callback_service = CallbackService(
         pending,

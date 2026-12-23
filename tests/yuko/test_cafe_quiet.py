@@ -124,8 +124,12 @@ def test_quiet_reaction_rejects_paid_and_unknown_emoji() -> None:
 def test_join_greeting_is_ukrainian() -> None:
     text = join_greeting_text("Оля")
     assert text == uk.JOIN_GREETING.format(name="Оля")
-    assert "Ласкаво просимо" in text
-    assert en.JOIN_GREETING.format(name="Olia").startswith("Hi,")
+    assert text.startswith("Привіт, Оля")
+    assert "Юко" in text
+    english = join_greeting_text("Olia", language="en")
+    assert english == en.JOIN_GREETING.format(name="Olia")
+    assert english.startswith("Hi, Olia")
+    assert "Yuko" in english
 
 
 @pytest.mark.asyncio
@@ -235,7 +239,10 @@ async def test_human_join_greets_in_ukrainian(sessions, settings) -> None:
     cafe_posts = [item for item in bot.sent if item[0] == CAFE_ID]
     alarm_posts = [item for item in bot.sent if item[0] == settings.alarm_chat_id]
     assert len(cafe_posts) == 1
-    assert cafe_posts[0][1] == uk.JOIN_GREETING.format(name="Оля")
+    greeting = cafe_posts[0][1]
+    assert greeting == uk.JOIN_GREETING.format(name="Оля")
+    assert "Юко" in greeting
+    assert greeting.count(".") + greeting.count("~") >= 1
     assert alarm_posts == []
     assert settings.moderation_chat_id not in {chat_id for chat_id, _text in bot.sent}
 

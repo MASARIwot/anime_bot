@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import html
+import logging
 
+from yuko.agents.search_take import SearchTakeWriter
+from yuko.domain.search_take import SearchTakePolicy
 from yuko.domain.user import User
 from yuko.i18n import catalog
 from yuko.integrations.anime import AnimeLookup
@@ -16,6 +19,8 @@ from yuko.services.gap_notes import GapNoteService
 from yuko.services.language import choose_language, reference_language
 from yuko.services.privacy import PrivacyService
 from yuko.settings import ConfigLoader
+
+logger = logging.getLogger(__name__)
 
 
 class CommandService:
@@ -34,6 +39,8 @@ class CommandService:
         privacy_service: PrivacyService | None = None,
         config: ConfigLoader | None = None,
         gaps: GapNoteService | None = None,
+        search_take: SearchTakeWriter | None = None,
+        take_policy: SearchTakePolicy | None = None,
     ) -> None:
         self._users = users
         self._privacy = privacy
@@ -55,6 +62,8 @@ class CommandService:
             self.moderation_chat_id = moderation_chat_id
         self._privacy_service = privacy_service or privacy
         self._gaps = gaps
+        self._search_take = search_take
+        self._take_policy = take_policy or SearchTakePolicy()
 
     async def remember_staff_copy(self, *, chat_id: int, message_id: int, user_id: int, kind: str) -> None:
         await self._privacy_service.record_copy(
@@ -169,7 +178,8 @@ class CommandService:
         if self._web is None:
             return Screen(text=strings.SEARCH_EMPTY, html=True, disable_preview=True)
         found = await self._web.results(query.strip(), limit=5)
-        text = await self.search(query, language)
+        take = await self._grounded_take(found, language)
+        text = self._format_search(query, found, language, take)
         if not found:
             return Screen(text=text, html=True, disable_preview=True)
         results = []
@@ -182,7 +192,11 @@ class CommandService:
             text=text,
             html=True,
             disable_preview=True,
-            rich=search_document(strings.SEARCH_TITLE.format(query=query.strip()), results),
+            rich=search_document(
+                strings.SEARCH_TITLE.format(query=query.strip()),
+                results,
+                intro=take,
+            ),
         )
 
     async def search(self, query: str, language: str) -> str:
@@ -192,9 +206,36 @@ class CommandService:
         if self._web is None:
             return strings.SEARCH_EMPTY
         found = await self._web.results(query.strip(), limit=5)
+        take = await self._grounded_take(found, language)
+        return self._format_search(query, found, language, take)
+
+    async def _grounded_take(self, found: list[dict[str, str]], language: str) -> str:
+        """One Yuko sentence from snippets. A miss keeps the source list as-is."""
+        snippets = self._take_policy.snippets_from_hits(found)
+        if self._search_take is None or not snippets:
+            return ""
+        try:
+            candidate = await self._search_take.write(snippets=snippets, language=language)
+        except Exception:
+            logger.info("Search take unavailable")
+            return ""
+        return self._take_policy.accept(candidate, snippets=snippets) or ""
+
+    def _format_search(
+        self,
+        query: str,
+        found: list[dict[str, str]],
+        language: str,
+        take: str,
+    ) -> str:
+        strings = catalog(language)
         if not found:
             return strings.SEARCH_EMPTY
-        lines = [strings.SEARCH_TITLE.format(query=html.escape(query.strip()))]
+        lines: list[str] = []
+        if take:
+            lines.append(html.escape(take))
+            lines.append("")
+        lines.append(strings.SEARCH_TITLE.format(query=html.escape(query.strip())))
         for index, item in enumerate(found, start=1):
             title = html.escape(str(item.get("title") or ""))
             snippet = html.escape(str(item.get("snippet") or ""))

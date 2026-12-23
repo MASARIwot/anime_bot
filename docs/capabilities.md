@@ -33,7 +33,7 @@ If a reply model call fails or hits its deadline, she sends «Хвилинку, 
 - Casual chat about the café, anime, games, and the room.
 - Photos, short videos, and animations. She can look at the picture or a few video frames. She downloads the media only for a turn she answers. A photo posted without calling her is not downloaded, but a later «Юко, що на фото?» in the same chat still fetches and reads it.
 - A hello or a thanks gets a quiet reaction (🤗 / 🙏).
-- An ordinary new member gets a short Ukrainian café hello.
+- An ordinary new member gets one short Ukrainian Yuko hello and a hint to say her name.
 - She does not chat with other bots.
 - In a forum topic, her reply, poster, sticker, and menu land in that topic, and so do the poster and follow-up from a button or menu tap.
 
@@ -81,7 +81,7 @@ Ask in plain language. A photo or poster ask attaches catalog or anime art when 
 - **Warhammer 40k** — datasheets from Wahapedia. Ordinary single-unit photo asks stay honest: those pages have no unit portraits. Primarch portraits come from the Primarch menu.
 - **Steam games** — store name, public price, platforms, short description, header image. Ukrainian titles such as Відьмак 3 resolve.
 - **Unclear names** — «розкажи про X» tries franchise catalog, then Steam, then anime, then the web.
-- **Web search** — `/search`, «погугли», current-info asks, and a lore or canon check such as «Ну перевіряй» or «Юко, ну перевіряй». The reply stays on the returned sources. A lore check uses the replied lore, the Genshin catalog topic, or the web, not Steam store search.
+- **Web search** — `/search`, «погугли», current-info asks, and a lore or canon check such as «Ну перевіряй» or «Юко, ну перевіряй». `/search` puts one short Yuko sentence on top, drawn only from the returned snippets; if that line cannot be grounded, the source list still shows. Phrase search stays on the returned sources. A lore check uses the replied lore, the Genshin catalog topic, or the web, not Steam store search.
 - **MVS-Index** — «яка ціна Netflix», «який зараз індекс», «дайджест акцій». She reads stored closes, the index, or the daily digest from the public API and shows `as_of`, the session date, currency, and whether the read is stale. A mixed ticker list can have no single currency. The wording stays demo, not a buy signal. If the service is silent, she briefly says the data is unavailable.
 
 ## News
@@ -119,7 +119,7 @@ Ask her to watch, follow, or periodically check a subject. She clarifies an uncl
 | `/help` | A few phrase examples, then the commands |
 | `/menu` | Café menu |
 | `/news` | Anime currently airing |
-| `/search <query>` | Web search with sources |
+| `/search <query>` | Web search with sources, plus one grounded Yuko sentence when the snippets support it |
 | `/idea <text>` | Feedback to the café team |
 | `/privacy` | What she stores |
 | `/language uk` / `/language en` | Saved reply language |
