@@ -238,7 +238,7 @@ def _assert_whole_spread(snippet: str, titles: list[str], question: str) -> None
     assert "Відповідь на " in snippet
 
 
-async def _wire_spread_bot(sessions, analyst=None):
+async def _wire_spread_bot(sessions, analyst=None, clock=None):
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля", language_code="uk")
     pending = PostgresPendingActionRepository(sessions)
@@ -247,7 +247,9 @@ async def _wire_spread_bot(sessions, analyst=None):
         intent=FakeIntent("none"),
         reply=FakeReply(ReplyDraft(text="MODEL_REPLY", language="uk")),
     )
-    tarot = TarotSpreadService(pending=pending, clock=stepping_clock(), analysis_enabled=True)
+    tarot = TarotSpreadService(
+        pending=pending, clock=clock or stepping_clock(), analysis_enabled=True
+    )
     turns._tarot_spread = tarot
     messages_repo = PostgresMessageRepository(sessions)
     analysis = TarotAnalysisService(
