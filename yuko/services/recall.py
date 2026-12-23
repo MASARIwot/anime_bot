@@ -1,4 +1,8 @@
-"""Load topic-scoped context for one turn."""
+"""Load topic-scoped context for one turn.
+
+The reply cue is assembled here, once, from the stored bot snippet or the
+quoted reply text. The gate only decides whether Yuko answers.
+"""
 
 from __future__ import annotations
 
@@ -118,7 +122,7 @@ class RecallService:
             memories = [content for score, content in scored[:MEMORY_LIMIT] if score > 0]
 
         reply_parts: list[str] = []
-        if replied is not None and replied.snippet:
+        if replied is not None:
             reply_parts.append(replied.cue())
         elif request.reply_text:
             reply_parts.append(f"[User replied to message: '{request.reply_text[:500]}']")

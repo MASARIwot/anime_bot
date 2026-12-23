@@ -9,6 +9,7 @@ from pydantic_ai.models.function import FunctionModel
 from tests.yuko.fakes import FakeIntent, FakeReply, ordinary_fact
 from tests.yuko.helpers import build_turns, turn
 from yuko.agents.reply import PydanticReplyAgent
+from yuko.domain.replied import RepliedBotMessage
 from yuko.domain.turn import Mention, ReplyDraft
 from yuko.i18n import uk
 from yuko.integrations.models import ModelClient
@@ -122,6 +123,40 @@ async def test_recall_stays_inside_the_chat(sessions) -> None:
     await turns.handle(turn(text="Юко, що я п'ю?"))
     assert "секрет іншого чату" not in reply.last_user_text
     assert "какао" not in reply.last_user_text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "chat",
+    [
+        dict(chat_id=-100, chat_type="supergroup"),
+        dict(chat_id=7, chat_type="private"),
+    ],
+)
+async def test_reply_to_a_bot_message_injects_the_stored_snippet_once(sessions, chat: dict) -> None:
+    """#142: a reply to Yuko puts the stored snippet into the prompt once."""
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    snippet = "попередня відповідь про какао"
+    turns, reply, _intent, _vibe = await build_turns(sessions, reply=FakeReply(ReplyDraft(text="далі про какао")))
+    await turns.record_sent_reply(
+        chat_id=chat["chat_id"], message_id=55, user_id=7, snippet=snippet
+    )
+    result = await turns.handle(
+        turn(
+            **chat,
+            text="а далі?",
+            telegram_message_id=56,
+            reply_to_message_id=55,
+            reply_to_user_id=99,
+            reply_text=snippet,
+        )
+    )
+    assert result.kind == "reply"
+    cue = RepliedBotMessage(snippet=snippet).cue()
+    assert reply.calls == 1
+    assert reply.last_user_text.count(cue) == 1
+    assert snippet in reply.last_user_text
 
 
 @pytest.mark.asyncio

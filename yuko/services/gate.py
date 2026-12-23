@@ -94,7 +94,6 @@ _VISUAL_MARKERS = ("[photo]", "[video]", "[animation]")
 class GateDecision:
     should_reply: bool
     reason: str
-    reply_context: str = ""
     name_ping: bool = False
 
 
@@ -247,8 +246,7 @@ def decide(
     verdict = ADDRESSEE.resolve(request, replied_to_bot=replied_to_bot, presence_open=presence_open)
 
     if verdict.signal is AddressSignal.REPLY:
-        cue = (replied or RepliedBotMessage(snippet="")).cue()
-        return GateDecision(True, "reply", cue)
+        return GateDecision(True, "reply")
 
     if verdict.signal is AddressSignal.MENTION:
         return GateDecision(True, "mention")

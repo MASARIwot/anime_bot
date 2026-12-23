@@ -138,6 +138,36 @@ async def test_reply_to_the_spread_photo_gives_the_model_the_whole_stored_spread
 
 
 @pytest.mark.asyncio
+async def test_reply_to_the_spread_injects_the_stored_snippet_once(sessions, bot) -> None:  # noqa: F811
+    """#142: the stored spread must reach the reply model once, not twice."""
+    dp, _tarot, _callbacks, pending, messages_repo, reply, _intent = await _wire_spread_bot(sessions)
+    try:
+        photos, _texts = await _feed(
+            dp, bot, _message(text=LIVE_ASK, chat_id=GROUP, chat_type="supergroup", language_code="uk")
+        )
+    finally:
+        messages.router._parent_router = None
+    caption, sent_id = photos[0], _sent_photo_id(bot)
+    action = (await pending.list_open_in_chat(GROUP, kind=TAROT_SPREAD_KIND))[0]
+    dealt = _dealt(action)
+    stored = await messages_repo.get_bot_message(GROUP, sent_id)
+    assert stored is not None and stored.full_text
+    await _bury_history(messages_repo)
+    reply.draft = ReplyDraft(text=_whole_answer(dealt), language="uk")
+    try:
+        await _feed(dp, bot, _reply_to_bot_photo(sent_id=sent_id, caption=caption))
+    finally:
+        messages.router._parent_router = None
+
+    cue = RepliedBotMessage.from_stored(stored).cue()
+    assert reply.calls == 1
+    assert reply.last_user_text.count(cue) == 1
+    assert reply.last_user_text.count(stored.snippet) == 1
+    _assert_whole_spread(reply.last_user_text, dealt)
+    assert "This is that whole message" in reply.last_user_text
+
+
+@pytest.mark.asyncio
 async def test_the_page_caption_alone_fails_the_whole_spread_check(sessions, bot) -> None:  # noqa: F811
     """Control: what a caption-only or page-1-only path sees is not the whole spread."""
     dp, _tarot, _callbacks, pending, _messages_repo, _reply, _intent = await _wire_spread_bot(sessions)
