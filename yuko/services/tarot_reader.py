@@ -47,6 +47,8 @@ _DAILY_POSITION_EN = ("Card of the day",)
 
 MOOD_LINE_UK = "Це настрій карт, а не прогноз подій."
 MOOD_LINE_EN = "This is the mood of the cards, not a forecast of events."
+ODDS_LINE_UK = "Відсотків і шансів карти не дають: це настрій карт, а не прогноз подій."
+ODDS_LINE_EN = "The cards give no odds or percentages: this is their mood, not a forecast of events."
 
 _SUITS_UK = {
     "wands": "Жезли (вогонь, дія)",
@@ -198,8 +200,12 @@ class TarotReader:
         question: TarotQuestion,
         *,
         language: str,
+        mood_line: bool = True,
     ) -> str:
-        """One short answer read from every card: where it came from, the present, the outcome's lean and step."""
+        """One short answer read from every card: where it came from, the present, the outcome's lean and step.
+
+        ``mood_line=False`` leaves the collective mood line to the odds line below it.
+        """
         english = language == "en"
         cues = [SPREAD_CUES.get(hit.key) for hit in dealt]
         if not dealt or any(cue is None for cue in cues):
@@ -237,7 +243,7 @@ class TarotReader:
             line = f"{lead} {escape(lean)} — the cards show {escape(holds[-1])}."
         else:
             line = f"{lead} {escape(lean)} — карти показують {escape(holds[-1])}."
-        if question.collective:
+        if mood_line and question.collective:
             line = f"{line}\n{escape(MOOD_LINE_EN if english else MOOD_LINE_UK)}"
         return line
 
@@ -248,6 +254,7 @@ class TarotReader:
         language: str,
         question: TarotQuestion | None = None,
         daily: bool = False,
+        odds: bool = False,
     ) -> str:
         """The whole spread as plain text: every card, its slot, side, and meaning."""
         english = language == "en"
@@ -264,7 +271,9 @@ class TarotReader:
                 continue
             meaning = self.meaning(card, hit, english=english)
             lines.append(f"{self._label(position, card, hit, english=english)}: {meaning}")
-        lines.append(plain_text(self.reading(dealt, language=language, question=question)))
+        lines.append(
+            plain_text(self.reading(dealt, language=language, question=question, odds=odds))
+        )
         return "\n".join(line for line in lines if line.strip())
 
     def labels(self, spread: DealtSpread) -> tuple[str, ...]:
@@ -304,15 +313,24 @@ class TarotReader:
         *,
         language: str,
         question: TarotQuestion | None = None,
+        odds: bool = False,
     ) -> str:
-        """«Разом» and, for a question, the answer under it. The step sits in one of them only."""
+        """«Разом» and, for a question, the answer under it. The step sits in one of them only.
+
+        ``odds`` (the asker wanted probabilities) ends the reading with a line that
+        the cards give none.
+        """
         summary = self.synthesis(
             dealt, language=language, advice=question is None, question=question
         )
-        if question is None:
-            return summary
-        answer = self.answer(dealt, question, language=language)
-        return f"{summary}\n{answer}" if answer else summary
+        lines = [summary]
+        if question is not None:
+            answer = self.answer(dealt, question, language=language, mood_line=not odds)
+            if answer:
+                lines.append(answer)
+        if odds:
+            lines.append(escape(ODDS_LINE_EN if language == "en" else ODDS_LINE_UK))
+        return "\n".join(lines)
 
     def analysis_input(
         self,

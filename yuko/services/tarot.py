@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from yuko.data.tarot import TarotCard, TarotDeck
 from yuko.domain.tarot import (
+    FOLLOW_UP_DEAL_WINDOW,
     GROUP_REPEAT_WINDOW,
     SPREAD_TTL_DAYS,
     TAROT_ANALYSIS_VERB,
@@ -22,6 +23,7 @@ from yuko.domain.tarot import (
     TarotSpreadPrompt,
     daily_seed,
     deal_from_seed,
+    parse_tarot_follow_up_deal,
     parse_tarot_spread_ask,
     spread_question,
     spread_seed,
@@ -198,6 +200,7 @@ class TarotSpreadService:
             action_id=action_id,
             question=self.question_for(request),
             daily=parsed.daily,
+            odds=parsed.odds,
         )
 
     async def open_view(
@@ -248,6 +251,7 @@ class TarotSpreadService:
                         if question is None
                         else {"text": question.text, "yes_no": question.yes_no}
                     ),
+                    "odds": parsed.odds,
                 },
             )
             action_id = stored.id
@@ -258,6 +262,7 @@ class TarotSpreadService:
             action_id=action_id,
             question=question,
             daily=parsed.daily,
+            odds=parsed.odds,
         )
 
     def _repeat_view(self, *, language: str, daily: bool) -> TarotSpreadView:
@@ -295,6 +300,7 @@ class TarotSpreadService:
             page=page,
             action_id=action_id,
             question=self.question_from_payload(payload),
+            odds=bool(payload.get("odds")),
         )
         if view is None or view.screen is None or view.page is None:
             return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
@@ -353,9 +359,12 @@ class TarotSpreadService:
         language: str,
         question: TarotQuestion | None = None,
         daily: bool = False,
+        odds: bool = False,
     ) -> str:
         """The whole spread as plain text: every card, its slot, side, and meaning."""
-        return self._reader.history(dealt, language=language, question=question, daily=daily)
+        return self._reader.history(
+            dealt, language=language, question=question, daily=daily, odds=odds
+        )
 
     def view_for_dealt(
         self,
@@ -366,6 +375,7 @@ class TarotSpreadService:
         action_id: str | None = None,
         question: TarotQuestion | None = None,
         daily: bool = False,
+        odds: bool = False,
     ) -> TarotSpreadView | None:
         if not dealt:
             return None
@@ -377,10 +387,13 @@ class TarotSpreadService:
             positions=positions,
             english=english,
             question=question,
+            odds=odds,
         )
         if current is None:
             return None
-        history = self.history_for(dealt, language=language, question=question, daily=daily)
+        history = self.history_for(
+            dealt, language=language, question=question, daily=daily, odds=odds
+        )
         message = OutgoingMessage(
             text=current.caption,
             html=True,
@@ -413,6 +426,7 @@ class TarotSpreadService:
         positions: tuple[str, ...],
         english: bool,
         question: TarotQuestion | None = None,
+        odds: bool = False,
     ) -> TarotPage | None:
         hit = dealt[page]
         card = self._reader.card_for(hit)
@@ -426,7 +440,9 @@ class TarotSpreadService:
             lines.append(reading)
         lines.append("")
         lines.append(
-            self._reader.reading(dealt, language="en" if english else "uk", question=question)
+            self._reader.reading(
+                dealt, language="en" if english else "uk", question=question, odds=odds
+            )
         )
         return TarotPage(
             index=page,
@@ -482,6 +498,39 @@ class TarotSpreadService:
             page = _PAGE_VERBS[verb]
             return page if page < count else None
         return None
+
+    async def follow_up_ask(
+        self, text: str, *, chat_id: int, thread_id: int = 0
+    ) -> TarotSpreadAsk | None:
+        """A bare deal verb («а тепер розкидай») right after a spread in this chat is a new deal.
+
+        Ordinary asks («розкинь таро») go through ``parse`` and need no earlier spread.
+        """
+        ask = parse_tarot_follow_up_deal(text)
+        if ask is None:
+            return None
+        if await self.latest_spread(chat_id, thread_id) is None:
+            return None
+        return ask
+
+    async def latest_spread(
+        self,
+        chat_id: int,
+        thread_id: int = 0,
+        *,
+        within: timedelta = FOLLOW_UP_DEAL_WINDOW,
+    ) -> DealtSpread | None:
+        """The newest three-card spread dealt in this chat topic within ``within``."""
+        if self._pending is None:
+            return None
+        actions = await self._pending.list_open_in_chat(chat_id, thread_id, kind=TAROT_SPREAD_KIND)
+        if not actions:
+            return None
+        latest = max(actions, key=lambda action: action.created_at)
+        # ``created_at`` is database wall time, like the ``expires_at`` this service writes.
+        if datetime.now(timezone.utc) - latest.created_at > within:
+            return None
+        return self.spread_from_payload(latest.payload)
 
     async def spread_for_message(self, chat_id: int, message_id: int) -> DealtSpread | None:
         """The spread dealt in one bot message, read from its stored deal."""

@@ -172,6 +172,8 @@ with every card, its position (Минуле / Зараз / Далі), its side, 
 On a follow-up about a dealt spread, even a short «що думаєш?», read the whole spread: every card with its
 position and side (upright or reversed), then answer the original question. Never re-deal, change, drop,
 or add cards. No fixed fate, no dramatic or fear-based predictions.
+Never give odds, chances, or percentages for a war or any other real-world outcome, and never read them
+from cards: tarot shows a mood, not a probability. A new deal for «розкидай» comes from the deck, not from you.
 {vibe_section}{ping}{emoji_hint}{length_hint}{rules_section}
 Current menu:
 {menu_text}
