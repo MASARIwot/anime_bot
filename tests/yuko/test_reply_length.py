@@ -6,7 +6,7 @@ import pytest
 
 from tests.yuko.fakes import FakeIntent, FakeReply, FakeWeb
 from tests.yuko.helpers import build_turns, turn
-from yuko.domain.reply_length import ReplyLength, ReplyLengthPolicy
+from yuko.domain.reply_length import BRIEF_MAX_CHARS, ReplyLength, ReplyLengthPolicy
 from yuko.domain.turn import ReplyDraft
 from yuko.repositories.menu import PostgresMenuRepository
 from yuko.repositories.messages import PostgresMessageRepository
@@ -111,6 +111,65 @@ def test_tarot_joke_drops_the_lecture_and_the_stacked_apology() -> None:
     assert fitted.count(".") + fitted.count("!") + fitted.count("?") <= 2
     kept = POLICY.fit(TAROT_JOKE_TAKE, ask=TAROT_JOKE_ASK, length=ReplyLength.BRIEF)
     assert kept == TAROT_JOKE_TAKE
+
+
+def _assert_not_mid_word(original: str, fitted: str) -> None:
+    body = fitted[:-1] if fitted.endswith("…") else fitted
+    body = body.rstrip()
+    assert body
+    assert original.startswith(body)
+    rest = original[len(body) :]
+    if rest and body[-1].isalnum() and rest[0].isalnum():
+        raise AssertionError(f"clipped reply ends mid-word: {fitted!r}")
+
+
+FIRST_FITS = "Бо хочуть реєстр рахунків — щоб бачити, хто чим володіє."
+SECOND_OVER_BUDGET = (
+    "Це окрема довга історія про банківську таємницю, захист персональних даних "
+    "і конституційність такого широкого обліку, тож тут легко піти в лекцію "
+    "замість короткої відповіді на просте питання про реєстр рахунків у цій новині."
+)
+LONG_FIRST_SENTENCE = (
+    "Пропонують загальнонаціональний реєстр банківських рахунків фізичних осіб, "
+    "щоб держава бачила відкриті рахунки, залишки і рух коштів, а також хто яким "
+    "рахунком користується в кожному банку країни і за кордоном, і це нібито "
+    "наблизить Україну до стандартів SEPA та прозорості фінансових потоків громадян."
+)
+
+
+def test_clipped_short_reply_never_ends_mid_word() -> None:
+    reply = LONG_FIRST_SENTENCE
+    assert len(reply) > BRIEF_MAX_CHARS
+    # Leave room for «…»; that window still lands inside a word.
+    cut_at = BRIEF_MAX_CHARS - 1
+    assert reply[cut_at - 1].isalnum() and reply[cut_at].isalnum()
+    fitted = POLICY.fit(reply, ask="чого так", length=ReplyLength.BRIEF)
+    _assert_not_mid_word(reply, fitted)
+    assert len(fitted) <= BRIEF_MAX_CHARS
+    assert "фінансов" not in fitted or "фінансових" in fitted
+
+
+def test_clip_drops_a_whole_sentence_when_that_fits() -> None:
+    reply = f"{FIRST_FITS} {SECOND_OVER_BUDGET}"
+    assert len(FIRST_FITS) <= BRIEF_MAX_CHARS
+    assert len(reply) > BRIEF_MAX_CHARS
+    fitted = POLICY.fit(reply, ask="чого так", length=ReplyLength.BRIEF)
+    assert fitted == FIRST_FITS
+    assert "таємницю" not in fitted
+    assert not fitted.endswith("…")
+
+
+def test_unavoidable_hard_clip_ends_with_ellipsis() -> None:
+    reply = LONG_FIRST_SENTENCE
+    assert len(reply) > BRIEF_MAX_CHARS
+    fitted = POLICY.fit(reply, ask="чого так", length=ReplyLength.BRIEF)
+    assert fitted.endswith("…")
+    assert len(fitted) <= BRIEF_MAX_CHARS
+    _assert_not_mid_word(reply, fitted)
+    no_space = "а" * (BRIEF_MAX_CHARS + 20)
+    hard = POLICY.fit(no_space, ask="чого так", length=ReplyLength.BRIEF)
+    assert hard.endswith("…")
+    assert len(hard) <= BRIEF_MAX_CHARS
 
 
 @pytest.mark.asyncio

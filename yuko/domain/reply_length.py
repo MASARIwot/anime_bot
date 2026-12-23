@@ -126,6 +126,8 @@ _PROMISE = re.compile(
 
 BRIEF_MAX_SENTENCES = 2
 BRIEF_MAX_CHARS = 280
+_ELLIPSIS = "…"
+_TRAILING_PUNCT = ".,;:—-"
 _GROUP_TYPES = frozenset({"group", "supergroup"})
 
 
@@ -260,12 +262,32 @@ class ReplyLengthPolicy:
         return [first]
 
     def _clip(self, fitted: str, first: str) -> str:
+        """Drop a later sentence when it still fits; otherwise hard-clip."""
         if len(first) <= BRIEF_MAX_CHARS:
             return first
-        clipped = first[:BRIEF_MAX_CHARS].rstrip()
-        if " " in clipped:
-            clipped = clipped.rsplit(" ", 1)[0].rstrip(".,;:—-")
-        return clipped or first[:BRIEF_MAX_CHARS]
+        return self._hard_clip(first)
+
+    def _hard_clip(self, text: str) -> str:
+        """Cut at a word when possible and mark the cut with «…»."""
+        budget = BRIEF_MAX_CHARS - len(_ELLIPSIS)
+        clipped = self._clip_at_word(text, budget).rstrip(_TRAILING_PUNCT + " ")
+        if not clipped:
+            clipped = text[:budget].rstrip()
+        return f"{clipped}{_ELLIPSIS}"
+
+    @staticmethod
+    def _clip_at_word(text: str, limit: int) -> str:
+        if len(text) <= limit:
+            return text
+        window = text[:limit]
+        cut_inside_word = (
+            limit < len(text)
+            and not window[-1].isspace()
+            and not text[limit].isspace()
+        )
+        if cut_inside_word and any(char.isspace() for char in window):
+            window = window.rsplit(None, 1)[0]
+        return window.rstrip()
 
     def _is_padding(self, sentence: str, *, ask: str, remaining: int) -> bool:
         if remaining <= 1:
