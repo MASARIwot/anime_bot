@@ -29,6 +29,7 @@ from yuko.domain.tarot import (
     SPREAD_READING_GUIDANCE,
     AnalysisCard,
     DealtCard,
+    DealtSpread,
     TarotAnalysisInput,
     TarotQuestion,
 )
@@ -261,14 +262,41 @@ class TarotReader:
             card = self.card_for(hit)
             if card is None:
                 continue
-            title = card.title_en if english else card.title_uk
-            side = ""
-            if hit.reversed:
-                side = " (reversed)" if english else " (перевернута)"
             meaning = self.meaning(card, hit, english=english)
-            lines.append(f"{position} — {title}{side}: {meaning}")
+            lines.append(f"{self._label(position, card, hit, english=english)}: {meaning}")
         lines.append(plain_text(self.reading(dealt, language=language, question=question)))
         return "\n".join(line for line in lines if line.strip())
+
+    def labels(self, spread: DealtSpread) -> tuple[str, ...]:
+        """«Минуле — Блазень (перевернута)» for every dealt card, in slot order."""
+        english = spread.language == "en"
+        positions = self.positions(spread.cards, english=english)
+        labels: list[str] = []
+        for position, hit in zip(positions, spread.cards):
+            card = self.card_for(hit)
+            if card is not None:
+                labels.append(self._label(position, card, hit, english=english))
+        return tuple(labels)
+
+    def recap(self, spread: DealtSpread) -> str:
+        """A short plain-text reading of every dealt card and the question, with no model."""
+        lines = list(self.labels(spread))
+        question = spread.question
+        if question is None:
+            lines.append(
+                plain_text(self.synthesis(spread.cards, language=spread.language, question=None))
+            )
+        else:
+            lines.append(plain_text(self.answer(spread.cards, question, language=spread.language)))
+        return "\n".join(line for line in lines if line.strip())
+
+    @staticmethod
+    def _label(position: str, card: TarotCard, hit: DealtCard, *, english: bool) -> str:
+        title = card.title_en if english else card.title_uk
+        side = ""
+        if hit.reversed:
+            side = " (reversed)" if english else " (перевернута)"
+        return f"{position} — {title}{side}"
 
     def reading(
         self,

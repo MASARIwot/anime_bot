@@ -38,6 +38,10 @@ class PendingActionRepository(Protocol):
         self, chat_id: int, owner_user_id: int, thread_id: int = 0
     ) -> PendingAction | None: ...
 
+    async def find_for_prompt(
+        self, chat_id: int, prompt_message_id: int, *, kind: str
+    ) -> PendingAction | None: ...
+
     async def set_prompt_message_id(self, action_id: str, prompt_message_id: int) -> None: ...
 
     async def merge_payload(self, action_id: str, patch: dict[str, Any]) -> None: ...
@@ -201,6 +205,31 @@ class PostgresPendingActionRepository(SessionOwner):
                         "owner_user_id": owner_user_id,
                         "thread_id": thread_id,
                     },
+                )
+            ).first()
+            return _pending(row) if row else None
+
+    async def find_for_prompt(
+        self, chat_id: int, prompt_message_id: int, *, kind: str
+    ) -> PendingAction | None:
+        """The action bound to one bot message, even after its buttons expired.
+
+        Rows stay until ``delete_expired`` removes them.
+        """
+        async with self.session_scope() as session:
+            row = (
+                await session.execute(
+                    text(
+                        """
+                        SELECT * FROM pending_actions
+                        WHERE chat_id = :chat_id
+                          AND prompt_message_id = :prompt_message_id
+                          AND kind = :kind
+                        ORDER BY created_at DESC
+                        LIMIT 1
+                        """
+                    ),
+                    {"chat_id": chat_id, "prompt_message_id": prompt_message_id, "kind": kind},
                 )
             ).first()
             return _pending(row) if row else None

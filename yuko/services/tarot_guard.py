@@ -1,0 +1,78 @@
+"""Which tarot cards a piece of model text names. Pure, no I/O."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Sequence
+
+from yuko.data.tarot import TarotCard
+
+_APOSTROPHES = str.maketrans({"’": "'", "ʼ": "'"})
+# Case endings a model may put on a Ukrainian title word («Королеву», «Тузом»).
+_ENDINGS = (
+    "ами|ями|ові|еві|ого|ому|ою|ею|єю|ом|ем|єм|ів|їв|ам|ям|ах|ях|им|ім|ій|ої|ий|их|"
+    "а|я|у|ю|і|ї|е|є|о|и|ь|й|'s|s"
+)
+_SOFT_TAIL = "аяоеєьйіиїю"
+
+
+def _word_pattern(word: str) -> str:
+    stem = word[:-1] if len(word) > 3 and word[-1] in _SOFT_TAIL else word
+    return f"{re.escape(stem)}(?:{_ENDINGS})?"
+
+
+def _title_pattern(title: str) -> re.Pattern[str]:
+    words = title.translate(_APOSTROPHES).split()
+    if len(words) > 1 and words[0] == "The":
+        words = words[1:]
+    body = r"\s+".join(_word_pattern(word) for word in words)
+    return re.compile(rf"(?<![\w']){body}(?![\w'])")
+
+
+class TarotCardMentions:
+    """Find dealt cards a text leaves out, and cards it names from outside the spread.
+
+    A card counts as named by its Ukrainian or English title, in any case ending.
+    ``language`` narrows a dealt card to the title in that language.
+    """
+
+    def __init__(self, cards: Iterable[TarotCard]) -> None:
+        self._titles: dict[str, dict[str, re.Pattern[str]]] = {}
+        for card in cards:
+            self._titles[card.key] = {
+                "uk": _title_pattern(card.title_uk),
+                "en": _title_pattern(card.title_en),
+            }
+
+    def missing(
+        self, text: str, keys: Sequence[str], *, language: str | None = None
+    ) -> tuple[str, ...]:
+        """Dealt card keys the text never names, in dealt order."""
+        body = _normalized(text)
+        return tuple(key for key in keys if not self._named(body, key, language=language))
+
+    def names_other_card(self, text: str, keys: Sequence[str]) -> bool:
+        """True when the text names a card that was not dealt."""
+        masked = _normalized(text)
+        dealt = set(keys)
+        for key in dealt:
+            for pattern in self._titles.get(key, {}).values():
+                masked = pattern.sub(" ", masked)
+        return any(
+            pattern.search(masked)
+            for key, patterns in self._titles.items()
+            if key not in dealt
+            for pattern in patterns.values()
+        )
+
+    def _named(self, body: str, key: str, *, language: str | None) -> bool:
+        patterns = self._titles.get(key)
+        if not patterns:
+            return False
+        if language in patterns:
+            return patterns[language].search(body) is not None
+        return any(pattern.search(body) for pattern in patterns.values())
+
+
+def _normalized(text: str) -> str:
+    return (text or "").translate(_APOSTROPHES).strip()

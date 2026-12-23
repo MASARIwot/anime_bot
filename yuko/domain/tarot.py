@@ -235,6 +235,19 @@ class DealtCard:
 
 
 @dataclass(frozen=True, slots=True)
+class DealtSpread:
+    """A spread as it was dealt and stored: cards in slot order, the question, the language."""
+
+    cards: tuple[DealtCard, ...]
+    question: TarotQuestion | None
+    language: str
+
+    @property
+    def keys(self) -> tuple[str, ...]:
+        return tuple(card.key for card in self.cards)
+
+
+@dataclass(frozen=True, slots=True)
 class TarotSpreadPrompt:
     """Buttons bound to one dealt spread message."""
 
