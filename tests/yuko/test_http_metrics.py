@@ -83,6 +83,13 @@ class _Sink:
             None,
             MetricName.API_IMAGE,
         ),
+        (
+            "http://api:8000/api/v1/prices?symbol=NFLX",
+            "application/json",
+            MetricName.API_STOCK,
+        ),
+        ("http://api:8000/api/v1/index", "application/json", MetricName.API_STOCK),
+        ("http://api:8000/api/v1/digest", "application/json", MetricName.API_STOCK),
         ("https://example.test/unknown", "application/json", MetricName.API_OTHER),
     ],
 )

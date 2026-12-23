@@ -35,6 +35,7 @@ from yuko.integrations.models import ModelClient
 from yuko.integrations.starrail import StarRailCatalogClient
 from yuko.integrations.steam import SteamStoreClient
 from yuko.integrations.steam_news import SteamNewsClient
+from yuko.integrations.stock import StockApiClient
 from yuko.integrations.telegraph import TelegraphClient
 from yuko.integrations.warhammer40k import Warhammer40kCatalogClient
 from yuko.integrations.web_search import DuckDuckGoSearch
@@ -71,6 +72,7 @@ from yuko.services.ops import OpsService
 from yuko.services.picker import AnimePickerService
 from yuko.services.polls import PollService
 from yuko.services.steam_news import SteamNewsPickerService, SteamNewsTool
+from yuko.services.stock import StockTool
 from yuko.services.reports import ReportService
 from yuko.services.retention import RetentionService
 from yuko.services.summaries import SummaryService
@@ -108,6 +110,7 @@ class RewriteRuntime:
     catalogs: CatalogRegistry
     steam: SteamStoreClient
     steam_news: SteamNewsClient
+    stock: StockApiClient
     chats: PostgresChatRepository
     users: PostgresUserRepository
     identity: BotIdentity
@@ -194,6 +197,9 @@ async def build_runtime(
         base_url=config.steam_store_base, session=http_session
     )
     steam_news_tool = SteamNewsTool(steam, steam_news_client)
+    # Public MVS-Index reads on the shared Docker network. No stock DB, no collection.
+    stock_client = StockApiClient(base_url=config.stock_api_url, session=http_session)
+    stock_tool = StockTool(stock_client)
     web = DuckDuckGoSearch(session=http_session)
     watches = PostgresWatchTaskRepository(sessions)
     deletable = PostgresDeletableMessageRepository(sessions)
@@ -305,6 +311,7 @@ async def build_runtime(
         picker=picker,
         steam_news=steam_news_board,
         steam_news_tool=steam_news_tool,
+        stock_tool=stock_tool,
         catalog_browse=catalog_browse,
         tarot_spread=tarot_spread,
         tarot_cover=TarotFollowUpCover(tarot_spread.reader, TarotCardMentions(tarot_deck.cards())),
@@ -382,6 +389,7 @@ async def build_runtime(
         catalogs=catalogs,
         steam=steam,
         steam_news=steam_news_client,
+        stock=stock_client,
         chats=chats,
         users=users,
         identity=identity or BotIdentity(id=0, username=""),

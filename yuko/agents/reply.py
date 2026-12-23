@@ -1,4 +1,4 @@
-"""Reply agent on the chat model. Steam news is the one registered tool."""
+"""Reply agent on the chat model. Steam news and MVS-Index are the registered tools."""
 
 from __future__ import annotations
 
@@ -16,6 +16,14 @@ _STEAM_NEWS_GUIDE = (
     "call the steam_news tool. Pass the game name when they named one; omit it for the general board. "
     "Use only the headlines the tool returns. If the feed is empty, missing, or English-only, say so. "
     "Do not invent posts."
+)
+_STOCK_GUIDE = (
+    "If the user asks for an anime or game stock price, a ticker, the MVS-Index, or the daily stock digest, "
+    "call the stock tool. kind is prices, index, or digest. Pass symbol for one ticker. "
+    "Use only the stored facts the tool returns, including as_of, session date, currency, and the stale flag. "
+    "A mixed ticker list may have a null envelope currency. Keep the demo wording. "
+    "This is not a buy signal. If the tool says the data is unavailable, say that briefly. "
+    "Do not invent prices."
 )
 
 
@@ -52,6 +60,7 @@ class PydanticReplyAgent:
         self._models = models
         self._agent = Agent(output_type=ReplyOutput, deps_type=AgentDeps)
         self._register_steam_news_tool()
+        self._register_stock_tool()
 
     def _register_steam_news_tool(self) -> None:
         @self._agent.tool
@@ -71,12 +80,34 @@ class PydanticReplyAgent:
                 )
             return await tool.as_text(query=game, language=language)
 
+    def _register_stock_tool(self) -> None:
+        @self._agent.tool
+        async def stock(
+            ctx: RunContext[AgentDeps],
+            kind: str | None = None,
+            symbol: str | None = None,
+        ) -> str:
+            """Stored MVS-Index prices, index, or daily digest. kind is prices, index, or digest."""
+            tool = ctx.deps.stock
+            language = ctx.deps.language if ctx.deps.language in {"uk", "en"} else "uk"
+            if tool is None:
+                if language == "en":
+                    return (
+                        "MVS-Index data is unavailable right now. "
+                        "Say briefly that the data is unavailable. Do not invent prices."
+                    )
+                return (
+                    "Дані MVS-Index зараз недоступні. "
+                    "Коротко скажи, що дані недоступні. Не вигадуй ціни."
+                )
+            return await tool.as_text(kind=kind, symbol=symbol, language=language)
+
     def registered_tool_names(self) -> tuple[str, ...]:
         toolset = getattr(self._agent, "_function_toolset", None)
         tools = getattr(toolset, "tools", None)
         if isinstance(tools, dict):
             return tuple(tools)
-        return ("steam_news",)
+        return ("steam_news", "stock")
 
     async def generate(
         self,
@@ -97,7 +128,9 @@ class PydanticReplyAgent:
             prompt = user_text
         instructions = system
         if deps.steam_news is not None:
-            instructions = f"{system}\n{_STEAM_NEWS_GUIDE}"
+            instructions = f"{instructions}\n{_STEAM_NEWS_GUIDE}"
+        if deps.stock is not None:
+            instructions = f"{instructions}\n{_STOCK_GUIDE}"
         result = await self._models.run(
             self._agent,
             prompt,

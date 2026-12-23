@@ -98,6 +98,7 @@ class Settings(BaseSettings):
         alias="STARRAIL_ASSET_BASE",
     )
     anilist_api_url: str = Field(default="https://graphql.anilist.co", alias="ANILIST_API_URL")
+    stock_api_url: str = Field(default="http://api:8000", alias="STOCK_API_URL")
     steam_store_base: str = Field(
         default="https://store.steampowered.com",
         alias="STEAM_STORE_BASE",
@@ -215,6 +216,13 @@ class Settings(BaseSettings):
     def _anilist_url(cls, value: Any) -> str:
         if value is None or (isinstance(value, str) and not value.strip()):
             return "https://graphql.anilist.co"
+        return str(value).strip().rstrip("/")
+
+    @field_validator("stock_api_url", mode="before")
+    @classmethod
+    def _stock_api_url(cls, value: Any) -> str:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "http://api:8000"
         return str(value).strip().rstrip("/")
 
     @field_validator("feedback_chat_id", mode="before")
@@ -372,6 +380,10 @@ class ConfigLoader:
     @property
     def anilist_api_url(self) -> str:
         return self._settings.anilist_api_url
+
+    @property
+    def stock_api_url(self) -> str:
+        return self._settings.stock_api_url
 
     @property
     def steam_store_base(self) -> str:

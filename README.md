@@ -25,6 +25,8 @@ Compose runs the rewrite (`python -m yuko.main`) beside **Postgres 16**. Compose
 ```bash
 cp .env.example .env
 # fill required vars (see below)
+# Shared with MVS-Index so Yuko can read the public stock API internally.
+docker network create mvs-shared
 docker compose up -d --build
 docker compose logs -f yuko
 ```
@@ -91,6 +93,7 @@ Copy `.env.example` → `.env`. **Chat titles/names are free-form and ignored fo
 | `STARRAIL_ASSET_BASE` | Star Rail character/light-cone image CDN (default `https://sr.yatta.moe/hsr/assets/UI`) |
 | `STEAM_STORE_BASE` | Steam store host for game lookup (default `https://store.steampowered.com`; public storesearch/appdetails, no API key) |
 | `ANILIST_API_URL` | AniList GraphQL endpoint for rewrite anime lookup (default `https://graphql.anilist.co`) |
+| `STOCK_API_URL` | MVS-Index public read API (default `http://api:8000` on Docker network `mvs-shared`). Yuko GETs prices, index, and digest only |
 
 `DATABASE_URL` is set by Compose to the in-stack Postgres. Set it yourself only for host-side rewrite runs, pytest, or the importer (example in `.env.example`).
 

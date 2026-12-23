@@ -144,6 +144,7 @@ STATS_METRIC_LABELS = {
     "tool.web": "web",
     "tool.franchise": "franchise",
     "tool.steam_news": "steam news",
+    "tool.stock": "stock",
     "tool.entity_lookup": "lookup",
     "catalog_browse.menu": "menu",
     "catalog_browse.card": "card",
@@ -158,6 +159,7 @@ STATS_METRIC_LABELS = {
     "api.genshin": "genshin",
     "api.starrail": "starrail",
     "api.warhammer": "warhammer",
+    "api.stock": "stock",
     "api.image": "image",
     "api.other": "other",
 }

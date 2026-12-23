@@ -22,6 +22,7 @@ class MetricName:
     TOOL_WEB: Final = "tool.web"
     TOOL_FRANCHISE: Final = "tool.franchise"
     TOOL_STEAM_NEWS: Final = "tool.steam_news"
+    TOOL_STOCK: Final = "tool.stock"
     TOOL_ENTITY_LOOKUP: Final = "tool.entity_lookup"
     CATALOG_BROWSE_MENU: Final = "catalog_browse.menu"
     CATALOG_BROWSE_CARD: Final = "catalog_browse.card"
@@ -36,6 +37,7 @@ class MetricName:
     API_GENSHIN: Final = "api.genshin"
     API_STARRAIL: Final = "api.starrail"
     API_WARHAMMER: Final = "api.warhammer"
+    API_STOCK: Final = "api.stock"
     API_IMAGE: Final = "api.image"
     API_OTHER: Final = "api.other"
 
@@ -67,6 +69,7 @@ STATS_GROUPS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             MetricName.TOOL_WEB,
             MetricName.TOOL_FRANCHISE,
             MetricName.TOOL_STEAM_NEWS,
+            MetricName.TOOL_STOCK,
             MetricName.TOOL_ENTITY_LOOKUP,
         ),
     ),
@@ -88,6 +91,7 @@ STATS_GROUPS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             MetricName.API_GENSHIN,
             MetricName.API_STARRAIL,
             MetricName.API_WARHAMMER,
+            MetricName.API_STOCK,
             MetricName.API_IMAGE,
             MetricName.API_OTHER,
         ),
@@ -105,6 +109,7 @@ STATS_LABELS: Final[dict[str, str]] = {
     MetricName.TOOL_WEB: "web",
     MetricName.TOOL_FRANCHISE: "franchise",
     MetricName.TOOL_STEAM_NEWS: "steam_news",
+    MetricName.TOOL_STOCK: "stock",
     MetricName.TOOL_ENTITY_LOOKUP: "entity_lookup",
     MetricName.CATALOG_BROWSE_MENU: "menu",
     MetricName.CATALOG_BROWSE_CARD: "card",
@@ -119,6 +124,7 @@ STATS_LABELS: Final[dict[str, str]] = {
     MetricName.API_GENSHIN: "genshin",
     MetricName.API_STARRAIL: "starrail",
     MetricName.API_WARHAMMER: "warhammer",
+    MetricName.API_STOCK: "stock",
     MetricName.API_IMAGE: "image",
     MetricName.API_OTHER: "other",
 }

@@ -68,6 +68,10 @@ def classify_outbound_call(url: str, *, content_type: str | None = None) -> str:
         return MetricName.API_STARRAIL
     if host == "wahapedia.ru" or host.endswith(".wahapedia.ru"):
         return MetricName.API_WARHAMMER
+    if path.startswith("/api/v1/prices") or path.startswith("/api/v1/index") or path.startswith(
+        "/api/v1/digest"
+    ):
+        return MetricName.API_STOCK
     return MetricName.API_OTHER
 
 

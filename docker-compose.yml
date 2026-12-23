@@ -5,6 +5,11 @@
 # Postgres is not published to the host. The bot reaches it as hostname
 # `postgres` on the default compose network. Add a ports mapping only when
 # you need host-side psql or migrations against this instance.
+#
+# yuko also joins the external network mvs-shared so she can GET the public
+# MVS-Index routes at STOCK_API_URL (default http://api:8000). Create that
+# network once (`docker network create mvs-shared`) before `compose up`.
+# This file does not attach Postgres to mvs-shared and does not start collection.
 
 services:
   postgres:
@@ -46,16 +51,26 @@ services:
       # service. Prefer passwords without URL-reserved characters, or set a
       # fully encoded DATABASE_URL here instead.
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-yuko}:${POSTGRES_PASSWORD:-yuko}@postgres:5432/${POSTGRES_DB:-yuko}
+      STOCK_API_URL: ${STOCK_API_URL:-http://api:8000}
     # Same as the image CMD; Alembic runs on startup.
     command: ["python", "-m", "yuko.main"]
     volumes:
       # Optional host bind for importer source (data/yuko.db) and local files.
       - ./data:/app/data
+    networks:
+      - default
+      - mvs-shared
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
+
+networks:
+  default:
+  mvs-shared:
+    external: true
+    name: mvs-shared
 
 volumes:
   postgres_data:

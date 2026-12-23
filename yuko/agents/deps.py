@@ -18,6 +18,19 @@ class SteamNewsToolDeps(Protocol):
     ) -> str: ...
 
 
+class StockToolDeps(Protocol):
+    """Public MVS-Index reads the reply model may call during a turn."""
+
+    async def as_text(
+        self,
+        *,
+        kind: str | None = None,
+        symbol: str | None = None,
+        query: str | None = None,
+        language: str = "uk",
+    ) -> str: ...
+
+
 @dataclass(slots=True)
 class AgentDeps:
     chat_id: int
@@ -27,3 +40,4 @@ class AgentDeps:
     recalled_context: str = ""
     media: tuple[bytes, ...] = field(default_factory=tuple)
     steam_news: SteamNewsToolDeps | None = None
+    stock: StockToolDeps | None = None
