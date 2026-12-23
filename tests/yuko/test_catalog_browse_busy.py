@@ -96,6 +96,29 @@ def test_busy_hold_context_releases() -> None:
     assert not lock.is_busy(key)
 
 
+def test_stale_arrival_ticket_rejected_after_release() -> None:
+    lock = CatalogBrowseBusyLock()
+    key = CatalogBrowseBusyKey(chat_id=-1, thread_id=0, message_id=10)
+    late = lock.arrive(key)
+    first = lock.hold(key, lock.arrive(key))
+    assert first is not None
+    first.release()
+    assert lock.hold(key, late) is None
+    fresh = lock.arrive(key)
+    again = lock.hold(key, fresh)
+    assert again is not None
+    again.release()
+
+
+def test_ticket_from_other_key_does_not_acquire() -> None:
+    lock = CatalogBrowseBusyLock()
+    a = CatalogBrowseBusyKey(chat_id=-1, message_id=1)
+    b = CatalogBrowseBusyKey(chat_id=-1, message_id=2)
+    ticket_a = lock.arrive(a)
+    assert lock.hold(b, ticket_a) is None
+    assert not lock.is_busy(b)
+
+
 @pytest.mark.asyncio
 async def test_begin_catalog_rejects_double_tap(sessions) -> None:
     pending = PostgresPendingActionRepository(sessions)
@@ -200,21 +223,26 @@ async def test_double_tap_single_photo_delivery(sessions) -> None:
     delivered: list[str] = []
     toasts: list[str] = []
 
+    attempted = 0
+    both_attempted = asyncio.Event()
+
     async def _one_tap() -> None:
+        nonlocal attempted
         began = await callbacks.begin_catalog_callback(
             data, chat_id=-77, thread_id=0, message_id=42, actor_id=9
         )
+        attempted += 1
+        if attempted == 2:
+            both_attempted.set()
         if isinstance(began, CatalogBusyRejected):
             toasts.append(began.toast)
             return
         assert began is not None
         try:
-            # Slow open path: second tap races while first is still in flight.
-            await asyncio.sleep(0.02)
+            await both_attempted.wait()
             outcome = await callbacks.handle(data, actor_id=9, chat_id=-77)
             if outcome.photo_url:
                 delivered.append(outcome.photo_url)
-                await asyncio.sleep(0.05)  # stand-in for Telegram sendPhoto
         finally:
             began.release()
 
@@ -271,23 +299,109 @@ async def test_next_button_double_tap_single_delivery(sessions) -> None:
     next_data = picked.post.rows[0][0].callback_data
     delivered: list[str] = []
     rejected = 0
+    attempted = 0
+    all_attempted = asyncio.Event()
+
+    async def _tap_next() -> None:
+        nonlocal rejected, attempted
+        began = await callbacks.begin_catalog_callback(
+            next_data, chat_id=-88, message_id=50, actor_id=1
+        )
+        attempted += 1
+        if attempted == 3:
+            all_attempted.set()
+        if isinstance(began, CatalogBusyRejected):
+            rejected += 1
+            return
+        assert began is not None
+        try:
+            await all_attempted.wait()
+            outcome = await callbacks.handle(next_data, actor_id=1, chat_id=-88)
+            if outcome.photo_url:
+                delivered.append(outcome.photo_url)
+        finally:
+            began.release()
+
+    await asyncio.gather(_tap_next(), _tap_next(), _tap_next())
+    assert len(delivered) == 1
+    assert delivered[0] == "https://example.test/f.png"
+    assert rejected == 2
+
+
+@pytest.mark.asyncio
+async def test_late_begin_after_release_still_single_delivery(sessions) -> None:
+    """A tap that starts in flight must not deliver after the first release."""
+    pending = PostgresPendingActionRepository(sessions)
+    users = PostgresUserRepository(sessions)
+    facts = PostgresFactRepository(sessions)
+    busy = CatalogBrowseBusyLock()
+    browse = CatalogBrowseService(
+        pending,
+        warhammer=_FakeWarhammer(
+            [
+                _entry("Angron", "1", image="https://example.test/a.png"),
+                _entry("Fulgrim", "2", image="https://example.test/f.png"),
+            ]
+        ),
+        primarch_images=_FakeImages(),  # type: ignore[arg-type]
+        translator=_Passthrough(),  # type: ignore[arg-type]
+        cache=CatalogBrowseCache(),
+    )
+    callbacks = CallbackService(
+        pending,
+        MemoryService(facts, pending, FakeSensitivity()),
+        PrivacyService(users),
+        users,
+        catalog_browse=browse,
+        catalog_busy=busy,
+    )
+    screen = await browse.screen_for_ask(
+        CatalogBrowseAsk(set_id="warhammer40k:primarchs"),
+        language="uk",
+        chat_id=-88,
+    )
+    assert screen is not None
+    picked = await callbacks.handle(screen.rows[0][0].callback_data, actor_id=1, chat_id=-88)
+    assert picked.post is not None
+    next_data = picked.post.rows[0][0].callback_data
+    delivered: list[str] = []
+    rejected = 0
+    started = 0
+    first_released = asyncio.Event()
+    orig_begin = callbacks.begin_catalog_callback
+
+    async def _stall_later_begins(*args, **kwargs):
+        nonlocal started
+        started += 1
+        if started > 1:
+            await first_released.wait()
+        return await orig_begin(*args, **kwargs)
+
+    callbacks.begin_catalog_callback = _stall_later_begins  # type: ignore[method-assign]
 
     async def _tap_next() -> None:
         nonlocal rejected
+        arrival = callbacks.note_callback_arrival(
+            chat_id=-88, thread_id=0, message_id=50
+        )
         began = await callbacks.begin_catalog_callback(
-            next_data, chat_id=-88, message_id=50, actor_id=1
+            next_data,
+            chat_id=-88,
+            message_id=50,
+            actor_id=1,
+            arrival=arrival,
         )
         if isinstance(began, CatalogBusyRejected):
             rejected += 1
             return
         assert began is not None
         try:
-            await asyncio.sleep(0.03)
             outcome = await callbacks.handle(next_data, actor_id=1, chat_id=-88)
             if outcome.photo_url:
                 delivered.append(outcome.photo_url)
         finally:
             began.release()
+            first_released.set()
 
     await asyncio.gather(_tap_next(), _tap_next(), _tap_next())
     assert len(delivered) == 1
@@ -366,6 +480,9 @@ async def test_catalog_callback_answers_before_slow_handle(sessions) -> None:
         def __init__(self, inner: CallbackService) -> None:
             self._inner = inner
 
+        def note_callback_arrival(self, *args, **kwargs):
+            return self._inner.note_callback_arrival(*args, **kwargs)
+
         async def begin_catalog_callback(self, *args, **kwargs):
             return await self._inner.begin_catalog_callback(*args, **kwargs)
 
@@ -401,3 +518,117 @@ async def test_catalog_callback_answers_before_slow_handle(sessions) -> None:
     assert "answer" in events
     assert "handle_start" in events
     assert events.index("answer") < events.index("handle_start")
+
+
+@pytest.mark.asyncio
+async def test_handler_late_tap_after_delivery_single_photo(sessions) -> None:
+    """Production handler: a tap delayed before begin still cannot double-send."""
+    from datetime import datetime
+
+    from aiogram.types import CallbackQuery, Chat, Message, User
+
+    from yuko.telegram.context import BotIdentity
+    from yuko.telegram.handlers.callbacks import handle_callback
+
+    pending = PostgresPendingActionRepository(sessions)
+    users = PostgresUserRepository(sessions)
+    facts = PostgresFactRepository(sessions)
+    busy = CatalogBrowseBusyLock()
+    browse = CatalogBrowseService(
+        pending,
+        warhammer=_FakeWarhammer(
+            [
+                _entry("Angron", "1", image="https://example.test/a.png"),
+                _entry("Fulgrim", "2", image="https://example.test/f.png"),
+            ]
+        ),
+        primarch_images=_FakeImages(),  # type: ignore[arg-type]
+        translator=_Passthrough(),  # type: ignore[arg-type]
+        cache=CatalogBrowseCache(),
+    )
+    callbacks = CallbackService(
+        pending,
+        MemoryService(facts, pending, FakeSensitivity()),
+        PrivacyService(users),
+        users,
+        catalog_browse=browse,
+        catalog_busy=busy,
+    )
+    screen = await browse.screen_for_ask(
+        CatalogBrowseAsk(set_id="warhammer40k:primarchs"),
+        language="uk",
+        chat_id=-55,
+    )
+    assert screen is not None
+    picked = await callbacks.handle(screen.rows[0][0].callback_data, actor_id=9, chat_id=-55)
+    assert picked.post is not None
+    next_data = picked.post.rows[0][0].callback_data
+    photos: list[str] = []
+    first_done = asyncio.Event()
+    report_checks = 0
+
+    class _Reports:
+        async def is_report_action(self, data: str | None) -> bool:
+            nonlocal report_checks
+            report_checks += 1
+            if report_checks > 1:
+                await first_done.wait()
+            return False
+
+    class _Bot:
+        async def __call__(self, method, request_timeout=None):
+            name = type(method).__name__
+            if name == "SendPhoto":
+                photos.append(str(getattr(method, "photo", "")))
+                return Message(
+                    message_id=90 + len(photos),
+                    date=datetime(2026, 12, 22, 1, 0, 1),
+                    chat=Chat(id=-55, type="supergroup", title="Кафе"),
+                    photo=[],
+                )
+            if name in {
+                "AnswerCallbackQuery",
+                "DeleteMessage",
+                "EditMessageMedia",
+                "EditMessageText",
+                "SendMessage",
+                "SendChatAction",
+            }:
+                if name == "EditMessageMedia":
+                    photos.append("edit")
+                return True
+            return True
+
+        async def send_chat_action(self, chat_id, action, **kwargs):
+            return True
+
+    bot = _Bot()
+    message = Message(
+        message_id=77,
+        date=datetime(2026, 12, 22, 1, 0, 0),
+        chat=Chat(id=-55, type="supergroup", title="Кафе"),
+        from_user=User(id=9, is_bot=False, first_name="Оля", language_code="uk"),
+        text="card",
+    ).as_(bot)
+
+    def _query(qid: str) -> CallbackQuery:
+        return CallbackQuery(
+            id=qid,
+            from_user=User(id=9, is_bot=False, first_name="Оля", language_code="uk"),
+            chat_instance="cafe",
+            message=message,
+            data=next_data,
+        ).as_(bot)
+
+    async def _tap(qid: str) -> None:
+        await handle_callback(
+            _query(qid),
+            bot,  # type: ignore[arg-type]
+            callbacks,
+            BotIdentity(id=99, username="yuko_bot"),
+            reports=_Reports(),  # type: ignore[arg-type]
+        )
+        first_done.set()
+
+    await asyncio.gather(_tap("cb-1"), _tap("cb-2"), _tap("cb-3"))
+    assert len(photos) == 1

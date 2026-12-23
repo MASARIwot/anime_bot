@@ -135,7 +135,7 @@ Reusable café UX: named set → inline menu → photo + short sourced blurb →
 
 **`CatalogBrowseCache` is its own module**, constructed once in `app.build_runtime` and passed as `cache=` into `CatalogBrowseService`. It is not a module-global dict and not a bag other services mutate. Keys are `chat_id` + `set_id` + `language` + `thread_id` (default TTL 1h). Redis is out of scope: café session reuse inside one bot process is enough; process restart → cold miss.
 
-**`CatalogBrowseBusyLock`** is likewise injected at the composition root (not a global). While a catalog callback is in flight, further taps get «Чекай…» / «Wait…»; the lock releases after Telegram delivery so double-taps do not queue a photo train.
+**`CatalogBrowseBusyLock`** is injected at the composition root. Each tap snapshots an arrival ticket before any await; a busy or stale ticket gets «Чекай…» / «Wait…». Release after Telegram delivery so double-taps do not queue photos.
 
 **Media delivery:** catalog taps answer the callback **before** load/send (spinner stops). Telegram `file_id` in `media_files` is the primary reuse path (including after successful `editMessageMedia`). `ImageDiskCache` (default 64 MiB total / 5 MiB per file) backs URL failures and warm re-uploads.
 

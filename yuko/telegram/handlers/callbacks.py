@@ -78,9 +78,16 @@ async def handle_callback(
         thread_id = thread_id_of(query.message)
         message_id = query.message.message_id
 
-    is_staff = reports is not None and await reports.is_report_action(query.data)
     catalog_hold: CatalogBrowseBusyHold | None = None
     answered_early = False
+    # Snapshot before any await so a tap that started in flight cannot
+    # deliver after the first catalog action releases.
+    arrival = callbacks.note_callback_arrival(
+        chat_id=chat_id,
+        thread_id=thread_id,
+        message_id=message_id,
+    )
+    is_staff = reports is not None and await reports.is_report_action(query.data)
     if not is_staff:
         began = await callbacks.begin_catalog_callback(
             query.data,
@@ -89,6 +96,7 @@ async def handle_callback(
             message_id=message_id,
             language_code=query.from_user.language_code,
             actor_id=query.from_user.id,
+            arrival=arrival,
         )
         if isinstance(began, CatalogBusyRejected):
             try:

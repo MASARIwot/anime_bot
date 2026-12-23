@@ -145,6 +145,9 @@ class _Callbacks:
     def __init__(self, outcome: CallbackOutcome) -> None:
         self._outcome = outcome
 
+    def note_callback_arrival(self, *args, **kwargs) -> None:
+        return None
+
     async def begin_catalog_callback(self, *args, **kwargs) -> None:
         return None
 
