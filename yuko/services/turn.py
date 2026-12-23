@@ -1134,7 +1134,9 @@ class TurnService:
 
         The classifier may treat «Ну перевіряй» as a Genshin or Steam follow-up.
         """
-        if not looks_like_verify_ask(state.text):
+        if not looks_like_verify_ask(
+            state.text, reply_text=state.request.reply_text
+        ):
             return
         if looks_like_steam_ask(state.text):
             return
@@ -1275,16 +1277,30 @@ class TurnService:
                     for part in (state.text, state.query or "", state.request.reply_text or "")
                     if part
                 )
-                if self._catalogs and (
-                    self._catalogs.matching(state.text)
-                    or self._catalogs.matching(state.query or "")
-                    or self._catalogs.matching(franchise_hint)
-                ):
+                franchise_ask = bool(
+                    self._catalogs
+                    and (
+                        self._catalogs.matching(state.text)
+                        or self._catalogs.matching(state.query or "")
+                        or self._catalogs.matching(franchise_hint)
+                    )
+                )
+                if franchise_ask:
                     await timed(
                         self._metrics,
                         MetricName.TOOL_FRANCHISE,
                         self._prefetch_franchise(state, today=today),
                     )
+                    if (
+                        state.franchise_hit is None
+                        and self._steam is not None
+                        and looks_like_steam_ask(state.text)
+                    ):
+                        await timed(
+                            self._metrics,
+                            MetricName.TOOL_STEAM,
+                            self._prefetch_steam(state, today=today),
+                        )
                 elif self._steam is not None:
                     await timed(
                         self._metrics,

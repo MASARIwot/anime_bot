@@ -12,6 +12,7 @@ from yuko.integrations.franchise import CatalogRegistry
 from yuko.repositories.messages import PostgresMessageRepository
 from yuko.repositories.users import PostgresUserRepository
 from yuko.services.gate import decide
+from yuko.services.web_ask import looks_like_verify_ask
 
 LIVE_LORE = (
     "Там було так Гіперборея востала (з нульовою сошедшою + койтар), цивілізація "
@@ -160,3 +161,86 @@ async def test_lore_check_uses_catalog_or_web_not_steam(sessions, intent, query)
     assert web.context_calls or catalog.calls
     joined = " ".join(web.context_calls) + " " + " ".join(catalog.calls) + " " + prompt
     assert "архонт" in joined.lower() or "каенріах" in joined.lower() or "Genshin" in joined
+
+
+def test_ordinary_check_asks_are_not_lore_checks() -> None:
+    assert looks_like_verify_ask(LIVE_CHECK)
+    assert looks_like_verify_ask("перевір це")
+    assert looks_like_verify_ask("Юко, перевір це", reply_text=LIVE_LORE)
+    assert not looks_like_verify_ask("перевір пошту")
+    assert not looks_like_verify_ask("Юко, перевір пошту")
+    assert not looks_like_verify_ask("please check the weather")
+    assert not looks_like_verify_ask("I need to check the café menu")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "ask",
+    ("Юко, перевір пошту", "please check the weather"),
+)
+async def test_ordinary_check_ask_is_not_forced_onto_web_search(sessions, ask) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Oleksandr")
+    web = FakeWeb()
+    steam = FakeSteam()
+    turns, reply, intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="none"),
+        reply=FakeReply(ReplyDraft(text="Зараз гляну.", language="uk")),
+        steam=steam,
+        web=web,
+    )
+    result = await turns.handle(turn(chat_type="private", chat_id=7, text=ask))
+    assert result.kind == "reply"
+    assert intent.calls == 1
+    assert web.context_calls == []
+    assert steam.calls == []
+    assert "Live web results" not in reply.last_user_text
+
+
+@pytest.mark.asyncio
+async def test_franchise_game_search_catalog_miss_does_not_use_steam(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    catalog = FakeGenshinCatalog(miss=True)
+    steam = FakeSteam()
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="game_search", query="Genshin Impact"),
+        reply=FakeReply(ReplyDraft(text="Не знайшла.", language="uk")),
+        catalogs=CatalogRegistry((catalog,)),
+        steam=steam,
+    )
+    result = await turns.handle(
+        turn(chat_type="private", chat_id=7, text="Yuko who is Nobody in Genshin Impact?")
+    )
+    assert result.kind == "reply"
+    assert catalog.calls
+    assert steam.calls == []
+    assert "returned nothing" in reply.last_user_text
+
+
+@pytest.mark.asyncio
+async def test_franchise_game_search_may_use_steam_when_the_ask_names_steam(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    catalog = FakeGenshinCatalog(miss=True)
+    steam = FakeSteam(miss=True)
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="game_search", query="Genshin Impact"),
+        reply=FakeReply(ReplyDraft(text="У Steam не знайшла.", language="uk")),
+        catalogs=CatalogRegistry((catalog,)),
+        steam=steam,
+    )
+    result = await turns.handle(
+        turn(
+            chat_type="private",
+            chat_id=7,
+            text="Yuko who is Nobody in Genshin Impact on Steam?",
+        )
+    )
+    assert result.kind == "reply"
+    assert catalog.calls
+    assert steam.calls
+

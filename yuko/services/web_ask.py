@@ -55,22 +55,60 @@ def looks_like_current_info_ask(text: str) -> bool:
     return bool(_CURRENT_INFO_RE.search(text or ""))
 
 
-# «Ну перевіряй» / “check it”: a lore or canon check, not a Steam store lookup.
-_VERIFY_ASK_RE = re.compile(
-    r"\b(?:"
-    r"перевіряй(?:те)?|"
-    r"перевір(?:те|ити|и)?|"
-    r"check(?:\s+it)?|"
-    r"verify"
-    r")\b",
+# Short lore/canon follow-ups only. A longer line that merely contains
+# «перевір» or "check" («перевір пошту») is ordinary chat.
+_BOT_NOISE = re.compile(
+    r"@?\b(?:yuko|юко|yoko|youko|юка|йоко)(?:_bot)?\b",
+    re.IGNORECASE,
+)
+_SHORT_VERIFY_RE = re.compile(
+    r"^(?:ну|ок|окей|ok|okay)?\s*"
+    r"(?:перевіряй(?:те)?|перевір(?:те)?|check|verify)"
+    r"(?:\s+(?:це|this|it|that|лор|lore|канон|canon))?"
+    r"(?:\s+(?:будь ласка|please))?"
+    r"[\s.!?]*$",
+    re.IGNORECASE,
+)
+_VERIFY_VERB_RE = re.compile(
+    r"\b(?:перевіряй(?:те)?|перевір(?:те)?|check|verify)\b",
     re.IGNORECASE,
 )
 _VERIFY_SKIP_MAX_WORDS = 5
+_LORE_REPLY_MIN_WORDS = 6
 
 
-def looks_like_verify_ask(text: str) -> bool:
-    """True when the user is asking Yuko to check or verify a claim."""
-    return bool(_VERIFY_ASK_RE.search(text or ""))
+def _verify_body(text: str) -> str:
+    cleaned = _BOT_NOISE.sub(" ", text or "")
+    return " ".join(cleaned.split()).strip()
+
+
+def looks_like_short_verify_follow_up(text: str) -> bool:
+    """True for a bare check such as «Ну перевіряй» or «перевір це»."""
+    body = _verify_body(text)
+    return bool(body) and _SHORT_VERIFY_RE.fullmatch(body) is not None
+
+
+def looks_like_lore_reply(reply_text: str) -> bool:
+    """True when the replied-to line is long enough to be a lore claim."""
+    words = " ".join((reply_text or "").split()).split()
+    return len(words) >= _LORE_REPLY_MIN_WORDS
+
+
+def looks_like_verify_ask(text: str, *, reply_text: str = "") -> bool:
+    """True for a short lore check, or a check that replies to lore.
+
+    Ordinary asks such as «перевір пошту» or a sentence with "check" stay out.
+    """
+    if looks_like_short_verify_follow_up(text):
+        return True
+    if not looks_like_lore_reply(reply_text):
+        return False
+    body = _verify_body(text)
+    if not body or not _VERIFY_VERB_RE.search(body):
+        return False
+    return _SHORT_VERIFY_RE.fullmatch(body) is not None or bool(
+        re.search(r"\b(?:це|this|лор|lore|канон|canon)\b", body, re.IGNORECASE)
+    )
 
 
 def topic_for_verify_ask(
@@ -82,7 +120,9 @@ def topic_for_verify_ask(
 ) -> str:
     """Topic for a bare check: replied lore, a classified subject, or recent talk."""
     replied = " ".join((reply_text or "").split()).strip()
-    if len(replied.split()) > _VERIFY_SKIP_MAX_WORDS and not looks_like_verify_ask(replied):
+    if len(replied.split()) > _VERIFY_SKIP_MAX_WORDS and not looks_like_short_verify_follow_up(
+        replied
+    ):
         return replied[:_MAX_QUERY_CHARS]
     current = " ".join((current_text or "").split()).casefold()
     best = ""
@@ -92,7 +132,7 @@ def topic_for_verify_ask(
             continue
         if current and line.casefold() == current:
             continue
-        if looks_like_verify_ask(line) or looks_like_search_ask(line):
+        if looks_like_short_verify_follow_up(line) or looks_like_search_ask(line):
             continue
         if len(line.split()) <= _VERIFY_SKIP_MAX_WORDS:
             continue
@@ -101,7 +141,7 @@ def topic_for_verify_ask(
     if best:
         return best[:_MAX_QUERY_CHARS]
     query = " ".join((classified_query or "").split()).strip()
-    if query and not looks_like_verify_ask(query):
+    if query and not looks_like_short_verify_follow_up(query):
         return query[:_MAX_QUERY_CHARS]
     return ""
 
