@@ -130,8 +130,6 @@ async def send_screen(
     if getattr(message, "is_topic_message", False) and message.message_thread_id:
         thread_id = message.message_thread_id
     kwargs: dict = {"reply_markup": markup}
-    if thread_id:
-        kwargs["message_thread_id"] = thread_id
     if screen.disable_preview:
         kwargs["disable_web_page_preview"] = True
     if edit:
@@ -411,7 +409,6 @@ async def _send_poster(
     message: Message,
     result: TurnResult,
     poster_lookup,
-    send_kwargs: dict,
 ) -> bool:
     """Send a poster photo when possible. Returns True if a photo went out."""
     if not result.poster_title and not result.poster_url:
@@ -448,7 +445,6 @@ async def _send_poster(
             image_url,
             caption=caption,
             parse_mode=ParseMode.HTML,
-            **send_kwargs,
         )
         return True
     except Exception:
@@ -467,11 +463,10 @@ def reply_parts(text: str, *, html: bool, private: bool, caption: bool) -> list[
     return [TEXT_LAYOUT.fit(text, html=html, limit=first_limit)]
 
 
-def _markup_on_last(send_kwargs: dict, markup, *, last: bool) -> dict:
-    kwargs = dict(send_kwargs)
+def _markup_on_last(markup, *, last: bool) -> dict:
     if markup is not None and last:
-        kwargs["reply_markup"] = markup
-    return kwargs
+        return {"reply_markup": markup}
+    return {}
 
 
 async def _send_follow_up_parts(
@@ -546,17 +541,18 @@ async def send_turn_result(
     ):
         return
 
+    # Bot.send_* needs the topic; Message shortcuts already add it for topic messages.
     thread_id = result.thread_id or None
-    send_kwargs: dict = {}
+    bot_thread: dict = {}
     if thread_id:
-        send_kwargs["message_thread_id"] = thread_id
+        bot_thread["message_thread_id"] = thread_id
 
     if result.messages:
         mood = result.sticker_mood
         file_id = catalog.file_id_for(mood)
         if file_id and cooldown.allow(message.chat.id):
             try:
-                await bot.send_sticker(message.chat.id, file_id, **send_kwargs)
+                await bot.send_sticker(message.chat.id, file_id, **bot_thread)
                 await asyncio.sleep(0.2)
             except Exception:
                 logger.warning("Sticker send failed for chat %s", message.chat.id)
@@ -569,7 +565,6 @@ async def send_turn_result(
                 message=message,
                 result=result,
                 poster_lookup=poster_lookup,
-                send_kwargs=send_kwargs,
             )
 
         private = result.chat_type == "private" or str(message.chat.type) == "private"
@@ -598,7 +593,7 @@ async def send_turn_result(
                         FSInputFile(photo_path),
                         caption=parts[0],
                         parse_mode=ParseMode.HTML,
-                        **_markup_on_last(send_kwargs, markup, last=len(parts) == 1),
+                        **_markup_on_last(markup, last=len(parts) == 1),
                     )
                 elif result.screen is not None and result.screen.rich is not None:
                     sent = await send_screen(message, result.screen, bot_username=bot_username)
@@ -610,7 +605,7 @@ async def send_turn_result(
                         parts[0],
                         parse_mode=ParseMode.HTML,
                         disable_web_page_preview=outgoing.disable_preview,
-                        **_markup_on_last(send_kwargs, markup, last=len(parts) == 1),
+                        **_markup_on_last(markup, last=len(parts) == 1),
                     )
                 sent_messages = [sent]
             except Exception:
@@ -623,7 +618,7 @@ async def send_turn_result(
                         parts[0],
                         parse_mode=ParseMode.HTML,
                         disable_web_page_preview=True,
-                        **_markup_on_last(send_kwargs, markup, last=len(parts) == 1),
+                        **_markup_on_last(markup, last=len(parts) == 1),
                     )
                 except Exception:
                     logger.warning("Reply send failed for chat %s", message.chat.id)

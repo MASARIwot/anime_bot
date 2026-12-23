@@ -81,6 +81,8 @@ flowchart TB
 
 **Boundary rule:** handlers depend on services; services depend on repository protocols, agent facades, and clients. Layers below handlers should not import aiogram types.
 
+**Forum topics:** presenters pass `message_thread_id` only to `bot.send_*` calls. aiogram's `Message` shortcuts (`reply`, `answer`, `reply_photo`, `answer_photo`) already set it for a topic message, so passing it again raises `TypeError` (`tests/yuko/test_topic_replies.py`).
+
 ## Reply gate and turn admission
 
 - **Name match** — `domain/addressing.py` (`BotAddress`, shared instance `YUKO`) is the one word-boundary matcher for her name forms (Юко, Юка, Юкочко / Юкочка and case forms, Yuko, Youko) and for `@handle` in text. `services/gate.py` uses it in `decide` (reason `name`) and `addresses_bot`, and to strip name noise before report hints. «Йоко» / «Yoko» are not name forms. The older per-module `_BOT_NAME_NOISE` strip regexes (catalog browse, tarot, polls, Steam…) only clean text and still carry their own lists.
