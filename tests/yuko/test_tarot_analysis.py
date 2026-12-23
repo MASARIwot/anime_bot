@@ -78,7 +78,7 @@ LIVE_TITLES_UK = ("Туз Кубків", "Королева Пентаклів", 
 GOOD_ANALYSIS = (
     "Минуле — Туз Кубків: тепло, на якому все трималося. "
     "Зараз — Королева Пентаклів, перевернута: побут хиткий. "
-    "Далі — Лицар Жезлів: швидкий рух. Тиждень радше неспокійний, тож не зриватися без потреби. "
+    "Далі — Лицар Жезлів: швидкий рух. Тиждень радше неспокійний, і тепло минулого стане в пригоді. "
     "Це настрій карт, а не прогноз подій."
 )
 _SECOND_PERSON = re.compile(r"(?<![\w'])(?:ти|тебе|тобі|твій|твоя|твоє|твої|форсуй|дай)(?![\w'])", re.I)
@@ -666,7 +666,7 @@ def test_guard_accepts_case_endings_and_rejects_foreign_titles() -> None:
 
 
 @pytest.mark.parametrize("language", ["uk", "en"])
-def test_guard_accepts_a_reply_that_restates_the_template_for_any_deal(language: str) -> None:
+def test_guard_cuts_a_restated_template_back_to_the_card_reading_for_any_deal(language: str) -> None:
     reader = _reader()
     guard = TarotAnalysisGuard(FULL_DECK)
     question = tarot_question("розклади таро що чекає мене на роботі")
@@ -676,7 +676,12 @@ def test_guard_accepts_a_reply_that_restates_the_template_for_any_deal(language:
             dealt, language=language, question=question if index % 2 else None
         )
         text = " ".join(f"{card.position} — {card.title}: {card.meaning}" for card in reading.cards)
-        assert guard.accepts(f"{text} {reading.together} {reading.answer}", reading), dealt
+        cleaned = guard.clean(f"{text} {reading.together} {reading.answer}", reading)
+        assert cleaned is not None, dealt
+        assert cleaned.startswith(text), dealt
+        rest = cleaned[len(text):]
+        assert "→" not in cleaned and reading.step not in rest, dealt
+        assert reading.together.partition(":")[2].strip() not in rest, dealt
 
 
 # --- No model on deal ---------------------------------------------------------------
