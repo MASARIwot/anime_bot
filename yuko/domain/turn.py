@@ -48,6 +48,9 @@ class TurnRequest:
     bot_username: str = ""
     media_bytes_list: tuple[bytes, ...] = ()
     media_mime: str | None = None
+    media_file_id: str | None = None
+    media_file_size: int | None = None
+    media_duration: int | None = None
     message_date: datetime | None = None
     reply_message_date: datetime | None = None
     # A «Ще раз» tap reruns the stored turn without logging the line again.
@@ -85,6 +88,9 @@ def turn_request_payload(request: TurnRequest) -> dict[str, Any]:
         "bot_id": request.bot_id,
         "bot_username": request.bot_username,
         "media_mime": request.media_mime,
+        "media_file_id": request.media_file_id,
+        "media_file_size": request.media_file_size,
+        "media_duration": request.media_duration,
         "message_date": request.message_date.isoformat() if request.message_date else None,
         "reply_message_date": (
             request.reply_message_date.isoformat() if request.reply_message_date else None
@@ -121,6 +127,9 @@ def turn_request_from_payload(payload: dict[str, Any]) -> TurnRequest:
         bot_id=int(payload.get("bot_id") or 0),
         bot_username=str(payload.get("bot_username") or ""),
         media_mime=payload.get("media_mime"),
+        media_file_id=payload.get("media_file_id"),
+        media_file_size=_optional_int(payload.get("media_file_size")),
+        media_duration=_optional_int(payload.get("media_duration")),
         message_date=_optional_datetime(payload.get("message_date")),
         reply_message_date=_optional_datetime(payload.get("reply_message_date")),
         rerun=True,

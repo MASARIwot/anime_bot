@@ -17,6 +17,7 @@ from yuko.services.reports import ReportService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
 from yuko.services.turn import TurnService
 from yuko.telegram.context import BotIdentity, thread_id_of
+from yuko.telegram.media import reload_retry_media
 from yuko.telegram.handlers.staff import apply_staff_callback
 from yuko.telegram.presenters.callback_delivery import (
     deliver_media,
@@ -116,6 +117,9 @@ async def handle_callback(
                 language_code=query.from_user.language_code,
             )
         else:
+            async def _reload_media(request):
+                return await reload_retry_media(bot, request)
+
             outcome = await callbacks.handle(
                 query.data,
                 query.from_user.id,
@@ -123,6 +127,7 @@ async def handle_callback(
                 chat_id=chat_id,
                 thread_id=thread_id,
                 message_id=message_id,
+                reload_media=_reload_media,
             )
         if not answered_early:
             try:

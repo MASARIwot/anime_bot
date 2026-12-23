@@ -34,6 +34,8 @@ class FlakyReply(FakeReply):
         self.calls += 1
         self.last_user_text = str(kwargs.get("user_text") or "")
         self.last_system = str(kwargs.get("system") or "")
+        self.last_images = tuple(kwargs.get("images") or ())
+        self.last_image_mime = kwargs.get("image_mime")
         if self.fail_times > 0:
             self.fail_times -= 1
             raise self.error
@@ -185,6 +187,104 @@ async def test_english_retry_button_uses_english_label(sessions) -> None:
     assert result.messages[0].text == en.FALLBACK
     assert result.screen is not None
     assert result.screen.rows[0][0].text == en.RETRY_TURN
+
+
+@pytest.mark.asyncio
+async def test_photo_retry_reloads_the_same_image(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    photo = b"cafe-photo-bytes"
+    reply = FlakyReply()
+    turns, _reply, _intent, _vibe = await build_turns(sessions, reply=reply)
+    failed = await turns.handle(
+        turn(
+            chat_type="private",
+            chat_id=7,
+            text="що на фото?",
+            media_kind="photo",
+            media_marker="[photo]",
+            media_bytes=photo,
+            media_bytes_list=(photo,),
+            media_mime="image/jpeg",
+            media_file_id="AgAD-cafe-photo",
+        )
+    )
+    assert reply.last_images == (photo,)
+    data = _retry_button(failed)
+    token = data.removeprefix("cb:").rsplit(":", 1)[0]
+    action = await PostgresPendingActionRepository(sessions).get(token)
+    assert action is not None
+    stored = action.payload["request"]
+    assert stored["media_file_id"] == "AgAD-cafe-photo"
+    assert "media_bytes" not in stored
+    assert "media_bytes_list" not in stored
+
+    downloads: list[str] = []
+
+    async def reload_media(request):
+        downloads.append(request.media_file_id or "")
+        from dataclasses import replace
+
+        return replace(
+            request,
+            media_bytes=photo,
+            media_bytes_list=(photo,),
+            media_mime="image/jpeg",
+        )
+
+    outcome = await _callbacks(sessions, turns).handle(
+        data, 7, chat_id=7, reload_media=reload_media
+    )
+    assert downloads == ["AgAD-cafe-photo"]
+    assert outcome.turn is not None
+    assert outcome.turn.kind == "reply"
+    assert reply.calls == 2
+    assert reply.last_images == (photo,)
+
+
+@pytest.mark.asyncio
+async def test_retry_reload_downloads_the_stored_telegram_photo() -> None:
+    from io import BytesIO
+
+    from aiogram.types import Chat, Message, PhotoSize, User
+
+    from yuko.telegram.context import BotIdentity, apply_prepared_media, turn_request_from_message
+    from yuko.telegram.media import prepare_media, reload_retry_media
+
+    class FakeDownloadBot:
+        def __init__(self, payload: bytes) -> None:
+            self.payload = payload
+            self.calls: list[str] = []
+
+        async def download(self, file_id: str) -> BytesIO:
+            self.calls.append(file_id)
+            return BytesIO(self.payload)
+
+    photo = b"reloaded-photo"
+    bot = FakeDownloadBot(photo)
+    message = Message(
+        message_id=10,
+        date=__import__("datetime").datetime(2026, 12, 23, 8, 0, 0),
+        chat=Chat(id=7, type="private"),
+        from_user=User(id=7, is_bot=False, first_name="Оля", language_code="uk"),
+        caption="що на фото?",
+        photo=[
+            PhotoSize(file_id="small", file_unique_id="s", width=10, height=10, file_size=4),
+            PhotoSize(file_id="large", file_unique_id="l", width=80, height=80, file_size=12),
+        ],
+    )
+    request = apply_prepared_media(
+        turn_request_from_message(message, bot=BotIdentity(id=99, username="yuko_bot")),
+        await prepare_media(bot, message),
+    )
+    assert request.media_file_id == "large"
+    from dataclasses import replace
+
+    stripped = replace(request, media_bytes=None, media_bytes_list=())
+    reloaded = await reload_retry_media(bot, stripped)
+    assert bot.calls == ["large", "large"]
+    assert reloaded.media_bytes == photo
+    assert reloaded.media_bytes_list == (photo,)
 
 
 def test_retry_callback_data_stays_within_telegram_limit() -> None:

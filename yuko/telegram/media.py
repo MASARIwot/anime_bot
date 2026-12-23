@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from aiogram.types import Message
 
+from yuko.domain.turn import TurnRequest
 from yuko.integrations.media import (
     FileDownloader,
     download_telegram_file,
@@ -23,6 +24,9 @@ class PreparedMedia:
     mime: str | None = None
     data: bytes | None = None
     frames: tuple[bytes, ...] = ()
+    file_id: str | None = None
+    file_size: int | None = None
+    duration: int | None = None
 
 
 class MessageMedia:
@@ -123,37 +127,127 @@ async def _prepare_target(bot: FileDownloader, target: Any | None) -> PreparedMe
         if photo:
             largest = photo[-1]
             if not within_image_limits(getattr(largest, "file_size", None)):
-                return PreparedMedia(kind="photo")
+                return PreparedMedia(
+                    kind="photo",
+                    file_id=largest.file_id,
+                    file_size=getattr(largest, "file_size", None),
+                )
             data = await download_telegram_file(bot, largest.file_id)
             if not data:
-                return PreparedMedia(kind="photo")
-            return PreparedMedia(kind="photo", mime="image/jpeg", data=data, frames=(data,))
+                return PreparedMedia(
+                    kind="photo",
+                    file_id=largest.file_id,
+                    file_size=getattr(largest, "file_size", None),
+                )
+            return PreparedMedia(
+                kind="photo",
+                mime="image/jpeg",
+                data=data,
+                frames=(data,),
+                file_id=largest.file_id,
+                file_size=getattr(largest, "file_size", None),
+            )
         if _is_image_document(target) and getattr(target, "document", None) is not None:
             document = target.document
             if not within_image_limits(document.file_size):
-                return PreparedMedia(kind="photo")
+                return PreparedMedia(kind="photo", file_id=document.file_id, file_size=document.file_size)
             data = await download_telegram_file(bot, document.file_id)
             if not data:
-                return PreparedMedia(kind="photo")
+                return PreparedMedia(kind="photo", file_id=document.file_id, file_size=document.file_size)
             mime = document.mime_type or mime_for_name(document.file_name)
-            return PreparedMedia(kind="photo", mime=mime, data=data, frames=(data,))
+            return PreparedMedia(
+                kind="photo",
+                mime=mime,
+                data=data,
+                frames=(data,),
+                file_id=document.file_id,
+                file_size=document.file_size,
+            )
         clip = getattr(target, "video", None) or getattr(target, "animation", None)
         if clip is None:
             return PreparedMedia()
         kind = "video" if getattr(target, "video", None) else "animation"
-        if not within_video_limits(getattr(clip, "file_size", None), getattr(clip, "duration", None)):
-            return PreparedMedia(kind=kind)
+        file_id = clip.file_id
+        file_size = getattr(clip, "file_size", None)
+        duration = getattr(clip, "duration", None)
+        if not within_video_limits(file_size, duration):
+            return PreparedMedia(kind=kind, file_id=file_id, file_size=file_size, duration=duration)
+        frames = await extract_keyframes(bot, file_id, file_size, duration)
+        if not frames:
+            return PreparedMedia(kind=kind, file_id=file_id, file_size=file_size, duration=duration)
+        packed = tuple(frames[:4])
+        return PreparedMedia(
+            kind=kind,
+            mime="image/jpeg",
+            data=packed[0],
+            frames=packed,
+            file_id=file_id,
+            file_size=file_size,
+            duration=duration,
+        )
+    except Exception:
+        ref = visual_media_ref_from_source(target)
+        return PreparedMedia(
+            kind="photo" if getattr(target, "photo", None) or _is_image_document(target) else "video",
+            file_id=ref[0],
+            file_size=ref[1],
+            duration=ref[2],
+        )
+
+
+def visual_media_ref(message: Message) -> tuple[str | None, int | None, int | None]:
+    """Telegram file id for the same visual target ``MessageMedia`` would load."""
+    return visual_media_ref_from_source(_target(message))
+
+
+def visual_media_ref_from_source(target: Any | None) -> tuple[str | None, int | None, int | None]:
+    if target is None:
+        return None, None, None
+    photo = getattr(target, "photo", None)
+    if photo:
+        largest = photo[-1]
+        return largest.file_id, getattr(largest, "file_size", None), None
+    if _is_image_document(target) and getattr(target, "document", None) is not None:
+        document = target.document
+        return document.file_id, document.file_size, None
+    clip = getattr(target, "video", None) or getattr(target, "animation", None)
+    if clip is None:
+        return None, None, None
+    return clip.file_id, getattr(clip, "file_size", None), getattr(clip, "duration", None)
+
+
+async def reload_retry_media(bot: FileDownloader, request: TurnRequest) -> TurnRequest:
+    """Reload a failed turn's photo or clip from the stored Telegram file id."""
+    if request.media_bytes or request.media_bytes_list:
+        return request
+    file_id = request.media_file_id
+    if not file_id:
+        return request
+    kind = request.media_kind
+    if kind in {"video", "animation"}:
+        if not within_video_limits(request.media_file_size, request.media_duration):
+            return request
         frames = await extract_keyframes(
-            bot,
-            clip.file_id,
-            getattr(clip, "file_size", None),
-            getattr(clip, "duration", None),
+            bot, file_id, request.media_file_size, request.media_duration
         )
         if not frames:
-            return PreparedMedia(kind=kind)
+            return request
         packed = tuple(frames[:4])
-        return PreparedMedia(kind=kind, mime="image/jpeg", data=packed[0], frames=packed)
-    except Exception:
-        return PreparedMedia(
-            kind="photo" if getattr(target, "photo", None) or _is_image_document(target) else "video"
+        return replace(
+            request,
+            media_bytes=packed[0],
+            media_bytes_list=packed,
+            media_mime="image/jpeg",
         )
+    if not within_image_limits(request.media_file_size):
+        return request
+    data = await download_telegram_file(bot, file_id)
+    if not data:
+        return request
+    return replace(
+        request,
+        media_kind=kind or "photo",
+        media_bytes=data,
+        media_bytes_list=(data,),
+        media_mime=request.media_mime or "image/jpeg",
+    )

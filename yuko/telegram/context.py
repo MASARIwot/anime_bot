@@ -9,7 +9,7 @@ from aiogram.types import Message
 from dataclasses import replace
 
 from yuko.domain.turn import Mention, TurnRequest
-from yuko.telegram.media import PreparedMedia
+from yuko.telegram.media import PreparedMedia, visual_media_ref
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +111,7 @@ def turn_request_from_message(
     media_mime: str | None = None,
 ) -> TurnRequest:
     marker, kind = _media_marker(message)
+    file_id, file_size, duration = visual_media_ref(message)
     user = message.from_user
     reply = message.reply_to_message
     reply_text = _reply_excerpt(message)
@@ -138,6 +139,9 @@ def turn_request_from_message(
         bot_id=bot.id,
         bot_username=bot.username,
         media_mime=media_mime,
+        media_file_id=file_id,
+        media_file_size=file_size,
+        media_duration=duration,
         message_date=message.date,
         reply_message_date=reply.date if reply is not None else None,
     )
@@ -153,6 +157,9 @@ def apply_prepared_media(request: TurnRequest, prepared: PreparedMedia) -> TurnR
         media_bytes_list=prepared.frames,
         media_mime=prepared.mime or request.media_mime,
         media_marker=request.media_marker or ("[photo]" if prepared.kind == "photo" else "[video]"),
+        media_file_id=prepared.file_id or request.media_file_id,
+        media_file_size=prepared.file_size if prepared.file_size is not None else request.media_file_size,
+        media_duration=prepared.duration if prepared.duration is not None else request.media_duration,
     )
 
 

@@ -149,6 +149,7 @@ class CallbackService:
         chat_id: int | None = None,
         thread_id: int = 0,
         message_id: int | None = None,
+        reload_media=None,
     ) -> CallbackOutcome:
         parsed = parse_callback(data)
         if parsed is None:
@@ -233,7 +234,7 @@ class CallbackService:
                 thread_id=thread_id,
             )
         if consumed.kind == REPLY_RETRY_KIND and verb == REPLY_RETRY_VERB:
-            return await self._rerun_failed_turn(payload, language)
+            return await self._rerun_failed_turn(payload, language, reload_media=reload_media)
         if consumed.kind == "confirm_fact" and verb == "save":
             screen = await self._memory.save_confirmation(payload, actor_id, language)
             return CallbackOutcome(edit=screen, changed=True, toast=strings.MEMORY_SAVE)
@@ -256,7 +257,9 @@ class CallbackService:
             return await self._settings(payload, actor_id, language, verb)
         return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
 
-    async def _rerun_failed_turn(self, payload: dict, language: str) -> CallbackOutcome:
+    async def _rerun_failed_turn(
+        self, payload: dict, language: str, *, reload_media=None
+    ) -> CallbackOutcome:
         strings = catalog(language)
         if self._turns is None:
             return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
@@ -267,6 +270,8 @@ class CallbackService:
             request = turn_request_from_payload(raw)
         except (KeyError, TypeError, ValueError):
             return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
+        if reload_media is not None:
+            request = await reload_media(request)
         result = await self._turns.handle(request)
         return CallbackOutcome(turn=result)
 
