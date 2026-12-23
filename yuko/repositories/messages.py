@@ -31,7 +31,13 @@ class MessageRepository(Protocol):
     async def set_embedding(self, message_id: int, embedding: list[float] | None) -> Message | None: ...
 
     async def add_bot_message(
-        self, *, chat_id: int, message_id: int, user_id: int, snippet: str
+        self,
+        *,
+        chat_id: int,
+        message_id: int,
+        user_id: int,
+        snippet: str,
+        full_text: bool = False,
     ) -> BotMessage: ...
 
     async def get_bot_message(self, chat_id: int, message_id: int) -> BotMessage | None: ...
@@ -78,6 +84,7 @@ def _bot_message(row: object) -> BotMessage:
         user_id=data["user_id"],
         snippet=data["snippet"],
         created_at=data["created_at"],
+        full_text=bool(data["full_text"]),
     )
 
 
@@ -192,18 +199,25 @@ class PostgresMessageRepository(SessionOwner):
             return _message(row) if row else None
 
     async def add_bot_message(
-        self, *, chat_id: int, message_id: int, user_id: int, snippet: str
+        self,
+        *,
+        chat_id: int,
+        message_id: int,
+        user_id: int,
+        snippet: str,
+        full_text: bool = False,
     ) -> BotMessage:
         async with self.session_scope() as session:
             row = (
                 await session.execute(
                     text(
                         """
-                        INSERT INTO bot_messages (chat_id, message_id, user_id, snippet, created_at)
-                        VALUES (:chat_id, :message_id, :user_id, :snippet, now())
+                        INSERT INTO bot_messages (chat_id, message_id, user_id, snippet, full_text, created_at)
+                        VALUES (:chat_id, :message_id, :user_id, :snippet, :full_text, now())
                         ON CONFLICT (chat_id, message_id) DO UPDATE SET
                             user_id = EXCLUDED.user_id,
                             snippet = EXCLUDED.snippet,
+                            full_text = EXCLUDED.full_text,
                             created_at = now()
                         RETURNING *
                         """
@@ -213,6 +227,7 @@ class PostgresMessageRepository(SessionOwner):
                         "message_id": message_id,
                         "user_id": user_id,
                         "snippet": snippet,
+                        "full_text": full_text,
                     },
                 )
             ).one()

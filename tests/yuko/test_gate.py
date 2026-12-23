@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from yuko.domain.addressing import YUKO
+from yuko.domain.replied import RepliedBotMessage
 from yuko.domain.turn import Mention, TurnRequest
 from yuko.services.gate import (
     ReplyClock,
@@ -198,7 +199,7 @@ def test_catalog_browse_ask_ignores_keyword_cooldown() -> None:
 def test_reply_to_bot_uses_stored_snippet() -> None:
     decision = decide(
         _request(text="а далі?", reply_to_message_id=55, reply_to_user_id=99),
-        bot_snippet="попередня відповідь",
+        replied=RepliedBotMessage(snippet="попередня відповідь"),
         replied_to_bot_message=True,
     )
     assert decision.should_reply is True

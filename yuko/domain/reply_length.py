@@ -158,7 +158,17 @@ def is_group_chat(chat_type: str | None) -> bool:
 class ReplyLengthPolicy:
     """Classify the ask, write the prompt hint, and fit a lecture down."""
 
-    def classify(self, text: str, *, chat_type: str | None = None) -> ReplyLength:
+    def classify(
+        self,
+        text: str,
+        *,
+        chat_type: str | None = None,
+        about_whole_message: bool = False,
+    ) -> ReplyLength:
+        """``about_whole_message``: a reply about a message with several parts
+        (a dealt spread), so even «що думаєш?» needs room for all of them."""
+        if about_whole_message:
+            return ReplyLength.OPEN
         body = ask_body(text)
         if not body:
             return ReplyLength.OPEN

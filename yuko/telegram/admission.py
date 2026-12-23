@@ -84,18 +84,20 @@ class TelegramReplyAdmission:
     async def __aexit__(self, *_exc: object) -> None:
         await self._typing.stop()
 
-    async def open(self, request: TurnRequest) -> TurnRequest:
+    async def open(self, request: TurnRequest, *, reply_media: bool = True) -> TurnRequest:
         if str(self._message.chat.type) == "private":
             await show_draft(self._bot, self._message.chat.id, self._message.message_id or 1, "")
         await self._typing.start()
-        prepared = await self._resolve_media(request.text)
+        prepared = await self._resolve_media(request.text, reply_media=reply_media)
         if prepared.kind in {"photo", "video", "animation"}:
             await self._typing.pulse(
                 ChatAction.UPLOAD_PHOTO if prepared.kind == "photo" else ChatAction.UPLOAD_VIDEO
             )
         return apply_prepared_media(request, prepared)
 
-    async def _resolve_media(self, text: str) -> PreparedMedia:
+    async def _resolve_media(self, text: str, *, reply_media: bool) -> PreparedMedia:
+        if not reply_media:
+            return await self._media.load() if self._media.own else PreparedMedia()
         if self._media.present:
             return await self._media.load()
         # Follow-up «на фото ти» may reply to the bot, not the photo — reuse nearby media.
