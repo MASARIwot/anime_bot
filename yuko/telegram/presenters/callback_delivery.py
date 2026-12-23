@@ -163,11 +163,11 @@ async def deliver_reply(message, reply: CallbackReply) -> None:
             await reply.settle(sent_id)
 
 
-async def _send_follow_up(message, text: str | None, **kwargs) -> None:
+async def _send_follow_up(message, text: str | None) -> None:
     if not text:
         return
     try:
-        await message.answer(text, **kwargs)
+        await message.answer(text)
     except Exception:
         logger.warning("Callback follow-up send failed")
 
@@ -216,13 +216,12 @@ async def deliver_media(
     outcome: CallbackOutcome,
     *,
     ops: OpsRepository | None = None,
-    thread_id: int | None = None,
     images: ImageBytesSource | None = None,
 ) -> None:
-    """Photo (and optional post keyboard) for a callback: REPLACE or STACK."""
-    kwargs: dict = {}
-    if thread_id:
-        kwargs["message_thread_id"] = thread_id
+    """Photo (and optional post keyboard) for a callback: REPLACE or STACK.
+
+    ``message`` shortcuts keep a forum topic's ``message_thread_id`` on their own.
+    """
     markup = None
     if outcome.post is not None:
         markup = markup_for(outcome.post, bot_username="")
@@ -238,7 +237,7 @@ async def deliver_media(
                 await send_screen(message, outcome.post)
             except Exception:
                 logger.warning("Callback post failed")
-            await _send_follow_up(message, outcome.follow_up, **kwargs)
+            await _send_follow_up(message, outcome.follow_up)
         return
     caption = TEXT_LAYOUT.caption(outcome.photo_caption or "", html=True)
     # Rich text detail without attaching the same keyboard twice on the photo.
@@ -254,7 +253,7 @@ async def deliver_media(
         edited = await try_edit_photo_result(message, photo, caption, markup)
         if edited is not None:
             await _remember_file_id(ops, outcome.cache_key, edited)
-            await _send_follow_up(message, outcome.follow_up, **kwargs)
+            await _send_follow_up(message, outcome.follow_up)
             return
         if outcome.edit_only:
             logger.warning("Tarot pager edit failed; leaving the spread message in place")
@@ -267,11 +266,10 @@ async def deliver_media(
         markup=markup,
         outcome=outcome,
         images=images,
-        **kwargs,
     )
     if sent is not None:
         await _remember_file_id(ops, outcome.cache_key, sent)
-    await _send_follow_up(message, outcome.follow_up, **kwargs)
+    await _send_follow_up(message, outcome.follow_up)
 
 
 async def _answer_photo_with_fallback(
@@ -282,7 +280,6 @@ async def _answer_photo_with_fallback(
     markup,
     outcome: CallbackOutcome,
     images: ImageBytesSource | None,
-    **kwargs,
 ):
     try:
         return await message.answer_photo(
@@ -290,7 +287,6 @@ async def _answer_photo_with_fallback(
             caption=caption,
             reply_markup=markup,
             parse_mode=ParseMode.HTML,
-            **kwargs,
         )
     except Exception:
         logger.warning("Catalog/anime poster send failed")
@@ -305,7 +301,6 @@ async def _answer_photo_with_fallback(
                     caption=caption,
                     reply_markup=markup,
                     parse_mode=ParseMode.HTML,
-                    **kwargs,
                 )
             except Exception:
                 logger.warning("Catalog/anime poster upload-from-cache failed")
@@ -314,7 +309,6 @@ async def _answer_photo_with_fallback(
             caption or "",
             reply_markup=markup,
             parse_mode=ParseMode.HTML,
-            **kwargs,
         )
     except Exception:
         logger.warning("Catalog/anime detail send failed")

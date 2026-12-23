@@ -227,7 +227,6 @@ async def handle_callback(
                 query.message,
                 outcome,
                 ops=ops,
-                thread_id=thread_id_of(query.message) or None,
                 images=image_cache,
             )
         if outcome.reply is not None:
