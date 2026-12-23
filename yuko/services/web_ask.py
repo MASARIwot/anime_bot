@@ -75,10 +75,13 @@ _VERIFY_VERB_RE = re.compile(
 )
 _VERIFY_SKIP_MAX_WORDS = 5
 _LORE_REPLY_MIN_WORDS = 6
+_VERIFY_PUNCT_RE = re.compile(r"[^\w\s]+", re.UNICODE)
 
 
 def _verify_body(text: str) -> str:
+    """Drop the bot name and leftover punctuation so «Юко, ну перевіряй» is a check."""
     cleaned = _BOT_NOISE.sub(" ", text or "")
+    cleaned = _VERIFY_PUNCT_RE.sub(" ", cleaned)
     return " ".join(cleaned.split()).strip()
 
 
