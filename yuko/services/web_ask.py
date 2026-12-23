@@ -55,6 +55,57 @@ def looks_like_current_info_ask(text: str) -> bool:
     return bool(_CURRENT_INFO_RE.search(text or ""))
 
 
+# «Ну перевіряй» / “check it”: a lore or canon check, not a Steam store lookup.
+_VERIFY_ASK_RE = re.compile(
+    r"\b(?:"
+    r"перевіряй(?:те)?|"
+    r"перевір(?:те|ити|и)?|"
+    r"check(?:\s+it)?|"
+    r"verify"
+    r")\b",
+    re.IGNORECASE,
+)
+_VERIFY_SKIP_MAX_WORDS = 5
+
+
+def looks_like_verify_ask(text: str) -> bool:
+    """True when the user is asking Yuko to check or verify a claim."""
+    return bool(_VERIFY_ASK_RE.search(text or ""))
+
+
+def topic_for_verify_ask(
+    lines: list[str],
+    *,
+    current_text: str = "",
+    reply_text: str = "",
+    classified_query: str | None = None,
+) -> str:
+    """Topic for a bare check: replied lore, a classified subject, or recent talk."""
+    replied = " ".join((reply_text or "").split()).strip()
+    if len(replied.split()) > _VERIFY_SKIP_MAX_WORDS and not looks_like_verify_ask(replied):
+        return replied[:_MAX_QUERY_CHARS]
+    current = " ".join((current_text or "").split()).casefold()
+    best = ""
+    for raw in lines:
+        line = " ".join((raw or "").split()).strip()
+        if not line:
+            continue
+        if current and line.casefold() == current:
+            continue
+        if looks_like_verify_ask(line) or looks_like_search_ask(line):
+            continue
+        if len(line.split()) <= _VERIFY_SKIP_MAX_WORDS:
+            continue
+        if len(line) > len(best):
+            best = line
+    if best:
+        return best[:_MAX_QUERY_CHARS]
+    query = " ".join((classified_query or "").split()).strip()
+    if query and not looks_like_verify_ask(query):
+        return query[:_MAX_QUERY_CHARS]
+    return ""
+
+
 def contentful_search_query(text: str | None) -> str:
     """Topic left after dropping search-command words, bot names, and punctuation."""
     cleaned = normalize_query(text or "")

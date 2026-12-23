@@ -52,6 +52,27 @@ _DEAL_FILLER = re.compile(
 )
 _MAX_DEAL_FILLERS = 4
 _TAROT_WORD = re.compile(r"(?:таро|tarot)", re.IGNORECASE)
+# Long deal verbs only: a one-letter slip such as «рлзкинь» next to «таро»
+# is still a deal. Short request words («кинь», «дай») stay exact.
+_FUZZY_DEAL_FORMS = (
+    "розкинь",
+    "розкиньте",
+    "розкидай",
+    "розкидайте",
+    "розклади",
+    "розкладіть",
+    "розкласти",
+    "розклад",
+    "витягни",
+    "витягніть",
+    "витягай",
+    "погадай",
+    "погадайте",
+    "поворожи",
+    "spread",
+    "reading",
+)
+_FUZZY_DEAL_MIN_LEN = 6
 # Without a tarot noun, only an imperative deal verb directly before a card noun
 # counts («розкинь карти», «витягни мені одну карту»). «картоплю», «картинку»,
 # «на карті», «картка» and «credit cards» are not card nouns in this position.
@@ -264,9 +285,37 @@ def _tokens(text: str) -> list[_Token]:
     return [_Token(m.group(0), m.start(), m.end()) for m in _TOKEN.finditer(text)]
 
 
+def _within_one_edit(left: str, right: str) -> bool:
+    """True when ``left`` equals ``right`` or is one insert, delete, or swap away."""
+    if left == right:
+        return True
+    if abs(len(left) - len(right)) > 1:
+        return False
+    if len(left) == len(right):
+        return sum(a != b for a, b in zip(left, right)) == 1
+    shorter, longer = (left, right) if len(left) < len(right) else (right, left)
+    index = other = skipped = 0
+    while index < len(shorter) and other < len(longer):
+        if shorter[index] == longer[other]:
+            index += 1
+            other += 1
+            continue
+        skipped += 1
+        if skipped > 1:
+            return False
+        other += 1
+    return True
+
+
+def _fuzzy_spread_cue(word: str) -> bool:
+    if len(word) < _FUZZY_DEAL_MIN_LEN:
+        return False
+    return any(_within_one_edit(word, form) for form in _FUZZY_DEAL_FORMS)
+
+
 def _is_deal_word(tokens: Sequence[_Token], index: int) -> bool:
     word = tokens[index].lower
-    if _SPREAD_CUE.fullmatch(word) or _REQUEST_WORD.fullmatch(word):
+    if _SPREAD_CUE.fullmatch(word) or _REQUEST_WORD.fullmatch(word) or _fuzzy_spread_cue(word):
         return True
     return word in _TIME_WORDS and index > 0 and tokens[index - 1].lower in _TIME_LEADS
 
