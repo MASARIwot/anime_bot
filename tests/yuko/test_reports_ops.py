@@ -18,6 +18,7 @@ from yuko.services.ops import (
     telegram_deep_link,
 )
 from yuko.services.privacy import PrivacyService
+from yuko.i18n import uk
 from yuko.services.reports import ReportService
 from yuko.settings import ConfigLoader
 from yuko.services.moderation import JOIN_BURST_THRESHOLD, JoinBurstTracker
@@ -684,7 +685,8 @@ async def test_foreign_bot_join_alarms_and_human_join_stays_quiet(sessions, sett
     await on_new_chat_members(human, RecordingBot(), ops, identity)  # type: ignore[arg-type]
     cafe = [item for item in sent if item[0] == -5530821534]
     alarm = [item for item in sent if item[0] == settings.alarm_chat_id]
-    assert cafe and "Ласкаво просимо" in cafe[0][1]
+    assert cafe and cafe[0][1] == uk.JOIN_GREETING.format(name="Оля")
+    assert "Юко" in cafe[0][1]
     assert alarm == []
     sent.clear()
 

@@ -17,7 +17,11 @@ def menu_document(title: str, intro: str, sections: list[RichSection], footer: s
     return RichDocument(kind="menu", title=plain(title), intro=plain(intro), sections=tuple(sections), footer=footer)
 
 
-def search_document(title: str, results: list[tuple[str, str, str]]) -> RichDocument:
+def search_document(
+    title: str,
+    results: list[tuple[str, str, str]],
+    intro: str = "",
+) -> RichDocument:
     """Build a search screen: one clickable numbered title per hit, optional snippet."""
     cleaned: list[tuple[str, str, str]] = []
     for title_text, url, snippet in results:
@@ -25,6 +29,7 @@ def search_document(title: str, results: list[tuple[str, str, str]]) -> RichDocu
     return RichDocument(
         kind="search",
         title=plain(title),
+        intro=plain(intro),
         sections=(RichSection(results=tuple(cleaned)),),
     )
 
