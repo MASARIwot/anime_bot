@@ -892,6 +892,9 @@ class TurnService:
             if await self._poll_followup_opens_gate(state):
                 state.gate_reason = "poll"
                 return None
+            if await self._tarot_follow_up_opens_gate(state):
+                state.gate_reason = "tarot"
+                return None
             return self._result(state, "silence")
         return None
 
@@ -980,6 +983,8 @@ class TurnService:
         state.intent = "tarot_spread"
         self._clock.mark(state.request.chat_id)
         await self.remember_tarot_spread(state.request, view)
+        if state.request.chat_type in {"group", "supergroup"}:
+            self._note_presence(state)
         extra: dict[str, object] = {}
         if view.screen is not None:
             extra["screen"] = view.screen
@@ -1956,6 +1961,21 @@ class TurnService:
         return await self._polls.chat_has_open_menu(
             chat_id, thread_id
         ) or await self._polls.recently_requested_menu(chat_id, thread_id)
+
+    async def _tarot_follow_up_opens_gate(self, state: _TurnState) -> bool:
+        """Open the group gate for a bare deal verb after a recent spread."""
+        if self._tarot_spread is None:
+            return False
+        if state.request.chat_type not in {"group", "supergroup"}:
+            return False
+        if state.gate_reason == "other_member":
+            return False
+        ask = await self._tarot_spread.follow_up_ask(
+            state.text,
+            chat_id=state.request.chat_id,
+            thread_id=state.request.thread_id,
+        )
+        return ask is not None
 
     async def _maybe_poll_turn(self, state: _TurnState) -> TurnResult | None:
         """Draft a poll or button menu before the reply model can describe one."""
