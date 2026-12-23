@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -44,6 +45,24 @@ DIRECTED_ASK_KEYWORDS = (
 
 # Kept for tests / callers that still import the old name.
 TRIGGER_KEYWORDS = DIRECTED_ASK_KEYWORDS
+
+
+def _whole_phrase_pattern(phrases: tuple[str, ...]) -> re.Pattern[str]:
+    """Match any phrase as a whole word or whole phrase."""
+    parts = [
+        re.escape(phrase).replace(r"\ ", r"\s+")
+        for phrase in sorted(phrases, key=len, reverse=True)
+    ]
+    return re.compile(rf"(?<!\w)(?:{'|'.join(parts)})(?!\w)", re.IGNORECASE)
+
+
+_DIRECTED_ASK = _whole_phrase_pattern(DIRECTED_ASK_KEYWORDS)
+
+
+def looks_like_directed_keyword(text: str) -> bool:
+    """True when the line uses a directed-ask keyword as a whole word or phrase."""
+    return bool(_DIRECTED_ASK.search(text or ""))
+
 
 # Hints that a person is asking for moderation help. Used by tests and copy;
 # Support itself opens only from /report or /moderate.
@@ -289,10 +308,9 @@ def decide(
         return GateDecision(True, "follow_up")
 
     # Only clear directed asks (recommend / search / news…), not ambient topic nouns.
-    lower = text.lower()
-    has_trigger = any(keyword in lower for keyword in DIRECTED_ASK_KEYWORDS)
+    # Whole words only, so newspaper / research / pollen stay quiet.
     cooling = clock.within(request.chat_id, now=now) if clock is not None else False
-    if has_trigger and not cooling:
+    if looks_like_directed_keyword(text) and not cooling:
         return GateDecision(True, "keyword")
 
     # A rare Ukrainian grammar hint for a line spoken to the room.
