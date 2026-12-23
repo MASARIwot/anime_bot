@@ -8,6 +8,13 @@ START_PRIVATE = (
 START_GROUP = "Hi. I'm Yuko. Send /help if you want the command list."
 HELP_PRIVATE = (
     "<b>What I can do</b>\n\n"
+    "Just tell me:\n"
+    "“genshin menu”\n"
+    "“deal tarot”\n"
+    "“Steam news”\n"
+    "“make a poll”\n"
+    "“recommend an anime for tonight”\n\n"
+    "Commands:\n"
     "Write to me in this chat and I will answer.\n"
     "/menu — café menu.\n"
     "/news — what is airing now. Steam news: ask “Steam news” or “what’s new in games”.\n"
@@ -28,6 +35,13 @@ HELP_PRIVATE = (
 )
 HELP_GROUP = (
     "<b>Group commands</b>\n\n"
+    "Just tell me:\n"
+    "“genshin menu”\n"
+    "“deal tarot”\n"
+    "“Steam news”\n"
+    "“make a poll”\n"
+    "“recommend an anime for tonight”\n\n"
+    "Commands:\n"
     "/help, /menu, /news, /search, /report, /moderate, /privacy, /idea, /docs, /capabilities, /taro\n\n"
     "Personal commands, including /settings and /memory, are available in the direct chat.\n"
     "Mention me, reply to my message, or say my name, and I will answer.\n"

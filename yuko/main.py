@@ -108,7 +108,11 @@ async def run() -> None:
         bot.session.middleware(DepartureMiddleware(runtime.ops_service))
         dispatcher = build_dispatcher(runtime)
         dispatcher["bot_identity"] = identity
-        await register_command_scopes(bot)
+        await register_command_scopes(
+            bot,
+            admin_ids=config.admin_ids,
+            maintenance_chat_id=config.maintenance_chat_id,
+        )
         logger.info("Yuko rewrite is online as @%s", identity.username)
         runtime.metrics_recorder.start()
         scheduler_task = asyncio.create_task(runtime.scheduler.run())

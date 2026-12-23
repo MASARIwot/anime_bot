@@ -1,6 +1,9 @@
-"""Command menus for private chats, groups, and group administrators."""
+"""Command menus for private chats, groups, and staff admins."""
 
 from __future__ import annotations
+
+import logging
+from collections.abc import Sequence
 
 from aiogram import Bot
 from aiogram.types import (
@@ -8,8 +11,12 @@ from aiogram.types import (
     BotCommandScopeAllChatAdministrators,
     BotCommandScopeAllGroupChats,
     BotCommandScopeAllPrivateChats,
+    BotCommandScopeChat,
+    BotCommandScopeChatMember,
     MenuButtonCommands,
 )
+
+logger = logging.getLogger(__name__)
 
 _PRIVATE = {
     "uk": (
@@ -29,10 +36,6 @@ _PRIVATE = {
         ("taro", "Розклад таро"),
         ("dontreadme", "Не читати мої повідомлення"),
         ("readmeplease", "Знову читати мої повідомлення"),
-        ("menu_add", "Додати позицію меню"),
-        ("menu_remove", "Прибрати позицію меню"),
-        ("menu_price", "Змінити ціну"),
-        ("menu_show_admin", "Показати меню для адміна"),
     ),
     "en": (
         ("start", "Start"),
@@ -51,10 +54,6 @@ _PRIVATE = {
         ("taro", "Tarot spread"),
         ("dontreadme", "Stop reading my messages"),
         ("readmeplease", "Read my messages again"),
-        ("menu_add", "Add a menu item"),
-        ("menu_remove", "Remove a menu item"),
-        ("menu_price", "Change a price"),
-        ("menu_show_admin", "Show the admin menu"),
     ),
 }
 
@@ -99,21 +98,24 @@ _GROUP = {
     ),
 }
 
-_ADMIN_EXTRA = {
+_STAFF_MENU = {
     "uk": (
         ("menu_add", "Додати позицію меню"),
         ("menu_remove", "Прибрати позицію меню"),
         ("menu_price", "Змінити ціну"),
         ("menu_show_admin", "Показати меню для адміна"),
-        ("stats", "Статистика (maintenance)"),
     ),
     "en": (
         ("menu_add", "Add a menu item"),
         ("menu_remove", "Remove a menu item"),
         ("menu_price", "Change a price"),
         ("menu_show_admin", "Show the admin menu"),
-        ("stats", "Stats (maintenance)"),
     ),
+}
+
+_STAFF_STATS = {
+    "uk": (("stats", "Статистика (maintenance)"),),
+    "en": (("stats", "Stats (maintenance)"),),
 }
 
 
@@ -128,32 +130,68 @@ def group_commands(language: str) -> list[BotCommand]:
     ]
 
 
-def admin_commands(language: str) -> list[BotCommand]:
-    commands = group_commands(language)
-    commands.extend(BotCommand(command=name, description=label) for name, label in _ADMIN_EXTRA[language])
+def staff_private_commands(language: str) -> list[BotCommand]:
+    commands = private_commands(language)
+    commands.extend(BotCommand(command=name, description=label) for name, label in _STAFF_MENU[language])
     return commands
 
 
-async def register_command_scopes(bot: Bot) -> None:
+def maintenance_admin_commands(language: str) -> list[BotCommand]:
+    commands = group_commands(language)
+    commands.extend(BotCommand(command=name, description=label) for name, label in _STAFF_MENU[language])
+    commands.extend(BotCommand(command=name, description=label) for name, label in _STAFF_STATS[language])
+    return commands
+
+
+def admin_commands(language: str) -> list[BotCommand]:
+    """Staff commands shown to an ADMIN_IDS member in Maintenance."""
+    return maintenance_admin_commands(language)
+
+
+async def _set_commands(bot: Bot, commands: list[BotCommand], scope, language_code: str | None) -> None:
+    await bot.set_my_commands(commands, scope=scope, language_code=language_code)
+
+
+async def _set_staff_commands(bot: Bot, commands: list[BotCommand], scope, language_code: str | None) -> None:
+    try:
+        await bot.set_my_commands(commands, scope=scope, language_code=language_code)
+    except Exception:
+        logger.info(
+            "Staff command menu was not set for %s",
+            type(scope).__name__,
+            extra={"chat_id": getattr(scope, "chat_id", None), "user_id": getattr(scope, "user_id", None)},
+        )
+
+
+async def register_command_scopes(
+    bot: Bot,
+    *,
+    admin_ids: Sequence[int],
+    maintenance_chat_id: int,
+) -> None:
     for language in ("uk", "en"):
-        await bot.set_my_commands(
-            private_commands(language),
-            scope=BotCommandScopeAllPrivateChats(),
-            language_code=language,
-        )
-        await bot.set_my_commands(
+        await _set_commands(bot, private_commands(language), BotCommandScopeAllPrivateChats(), language)
+        await _set_commands(bot, group_commands(language), BotCommandScopeAllGroupChats(), language)
+        # Overwrite the old all-administrators staff list with the public group menu.
+        await _set_commands(
+            bot,
             group_commands(language),
-            scope=BotCommandScopeAllGroupChats(),
-            language_code=language,
+            BotCommandScopeAllChatAdministrators(),
+            language,
         )
-        await bot.set_my_commands(
-            admin_commands(language),
-            scope=BotCommandScopeAllChatAdministrators(),
-            language_code=language,
-        )
-    await bot.set_my_commands(private_commands("uk"), scope=BotCommandScopeAllPrivateChats())
-    await bot.set_my_commands(group_commands("uk"), scope=BotCommandScopeAllGroupChats())
-    await bot.set_my_commands(admin_commands("uk"), scope=BotCommandScopeAllChatAdministrators())
+    await _set_commands(bot, private_commands("uk"), BotCommandScopeAllPrivateChats(), None)
+    await _set_commands(bot, group_commands("uk"), BotCommandScopeAllGroupChats(), None)
+    await _set_commands(bot, group_commands("uk"), BotCommandScopeAllChatAdministrators(), None)
+
+    for admin_id in admin_ids:
+        dm_scope = BotCommandScopeChat(chat_id=admin_id)
+        member_scope = BotCommandScopeChatMember(chat_id=maintenance_chat_id, user_id=admin_id)
+        for language in ("uk", "en"):
+            await _set_staff_commands(bot, staff_private_commands(language), dm_scope, language)
+            await _set_staff_commands(bot, maintenance_admin_commands(language), member_scope, language)
+        await _set_staff_commands(bot, staff_private_commands("uk"), dm_scope, None)
+        await _set_staff_commands(bot, maintenance_admin_commands("uk"), member_scope, None)
+
     try:
         await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
     except Exception:
