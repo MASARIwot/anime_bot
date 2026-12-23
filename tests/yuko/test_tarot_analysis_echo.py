@@ -154,7 +154,7 @@ def test_english_analysis_drops_the_repeated_contrast_and_step() -> None:
     )
     reply = (
         f"{cards} Together, order and change pull in different directions. "
-        "Next step: not keep everything close."
+        "Next step: stop keeping everything close."
     )
     assert TarotAnalysisGuard(FULL_DECK).clean(reply, reading) == cards
 
