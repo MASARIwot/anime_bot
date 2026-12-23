@@ -81,7 +81,7 @@ flowchart TB
 
 **Boundary rule:** handlers depend on services; services depend on repository protocols, agent facades, and clients. Layers below handlers should not import aiogram types.
 
-**Forum topics:** presenters pass `message_thread_id` only to `bot.send_*` calls. aiogram's `Message` shortcuts (`reply`, `answer`, `reply_photo`, `answer_photo`) already set it for a topic message, so passing it again raises `TypeError`. This covers `callback_delivery.deliver_media`, which takes no thread id (`tests/yuko/test_topic_replies.py`).
+**Forum topics:** presenters pass `message_thread_id` only to `bot.send_*` calls. aiogram's `Message` shortcuts (`reply`, `answer`, `reply_photo`, `answer_photo`) already set it for a topic message, so passing it again raises `TypeError` (`tests/yuko/test_topic_replies.py`).
 
 ## Reply gate and turn admission
 
