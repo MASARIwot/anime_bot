@@ -80,7 +80,7 @@ Copy `.env.example` → `.env`. **Chat titles/names are free-form and ignored fo
 |---|---|
 | `FEEDBACK_CHAT_ID` | `/idea` destination; defaults to `MAINTENANCE_CHAT_ID` |
 | `CHAT_MODEL` / `CLASSIFY_MODEL` / `TRANSLATE_MODEL` / `EMBEDDING_MODEL` | Model overrides (defaults: `gpt-6-luna` chat, classify, and translate; `text-embedding-3-small` embeddings). Chat, classify, and translate use reasoning effort `none`. |
-| `MODEL_TIMEOUT_SECONDS` / `MODEL_MAX_RETRIES` / `AGENT_DEADLINE_SECONDS` | OpenAI per-request timeout (default `25`), retry cap (default `1`, max `3`), and whole-agent-run deadline (default `45`, must be ≥ the timeout). A missed deadline sends the fallback reply instead of holding the chat. |
+| `MODEL_TIMEOUT_SECONDS` / `MODEL_MAX_RETRIES` / `AGENT_DEADLINE_SECONDS` | OpenAI per-request timeout (default `25`), retry cap (default `1`, max `3`), and whole-agent-run deadline (default `45`, must be ≥ the timeout). A missed deadline sends the fallback reply with an owner-bound «Ще раз» button instead of holding the chat. |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | Compose Postgres credentials (default `yuko`); keep in sync if changed |
 | `STICKER_CATALOG_OVERRIDE` | Optional path to a sticker catalog JSON (file_ids are bot-scoped; refresh via `python -m yuko.tools.resolve_stickers --token …` or `--dump`) |
 | `IMPORT_ORIGIN_CHAT_ID` / `IMPORT_SOURCE_PATH` | One-shot SQLite→Postgres importer |

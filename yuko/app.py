@@ -341,6 +341,7 @@ async def build_runtime(
         polls=poll_service,
         tarot_spread=tarot_spread,
         tarot_analysis=tarot_analysis,
+        turns=turns,
     )
     summary_service = SummaryService(
         messages_repo,

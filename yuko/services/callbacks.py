@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from yuko.domain.tarot import TAROT_ANALYSIS_VERB, TAROT_SPREAD_KIND
+from yuko.domain.turn import REPLY_RETRY_KIND, REPLY_RETRY_VERB, turn_request_from_payload
 from yuko.domain.view import CallbackOutcome
 from yuko.i18n import catalog
 from yuko.repositories.pending_actions import PendingActionRepository
@@ -60,6 +61,7 @@ class CallbackService:
         polls: object | None = None,
         tarot_spread: object | None = None,
         tarot_analysis: TarotAnalysisService | None = None,
+        turns: object | None = None,
     ) -> None:
         self._pending = pending
         self._memory = memory
@@ -74,6 +76,7 @@ class CallbackService:
         self._polls = polls
         self._tarot_spread = tarot_spread
         self._tarot_analysis = tarot_analysis
+        self._turns = turns
 
     async def begin_catalog_callback(
         self,
@@ -146,6 +149,7 @@ class CallbackService:
         chat_id: int | None = None,
         thread_id: int = 0,
         message_id: int | None = None,
+        reload_media=None,
     ) -> CallbackOutcome:
         parsed = parse_callback(data)
         if parsed is None:
@@ -176,6 +180,7 @@ class CallbackService:
                     "task_pause",
                     "task_resume",
                     "task_cancel",
+                    REPLY_RETRY_KIND,
                 },
             )
         strings = catalog(language)
@@ -228,6 +233,8 @@ class CallbackService:
                 chat_id=chat_id if chat_id is not None else consumed.chat_id,
                 thread_id=thread_id,
             )
+        if consumed.kind == REPLY_RETRY_KIND and verb == REPLY_RETRY_VERB:
+            return await self._rerun_failed_turn(payload, language, reload_media=reload_media)
         if consumed.kind == "confirm_fact" and verb == "save":
             screen = await self._memory.save_confirmation(payload, actor_id, language)
             return CallbackOutcome(edit=screen, changed=True, toast=strings.MEMORY_SAVE)
@@ -249,6 +256,24 @@ class CallbackService:
         if consumed.kind == "settings_action":
             return await self._settings(payload, actor_id, language, verb)
         return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
+
+    async def _rerun_failed_turn(
+        self, payload: dict, language: str, *, reload_media=None
+    ) -> CallbackOutcome:
+        strings = catalog(language)
+        if self._turns is None:
+            return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
+        raw = payload.get("request")
+        if not isinstance(raw, dict):
+            return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
+        try:
+            request = turn_request_from_payload(raw)
+        except (KeyError, TypeError, ValueError):
+            return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
+        if reload_media is not None:
+            request = await reload_media(request)
+        result = await self._turns.handle(request)
+        return CallbackOutcome(turn=result)
 
     async def _public(
         self,
