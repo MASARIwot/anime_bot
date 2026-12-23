@@ -76,7 +76,7 @@ flowchart TB
 |---|---|---|---|
 | **Presentation** | `yuko/telegram/` | aiogram handlers, middleware, presenters, send/delivery | Business rules, SQL, model prompts |
 | **Application** | `yuko/services/` | Turn pipeline, commands, callbacks, browse, metrics, `/docs` publish, scheduler | Import aiogram types; raw SQL |
-| **Domain** | `yuko/domain/` | Plain dataclasses/enums (`turn`, `catalog_browse`, `metrics`, `view`, `addressing`, …) | I/O of any kind |
+| **Domain** | `yuko/domain/` | Plain dataclasses/enums (`turn`, `catalog_browse`, `metrics`, `view`, `addressing`, `text_limits`, …) | I/O of any kind |
 | **Adapters** | `repositories/`, `agents/`, `integrations/` | Postgres, PydanticAI, external HTTP/media (incl. Telegraph and Mermaid PNG hosts) | Call each other sideways into handlers |
 
 **Boundary rule:** handlers depend on services; services depend on repository protocols, agent facades, and clients. Layers below handlers should not import aiogram types.
