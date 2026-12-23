@@ -6,6 +6,7 @@ import math
 from dataclasses import dataclass, field
 
 from yuko.domain.memory import Fact, Message, Summary
+from yuko.domain.replied import RepliedBotMessage
 from yuko.domain.turn import TurnRequest
 from yuko.repositories.facts import FactRepository
 from yuko.repositories.messages import MessageRepository
@@ -58,7 +59,7 @@ class RecallService:
         request: TurnRequest,
         *,
         query_embedding: list[float] | None = None,
-        bot_snippet: str | None = None,
+        replied: RepliedBotMessage | None = None,
     ) -> RecalledContext:
         thread_rows = await self._messages.recent_in_thread(request.chat_id, request.thread_id, THREAD_LIMIT)
         visible: list[Message] = []
@@ -117,8 +118,8 @@ class RecallService:
             memories = [content for score, content in scored[:MEMORY_LIMIT] if score > 0]
 
         reply_parts: list[str] = []
-        if bot_snippet:
-            reply_parts.append(f"[User replied to your message: '{bot_snippet}']")
+        if replied is not None and replied.snippet:
+            reply_parts.append(replied.cue())
         elif request.reply_text:
             reply_parts.append(f"[User replied to message: '{request.reply_text[:500]}']")
         reply_context = "\n".join(reply_parts)

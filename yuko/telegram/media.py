@@ -35,11 +35,17 @@ class MessageMedia:
     def __init__(self, bot: FileDownloader, message: Message) -> None:
         self._bot = bot
         self._target = _target(message)
+        self._own = self._target is message
         self._loaded: PreparedMedia | None = None
 
     @property
     def present(self) -> bool:
         return self._target is not None
+
+    @property
+    def own(self) -> bool:
+        """True when the media is on this message, not on the message it replies to."""
+        return self._own
 
     async def load(self) -> PreparedMedia:
         if self._loaded is None:

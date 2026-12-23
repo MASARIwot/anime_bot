@@ -22,6 +22,7 @@ from yuko.domain.catalog_browse import (
 from yuko.domain.tarot import looks_like_tarot_spread, parse_tarot_spread_ask
 from yuko.domain.gap import GapKind
 from yuko.domain.news_claim import NewsClaimPolicy
+from yuko.domain.replied import RepliedBotMessage
 from yuko.domain.reply_length import ReplyLength, ReplyLengthPolicy
 from yuko.domain.reply_style import omit_repeated_trailing_emoji
 from yuko.domain.steam import SteamNewsAsk, SteamNewsFeed
@@ -259,7 +260,7 @@ class _TurnState:
     gate_reason: str = ""
     name_ping: bool = False
     reply_context: str = ""
-    bot_snippet: str | None = None
+    replied: RepliedBotMessage | None = None
     recalled_block: str = ""
     vibe: str = "chill"
     intent: str = "none"
@@ -831,18 +832,14 @@ class TurnService:
     async def gate(self, state: _TurnState) -> TurnResult | None:
         state.steps.append("gate")
         request = state.request
-        snippet = None
-        replied_known = False
         if request.reply_to_message_id is not None:
             stored = await self._messages.get_bot_message(request.chat_id, request.reply_to_message_id)
             if stored is not None:
-                snippet = stored.snippet
-                replied_known = True
-                state.bot_snippet = snippet
+                state.replied = RepliedBotMessage.from_stored(stored)
         decision = decide(
             request,
-            bot_snippet=snippet,
-            replied_to_bot_message=replied_known,
+            replied=state.replied,
+            replied_to_bot_message=state.replied is not None,
             clock=self._clock,
             presence=self._presence,
         )
@@ -861,11 +858,14 @@ class TurnService:
 
         Runs after the gate (or an open pending prompt), never before, so
         ignored lines and opted-out people get no «друкує…» and no download.
+        A reply to a message stored whole (a dealt spread) reads that text, not
+        the one card photo on screen, so the replied media stays out.
         """
         if state.admitted:
             return
         state.admitted = True
-        state.request = await state.admission.open(state.request)
+        reply_media = state.replied is None or state.replied.reads_replied_media
+        state.request = await state.admission.open(state.request, reply_media=reply_media)
         state.text = normalize_ingest(state.request) or state.text
 
     async def cafe_flirt(self, state: _TurnState) -> TurnResult | None:
@@ -980,7 +980,7 @@ class TurnService:
         loaded = await self._recall.load(
             state.request,
             query_embedding=query_embedding,
-            bot_snippet=state.bot_snippet,
+            replied=state.replied,
         )
         state.recalled_block = loaded.prompt_block
         if loaded.reply_context and not state.reply_context:
@@ -1243,9 +1243,7 @@ class TurnService:
     async def respond(self, state: _TurnState) -> None:
         state.steps.append("respond")
         previous_reply = await self._last_assistant_text(state)
-        reply_length = _REPLY_LENGTH.classify(
-            state.text, chat_type=state.request.chat_type
-        )
+        reply_length = self._reply_length(state)
         system = await self._persona.build(
             chat_type=state.request.chat_type,
             language=state.language,
@@ -1305,8 +1303,8 @@ class TurnService:
         )
         last_assistant = next((row for row in recent if row.role == "assistant"), None)
         last_text = (last_assistant.content or "").strip() if last_assistant else ""
-        if not last_text:
-            last_text = (state.bot_snippet or "").strip()
+        if not last_text and state.replied is not None:
+            last_text = state.replied.snippet.strip()
         return last_text
 
     async def _soften_group_trailing_emoji(self, state: _TurnState) -> None:
@@ -1361,14 +1359,19 @@ class TurnService:
         state.steps.append("news_claim")
         state.draft = replace(draft, text=fitted)
 
+    def _reply_length(self, state: _TurnState) -> ReplyLength:
+        return _REPLY_LENGTH.classify(
+            state.text,
+            chat_type=state.request.chat_type,
+            about_whole_message=state.replied is not None and state.replied.whole,
+        )
+
     def _fit_reply_length(self, state: _TurnState) -> None:
         """Short questions and ordinary group chat stay short even if the model lectures."""
         draft = state.draft
         if draft is None or not (draft.text or "").strip():
             return
-        length = _REPLY_LENGTH.classify(
-            state.text, chat_type=state.request.chat_type
-        )
+        length = self._reply_length(state)
         fitted = _REPLY_LENGTH.fit(draft.text, ask=state.text, length=length)
         if fitted == draft.text:
             return
@@ -1502,9 +1505,10 @@ class TurnService:
         reply_context: str = "",
     ) -> None:
         """Keep what a reply to this message should see: the full context, or the first lines."""
+        full_text = bool(reply_context.strip())
         stored = (
             reply_context[:REPLY_CONTEXT_MAX_CHARS]
-            if reply_context.strip()
+            if full_text
             else snippet[:REPLY_SNIPPET_MAX_CHARS]
         )
         await self._messages.add_bot_message(
@@ -1512,6 +1516,7 @@ class TurnService:
             message_id=message_id,
             user_id=user_id,
             snippet=stored,
+            full_text=full_text,
         )
 
     async def _embed_one(self, text: str) -> list[float] | None:

@@ -42,6 +42,8 @@ class BotMessage:
     user_id: int
     snippet: str
     created_at: datetime
+    # The snippet is the whole message (a dealt spread), not its first characters.
+    full_text: bool = False
 
 
 @dataclass(frozen=True, slots=True)

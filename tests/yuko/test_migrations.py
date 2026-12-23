@@ -3,9 +3,10 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from alembic import command
 from sqlalchemy import text
 
-from yuko.db.migrate import downgrade_base, prepare_schema, upgrade_head
+from yuko.db.migrate import alembic_config, downgrade_base, prepare_schema, upgrade_head
 from yuko.db.pool import create_engine, dispose_engine
 from yuko.settings import ConfigLoader
 
@@ -56,7 +57,7 @@ async def test_migrations_create_schema_and_are_idempotent(settings: ConfigLoade
             names = {row[0] for row in rows}
             assert EXPECTED_TABLES <= names
             version = await connection.scalar(text("SELECT version_num FROM alembic_version"))
-            assert version == "0006_open_chat_summaries"
+            assert version == "0007_bot_message_full_text"
             indexes = (
                 await connection.execute(
                     text("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'")
@@ -75,5 +76,43 @@ async def test_migrations_create_schema_and_are_idempotent(settings: ConfigLoade
             )
             assert sample == "блять"
     finally:
+        await prepare_schema(engine, settings.database_url)
+        await dispose_engine(engine)
+
+
+@pytest.mark.asyncio
+async def test_full_text_backfill_marks_only_stored_spreads(settings: ConfigLoader) -> None:
+    """Spreads sent before 0007 keep their whole-spread replies after deploy."""
+    config = alembic_config(settings.database_url)
+    spread = "Розклад таро «що буде»:\n" + "Минуле — Туз Кубків: тепло.\n" * 10
+    rows = {
+        1: spread,
+        2: "Розклад таро — це " + "x" * 182,
+        3: "Tarot spread “what next”:\n" + "Past — Ace of Cups: warmth.\n" * 10,
+        4: "<b>Минуле — Туз Кубків</b> " + "y" * 300,
+    }
+    engine = create_engine(settings)
+    try:
+        await asyncio.to_thread(downgrade_base, settings.database_url)
+        await asyncio.to_thread(command.upgrade, config, "0006_open_chat_summaries")
+        async with engine.begin() as connection:
+            for message_id, snippet in rows.items():
+                await connection.execute(
+                    text(
+                        "INSERT INTO bot_messages (chat_id, message_id, user_id, snippet) "
+                        "VALUES (1, :message_id, 7, :snippet)"
+                    ),
+                    {"message_id": message_id, "snippet": snippet},
+                )
+        await asyncio.to_thread(upgrade_head, settings.database_url)
+        async with engine.connect() as connection:
+            marked = (
+                await connection.execute(
+                    text("SELECT message_id FROM bot_messages WHERE full_text ORDER BY message_id")
+                )
+            ).scalars().all()
+        assert marked == [1, 3]
+    finally:
+        await asyncio.to_thread(downgrade_base, settings.database_url)
         await prepare_schema(engine, settings.database_url)
         await dispose_engine(engine)

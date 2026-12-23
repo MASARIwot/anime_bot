@@ -42,6 +42,7 @@ from yuko.domain.tarot import (
     is_collective_question,
     tarot_question,
 )
+from yuko.domain.replied import RepliedBotMessage
 from yuko.domain.turn import ReplyDraft
 from yuko.i18n import en, uk
 from yuko.repositories.facts import PostgresFactRepository
@@ -327,7 +328,9 @@ async def test_reply_to_a_spread_sees_every_card_side_and_question_after_flips(
         reply_to_user_id=106101106,
         bot_id=106101106,
     )
-    decision = decide(follow_up, bot_snippet=stored.snippet, replied_to_bot_message=True)
+    decision = decide(
+        follow_up, replied=RepliedBotMessage.from_stored(stored), replied_to_bot_message=True
+    )
     assert decision.should_reply
     for title in titles:
         assert title in decision.reply_context

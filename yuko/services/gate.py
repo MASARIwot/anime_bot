@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from yuko.domain.addressee import ADDRESSEE, AddressSignal
 from yuko.domain.addressing import YUKO
 from yuko.domain.catalog_browse import looks_like_catalog_browse
+from yuko.domain.replied import RepliedBotMessage
 from yuko.domain.tarot import looks_like_tarot_spread
 from yuko.domain.turn import TurnRequest
 from yuko.services.cafe_aside import looks_like_obvious_grammar
@@ -211,7 +212,7 @@ def is_moderation_tag_request(request: TurnRequest) -> bool:
 def decide(
     request: TurnRequest,
     *,
-    bot_snippet: str | None = None,
+    replied: RepliedBotMessage | None = None,
     replied_to_bot_message: bool = False,
     clock: ReplyClock | None = None,
     presence: ConversationPresence | None = None,
@@ -235,7 +236,7 @@ def decide(
         and (
             (request.bot_id and request.reply_to_user_id == request.bot_id)
             or replied_to_bot_message
-            or bot_snippet
+            or replied is not None
         )
     )
     presence_open = (
@@ -246,9 +247,8 @@ def decide(
     verdict = ADDRESSEE.resolve(request, replied_to_bot=replied_to_bot, presence_open=presence_open)
 
     if verdict.signal is AddressSignal.REPLY:
-        snippet = bot_snippet or ""
-        context = f"[User replied to your message: '{snippet}']" if snippet else "[User replied to your message]"
-        return GateDecision(True, "reply", context)
+        cue = (replied or RepliedBotMessage(snippet="")).cue()
+        return GateDecision(True, "reply", cue)
 
     if verdict.signal is AddressSignal.MENTION:
         return GateDecision(True, "mention")
