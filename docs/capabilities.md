@@ -135,7 +135,7 @@ Public auto-moderation stays rare: spam, abuse, and bots.
 
 - Hard blocklist hit → one short café nudge, 30-minute cooldown per user.
 - `/report` (reply) → Support case: dismiss, warn, add keyword, delete. Yuko says she got it only after the case reaches Support. If it does not, she says so and suggests trying again or messaging an admin.
-- `/moderate` (reply to a member) → Support **Block** / **No**, plus **Delete** when rights allow.
+- `/moderate` (reply to a member) → Support **Block** / **No**, plus **Delete** when rights allow. Yuko says she sent it to Support only after the case reaches Support. If it does not, she says so and suggests trying again or messaging an admin.
 - Flood in a group → automatic Support alert with **Block** / **No**.
 - Ordinary café chat does not auto-forward to Support.
 - Membership and bot joins go to the alarm chat.

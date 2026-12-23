@@ -353,6 +353,7 @@ class ReportService:
         )
         return ReportCase(
             ack=strings.REVIEW_ACK,
+            undelivered_ack=strings.REVIEW_UNDELIVERED,
             report_id=report.id,
             staff_text=staff_text,
             screen=screen,

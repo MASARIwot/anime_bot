@@ -1,4 +1,4 @@
-"""/report acknowledges the reporter only after staff actually hold the case."""
+"""/report and /moderate acknowledge only after staff actually hold the case."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from yuko.domain.view import Screen
 from yuko.i18n import en, uk
 from yuko.services.reports import ReportCase
 from yuko.telegram.context import BotIdentity
-from yuko.telegram.handlers.commands import cmd_report
+from yuko.telegram.handlers.commands import cmd_moderate, cmd_report
 from yuko.telegram.handlers.staff import post_staff_case
 
 GROUP_ID = -100
@@ -106,6 +106,9 @@ class _Reports:
     async def open_case(self, **_kwargs) -> ReportCase:
         return self._case
 
+    async def open_mention_review_case(self, **_kwargs) -> ReportCase:
+        return self._case
+
     async def remember_posted(self, **kwargs) -> None:
         self.posted.append(kwargs)
 
@@ -126,6 +129,31 @@ async def _run_report(*, bot: _Bot, reports: _Reports, message: _Message) -> Non
         BotIdentity(id=99, username="mvsyukobot"),
         bot,  # type: ignore[arg-type]
         reports,  # type: ignore[arg-type]
+    )
+
+
+async def _run_moderate(*, bot: _Bot, reports: _Reports, message: _Message) -> None:
+    await cmd_moderate(
+        message,  # type: ignore[arg-type]
+        SimpleNamespace(args=""),  # type: ignore[arg-type]
+        _Commands(),  # type: ignore[arg-type]
+        BotIdentity(id=99, username="mvsyukobot"),
+        bot,  # type: ignore[arg-type]
+        reports,  # type: ignore[arg-type]
+    )
+
+
+def _review_case(*, moderation_chat_id: int | None = MODERATION_ID) -> ReportCase:
+    return ReportCase(
+        ack=uk.REVIEW_ACK,
+        undelivered_ack=uk.REVIEW_UNDELIVERED,
+        report_id=13,
+        staff_text="<b>Перевірка модерації</b>",
+        screen=Screen(text="<b>Перевірка модерації</b>", html=True),
+        moderation_chat_id=moderation_chat_id,
+        reported_user_id=8,
+        forward=True,
+        forward_message_id=REPORTED_MESSAGE_ID,
     )
 
 
@@ -226,3 +254,66 @@ def test_undelivered_copy_is_honest_in_both_languages() -> None:
     assert "модератор" in uk.REPORT_UNDELIVERED
     assert en.REPORT_UNDELIVERED != en.REPORT_ACK
     assert "moderators" in en.REPORT_UNDELIVERED
+
+
+@pytest.mark.asyncio
+async def test_moderate_acks_only_after_staff_post_lands() -> None:
+    events: list[tuple] = []
+    reports = _Reports(events, _review_case())
+    await _run_moderate(bot=_Bot(events), reports=reports, message=_Message(events))
+
+    assert [event[0] for event in events] == ["staff_post", "forward", "reply"]
+    assert _replies(events) == [uk.REVIEW_ACK]
+    assert reports.posted == [{"report_id": 13, "chat_id": MODERATION_ID, "message_id": 900, "user_id": 8}]
+
+
+@pytest.mark.asyncio
+async def test_moderate_failed_staff_post_is_logged_and_gets_honest_reply(caplog) -> None:
+    events: list[tuple] = []
+    reports = _Reports(events, _review_case())
+    with caplog.at_level(logging.WARNING, logger="yuko.telegram.handlers.staff"):
+        await _run_moderate(bot=_Bot(events, send_fails=True), reports=reports, message=_Message(events))
+
+    assert _replies(events) == [uk.REVIEW_UNDELIVERED]
+    assert uk.REVIEW_ACK not in _replies(events)
+    assert reports.posted == []
+    failures = [r for r in caplog.records if "did not reach" in r.getMessage()]
+    assert len(failures) == 1
+    assert "13" in failures[0].getMessage()
+
+
+@pytest.mark.asyncio
+async def test_moderate_failed_forward_after_staff_post_still_acks() -> None:
+    events: list[tuple] = []
+    reports = _Reports(events, _review_case())
+    await _run_moderate(bot=_Bot(events, forward_fails=True), reports=reports, message=_Message(events))
+
+    assert [event[0] for event in events] == ["staff_post", "reply"]
+    assert _replies(events) == [uk.REVIEW_ACK]
+
+
+@pytest.mark.asyncio
+async def test_moderate_without_moderation_chat_never_claims_support() -> None:
+    events: list[tuple] = []
+    reports = _Reports(events, _review_case(moderation_chat_id=None))
+    await _run_moderate(bot=_Bot(events), reports=reports, message=_Message(events))
+
+    assert events == [("reply", uk.REVIEW_UNDELIVERED)]
+
+
+@pytest.mark.asyncio
+async def test_moderate_without_reply_only_prompts() -> None:
+    events: list[tuple] = []
+    reports = _Reports(events, _review_case())
+    await _run_moderate(bot=_Bot(events), reports=reports, message=_Message(events, replied=False))
+
+    assert events == [("reply", uk.MODERATE_NEED_REPLY)]
+
+
+def test_review_undelivered_copy_is_honest_in_both_languages() -> None:
+    assert uk.REVIEW_UNDELIVERED != uk.REVIEW_ACK
+    assert "Support" in uk.REVIEW_UNDELIVERED
+    assert "/moderate" in uk.REVIEW_UNDELIVERED
+    assert en.REVIEW_UNDELIVERED != en.REVIEW_ACK
+    assert "Support" in en.REVIEW_UNDELIVERED
+    assert "/moderate" in en.REVIEW_UNDELIVERED
