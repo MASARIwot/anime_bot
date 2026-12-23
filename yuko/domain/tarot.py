@@ -422,7 +422,36 @@ def _tarot_deal_span(text: str, tokens: Sequence[_Token]) -> _DealSpan | None:
 
 def _is_daily_ask(cleaned: str) -> bool:
     match = _DAILY_CARD.search(cleaned)
-    return match is not None and not _TAROT_LORE.search(cleaned[: match.start()])
+    if match is None or _TAROT_LORE.search(cleaned[: match.start()]):
+        return False
+    tokens = _tokens(cleaned)
+    first = next(index for index, token in enumerate(tokens) if token.start == match.start())
+    last = max(index for index, token in enumerate(tokens) if token.end <= match.end())
+    return not _daily_card_negated(tokens, first, last)
+
+
+def _daily_card_negated(tokens: Sequence[_Token], first: int, last: int) -> bool:
+    """«не тягни карту дня», «не треба мені карту дня», «карту дня не тягни».
+
+    The verb before the phrase may be any form («витягуй», «тягнути»), so the
+    negation may sit before the phrase or one word before it.
+    """
+    head = _skip_fillers_left(tokens, first)
+    verb = head - 1
+    if _is_negated(tokens, head) or (verb >= 0 and tokens[verb].is_word and _is_negated(tokens, verb)):
+        return True
+    return last + 1 < len(tokens) and tokens[last + 1].lower in _NEGATIONS
+
+
+def _skip_fillers_left(tokens: Sequence[_Token], index: int) -> int:
+    for _ in range(_MAX_DEAL_FILLERS):
+        before = index - 1
+        if before < 0 or not tokens[before].is_word:
+            break
+        if not _DEAL_FILLER.fullmatch(tokens[before].lower):
+            break
+        index = before
+    return index
 
 
 def parse_tarot_spread_ask(text: str) -> TarotSpreadAsk | None:
