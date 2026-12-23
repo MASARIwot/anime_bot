@@ -344,12 +344,14 @@ class TarotReader:
         answer = "" if question is None else plain_text(
             self.answer(dealt, question, language=language)
         )
+        cue = SPREAD_CUES.get(dealt[-1].key) if dealt else None
         return TarotAnalysisInput(
             language="en" if english else "uk",
             cards=tuple(cards),
             question=question,
             together=together,
             answer=answer,
+            step="" if cue is None else self._step(dealt[-1], cue, english=english),
         )
 
     def _arcana(self, card: TarotCard, *, english: bool) -> str:

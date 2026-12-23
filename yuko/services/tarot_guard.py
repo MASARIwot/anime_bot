@@ -51,13 +51,23 @@ class TarotCardMentions:
         body = _normalized(text)
         return tuple(key for key in keys if not self._named(body, key, language=language))
 
-    def names_other_card(self, text: str, keys: Sequence[str]) -> bool:
-        """True when the text names a card that was not dealt."""
+    def named(self, text: str, keys: Sequence[str]) -> tuple[str, ...]:
+        """Dealt card keys the text names, in dealt order."""
+        body = _normalized(text)
+        return tuple(key for key in keys if self._named(body, key, language=None))
+
+    def masked(self, text: str, keys: Sequence[str]) -> str:
+        """The text with every dealt card title blanked out."""
         masked = _normalized(text)
-        dealt = set(keys)
-        for key in dealt:
+        for key in set(keys):
             for pattern in self._titles.get(key, {}).values():
                 masked = pattern.sub(" ", masked)
+        return masked
+
+    def names_other_card(self, text: str, keys: Sequence[str]) -> bool:
+        """True when the text names a card that was not dealt."""
+        masked = self.masked(text, keys)
+        dealt = set(keys)
         return any(
             pattern.search(masked)
             for key, patterns in self._titles.items()

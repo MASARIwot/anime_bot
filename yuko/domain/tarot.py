@@ -217,6 +217,8 @@ class TarotAnalysisInput:
     question: TarotQuestion | None
     together: str
     answer: str
+    # The outcome card's next step, shown in «Разом» or the answer line.
+    step: str = ""
 
 
 @dataclass(frozen=True, slots=True)
