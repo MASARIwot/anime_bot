@@ -77,22 +77,34 @@ class TarotSpreadView:
     repeat: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class _LastDeal:
+    at: datetime
+    ask_key: str
+
+
 class RecentGroupDeals:
-    """When each person last got a deal in each group, kept in process memory."""
+    """When each person last got a deal in each group, and for which ask, kept in process memory.
+
+    Inside ``window`` a second ask is a repeat, except a re-deal verb
+    («а тепер розкидай…») that is not the very same ask again.
+    """
 
     def __init__(self, window: timedelta = GROUP_REPEAT_WINDOW) -> None:
         self._window = window
-        self._last: dict[tuple[int, int], datetime] = {}
+        self._last: dict[tuple[int, int], _LastDeal] = {}
 
-    def is_repeat(self, chat_id: int, user_id: int, *, now: datetime) -> bool:
+    def is_repeat(self, chat_id: int, user_id: int, ask: TarotSpreadAsk, *, now: datetime) -> bool:
         last = self._last.get((chat_id, user_id))
-        return last is not None and now - last <= self._window
+        if last is None or now - last.at > self._window:
+            return False
+        return not ask.redeal or ask.repeat_key == last.ask_key
 
-    def note(self, chat_id: int, user_id: int, *, now: datetime) -> None:
+    def note(self, chat_id: int, user_id: int, ask: TarotSpreadAsk, *, now: datetime) -> None:
         self._last = {
-            key: stamp for key, stamp in self._last.items() if now - stamp <= self._window
+            key: last for key, last in self._last.items() if now - last.at <= self._window
         }
-        self._last[(chat_id, user_id)] = now
+        self._last[(chat_id, user_id)] = _LastDeal(at=now, ask_key=ask.repeat_key)
 
 
 class TarotSpreadService:
@@ -215,19 +227,20 @@ class TarotSpreadService:
         """Deal the spread and, for three cards, open a public pager session.
 
         A second ask from the same person in a group within
-        ``GROUP_REPEAT_WINDOW`` gets a short text line instead of another photo.
+        ``GROUP_REPEAT_WINDOW`` gets a short text line instead of another photo,
+        unless it is a new re-deal ask (``TarotSpreadAsk.redeal``).
         """
         parsed = ask or parse_tarot_spread_ask(request.text)
         if parsed is None:
             return None
         now = self._clock()
         in_group = request.chat_type in _GROUP_TYPES
-        if in_group and self._recent.is_repeat(request.chat_id, request.user_id, now=now):
+        if in_group and self._recent.is_repeat(request.chat_id, request.user_id, parsed, now=now):
             return self._repeat_view(language=language, daily=parsed.daily)
         dealt = self.deal_for_request(request, parsed)
         question = self.question_for(request)
         if in_group:
-            self._recent.note(request.chat_id, request.user_id, now=now)
+            self._recent.note(request.chat_id, request.user_id, parsed, now=now)
         action_id = None
         if (
             parsed.count > 1

@@ -177,6 +177,14 @@ class TarotSpreadAsk:
     daily: bool = False
     # The asker wants probabilities («по вірогідностям»); the cards give none.
     odds: bool = False
+    # An imperative re-deal verb («розкидай», «розкинь», "deal again"): a new deal
+    # even inside the group repeat window, unless the same ask is repeated.
+    redeal: bool = False
+
+    @property
+    def repeat_key(self) -> str:
+        """The ask's words, case-folded: «Розкидай!» and «розкидай» are the same ask."""
+        return " ".join(re.findall(r"\w+", self.raw_text.casefold()))
 
 
 @dataclass(frozen=True, slots=True)
@@ -440,15 +448,27 @@ def parse_tarot_follow_up_deal(text: str) -> TarotSpreadAsk | None:
     if _FOLLOW_UP_DEAL_AGAIN.search(cleaned):
         return _spread_ask(cleaned)
     tokens = _tokens(cleaned)
+    if any(_deal_verb_stands_alone(tokens, index) for index in _redeal_verbs(cleaned, tokens)):
+        return _spread_ask(cleaned)
+    return None
+
+
+def _redeal_verbs(cleaned: str, tokens: Sequence[_Token]) -> list[int]:
+    """Indexes of imperative re-deal verbs that are neither negated nor inside a lore question."""
+    found = []
     for index, token in enumerate(tokens):
         if not token.is_word or token.lower not in _FOLLOW_UP_DEAL_FORMS:
             continue
         if index > 0 and tokens[index - 1].lower in _NEGATIONS:
             continue
-        if _lore_before(cleaned, tokens, index) or not _deal_verb_stands_alone(tokens, index):
+        if _lore_before(cleaned, tokens, index):
             continue
-        return _spread_ask(cleaned)
-    return None
+        found.append(index)
+    return found
+
+
+def _asks_to_redeal(cleaned: str) -> bool:
+    return bool(_FOLLOW_UP_DEAL_AGAIN.search(cleaned) or _redeal_verbs(cleaned, _tokens(cleaned)))
 
 
 def _deal_verb_stands_alone(tokens: Sequence[_Token], index: int) -> bool:
@@ -471,7 +491,12 @@ def _deal_verb_stands_alone(tokens: Sequence[_Token], index: int) -> bool:
 
 def _spread_ask(cleaned: str) -> TarotSpreadAsk:
     count = ONE_CARD_COUNT if _ONE_CARD.search(cleaned) else THREE_CARD_COUNT
-    return TarotSpreadAsk(count=count, raw_text=cleaned, odds=asks_for_odds(cleaned))
+    return TarotSpreadAsk(
+        count=count,
+        raw_text=cleaned,
+        odds=asks_for_odds(cleaned),
+        redeal=_asks_to_redeal(cleaned),
+    )
 
 
 def _question_kind(tokens: Sequence[_Token], index: int, span: _DealSpan | None) -> bool | None:
