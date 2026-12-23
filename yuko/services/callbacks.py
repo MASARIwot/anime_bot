@@ -19,6 +19,7 @@ from yuko.services.catalog_browse_busy import (
     CatalogBrowseBusyHold,
     CatalogBrowseBusyKey,
     CatalogBrowseBusyLock,
+    CatalogBrowseBusyTicket,
 )
 from yuko.services.picker import AnimePickerService
 from yuko.services.privacy import PrivacyService
@@ -78,6 +79,24 @@ class CallbackService:
         self._tarot_analysis = tarot_analysis
         self._turns = turns
 
+    def note_callback_arrival(
+        self,
+        *,
+        chat_id: int | None,
+        thread_id: int = 0,
+        message_id: int | None = None,
+    ) -> CatalogBrowseBusyTicket | None:
+        """Snapshot the catalog busy epoch before the handler awaits."""
+        if self._catalog_busy is None or chat_id is None:
+            return None
+        return self._catalog_busy.arrive(
+            CatalogBrowseBusyKey(
+                chat_id=chat_id,
+                thread_id=thread_id,
+                message_id=message_id,
+            )
+        )
+
     async def begin_catalog_callback(
         self,
         data: str | None,
@@ -87,12 +106,14 @@ class CallbackService:
         message_id: int | None = None,
         language_code: str | None = None,
         actor_id: int = 0,
+        arrival: CatalogBrowseBusyTicket | None = None,
     ) -> CatalogBrowseBusyHold | CatalogBusyRejected | None:
         """Gate catalog Далі/Меню/pick taps before handle + Telegram delivery.
 
         Returns:
             ``None`` when the callback is not catalog browse (no gate).
-            ``CatalogBusyRejected`` when another catalog tap is in flight.
+            ``CatalogBusyRejected`` when another catalog tap is in flight,
+            or this tap arrived while one was in flight.
             ``CatalogBrowseBusyHold`` when acquired — release after delivery.
         """
         if self._catalog_busy is None or chat_id is None:
@@ -103,6 +124,12 @@ class CallbackService:
         token, verb = parsed
         if verb != "open":
             return None
+        if arrival is None:
+            arrival = self.note_callback_arrival(
+                chat_id=chat_id,
+                thread_id=thread_id,
+                message_id=message_id,
+            )
         action = await self._pending.get(token)
         if action is None or action.kind != "catalog_browse":
             return None
@@ -114,10 +141,10 @@ class CallbackService:
         )
         key = CatalogBrowseBusyKey(
             chat_id=chat_id,
-            thread_id=thread_id if thread_id else action.thread_id,
+            thread_id=thread_id,
             message_id=message_id,
         )
-        hold = self._catalog_busy.hold(key)
+        hold = self._catalog_busy.hold(key, arrival)
         if hold is None:
             return CatalogBusyRejected(toast=catalog(language).CATALOG_BROWSE_WAIT)
         return hold
