@@ -14,6 +14,8 @@ from yuko.repositories.ops import OpsRepository
 from yuko.services.callbacks import CallbackService, CatalogBusyRejected
 from yuko.services.catalog_browse_busy import CatalogBrowseBusyHold
 from yuko.services.reports import ReportService
+from yuko.services.stickers import StickerCatalog, StickerCooldown
+from yuko.services.turn import TurnService
 from yuko.telegram.context import BotIdentity, thread_id_of
 from yuko.telegram.handlers.staff import apply_staff_callback
 from yuko.telegram.presenters.callback_delivery import (
@@ -23,7 +25,7 @@ from yuko.telegram.presenters.callback_delivery import (
 )
 from yuko.telegram.presenters.escaping import prepared_text
 from yuko.telegram.presenters.keyboards import force_reply_for, markup_for
-from yuko.telegram.presenters.send import stored_message_id, try_ephemeral
+from yuko.telegram.presenters.send import send_turn_result, stored_message_id, try_ephemeral
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +60,12 @@ async def handle_callback(
     watch=None,
     polls=None,
     privacy=None,
+    turns: TurnService | None = None,
+    stickers: StickerCatalog | None = None,
+    sticker_cooldown: StickerCooldown | None = None,
+    anime=None,
+    memory=None,
+    tarot_spread=None,
 ) -> None:
     if query.from_user is None:
         await query.answer()
@@ -222,6 +230,29 @@ async def handle_callback(
                 await deliver_reply(query.message, outcome.reply)
             elif outcome.reply.settle is not None:
                 await outcome.reply.settle(None)
+        if (
+            outcome.turn is not None
+            and query.message is not None
+            and turns is not None
+            and stickers is not None
+            and sticker_cooldown is not None
+        ):
+            lookup = anime.search if anime is not None else None
+            await send_turn_result(
+                bot=bot,
+                message=query.message,
+                result=outcome.turn,
+                catalog=stickers,
+                cooldown=sticker_cooldown,
+                turns=turns,
+                poster_lookup=lookup,
+                memory=memory,
+                privacy=privacy,
+                bot_username=bot_identity.username,
+                watch=watch,
+                polls=polls,
+                tarot=tarot_spread,
+            )
         if image_cache is not None and outcome.prefetch_urls:
             asyncio.create_task(
                 _prefetch_catalog_images(image_cache, outcome.prefetch_urls),

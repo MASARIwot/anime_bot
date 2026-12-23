@@ -129,3 +129,5 @@ class CallbackOutcome:
     # Tarot pager: never send a replacement message if the edit fails.
     edit_only: bool = False
     reply: CallbackReply | None = None
+    # Full turn result from a «Ще раз» retry; the handler delivers it like a message turn.
+    turn: object | None = None

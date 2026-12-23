@@ -7,7 +7,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Protocol
 
 from yuko.agents.deps import AgentDeps
@@ -26,8 +26,16 @@ from yuko.domain.replied import RepliedBotMessage
 from yuko.domain.reply_length import ReplyLength, ReplyLengthPolicy
 from yuko.domain.reply_style import omit_repeated_trailing_emoji
 from yuko.domain.steam import SteamNewsAsk, SteamNewsFeed
-from yuko.domain.turn import OutgoingMessage, ReplyDraft, TurnRequest, TurnResult
-from yuko.domain.view import ConfirmationPrompt, Screen
+from yuko.domain.turn import (
+    REPLY_RETRY_KIND,
+    REPLY_RETRY_VERB,
+    OutgoingMessage,
+    ReplyDraft,
+    TurnRequest,
+    TurnResult,
+    turn_request_payload,
+)
+from yuko.domain.view import Button, ConfirmationPrompt, Screen
 from yuko.i18n import catalog
 from yuko.integrations.anime import AnimeLookup
 from yuko.integrations.catalog_names import default_cafe_display_names
@@ -62,7 +70,7 @@ from yuko.services.gap_notes import GapNoteService
 from yuko.services.gate import ReplyClock, decide
 from yuko.services.presence import ConversationPresence
 from yuko.services.language import choose_language
-from yuko.services.memory import MemoryService
+from yuko.services.memory import MemoryService, callback_data
 from yuko.services.moderation import (
     NUDGE_STICKER_MOOD,
     FloodTracker,
@@ -279,6 +287,8 @@ class _TurnState:
     franchise_hit: object | None = None
     steam_hit: object | None = None
     picker_screen: Screen | None = None
+    retry_screen: Screen | None = None
+    reply_failed: bool = False
     staff_case: object | None = None
     reply_prompt: _ReplyPrompt | None = None
     dealt_spread: DealtSpread | None = None
@@ -648,11 +658,14 @@ class TurnService:
             return early
         await self.run_tools(state)
         await self.respond(state)
-        await self._collapse_duplicate_reply(state)
-        self._fit_reply_length(state)
-        self._ground_news_claim(state)
+        if not state.reply_failed:
+            await self._collapse_duplicate_reply(state)
+            self._fit_reply_length(state)
+            self._ground_news_claim(state)
         await self._cover_dealt_spread(state)
-        await self._soften_group_trailing_emoji(state)
+        if not state.reply_failed:
+            await self._soften_group_trailing_emoji(state)
+        await self._settle_failed_reply(state)
         await self.persist(state)
         return self.present(state)
 
@@ -696,9 +709,10 @@ class TurnService:
         state.steps.append("moderate")
         # Support for a person asking for help is /report or /moderate only.
         # Flood stays automatic: many messages in a short window still alert staff.
-        flooded = await self._maybe_flood_alert(state)
-        if flooded is not None:
-            return flooded
+        if not state.request.rerun:
+            flooded = await self._maybe_flood_alert(state)
+            if flooded is not None:
+                return flooded
         keywords = [item.keyword for item in await self._moderation.list_keywords()]
         # Soft café banter skips auto-nudge; hard abuse / staff terms still fire.
         if not should_auto_nudge(state.text, keywords):
@@ -792,6 +806,8 @@ class TurnService:
 
     async def log_chat(self, state: _TurnState) -> None:
         state.steps.append("log_chat")
+        if state.request.rerun:
+            return
         stored = await self._messages.add(
             chat_id=state.request.chat_id,
             thread_id=state.request.thread_id,
@@ -825,6 +841,7 @@ class TurnService:
             "poll_send",
             "poll_fix",
             "poll_cancel",
+            REPLY_RETRY_KIND,
         }:
             return None
         await self.admit(state)
@@ -1375,7 +1392,7 @@ class TurnService:
     async def _generate_reply(self, state: _TurnState, prompt: _ReplyPrompt) -> ReplyDraft:
         """One reply model call; a failure becomes the fallback line."""
         try:
-            return await timed(
+            draft = await timed(
                 self._metrics,
                 MetricName.LLM_REPLY,
                 self._reply.generate(
@@ -1390,7 +1407,53 @@ class TurnService:
             logger.warning("Reply model failed for chat %s", state.request.chat_id)
             if self._ops is not None:
                 await self._ops.publish(await self._ops.note_openai_error(exc))
+            state.reply_failed = True
             return ReplyDraft(text=catalog(state.language).FALLBACK, language=state.language)
+        state.reply_failed = False
+        return draft
+
+    async def _settle_failed_reply(self, state: _TurnState) -> None:
+        """After a model error: silence an unnamed group keyword turn, else offer «Ще раз»."""
+        draft = state.draft
+        fallback = catalog(state.language).FALLBACK
+        if draft is None or draft.text != fallback:
+            state.reply_failed = False
+            return
+        if not state.reply_failed:
+            return
+        group = state.request.chat_type in {"group", "supergroup"}
+        if group and state.gate_reason == "keyword":
+            state.steps.append("keyword_fallback_silence")
+            state.draft = ReplyDraft(text="", language=state.language)
+            return
+        try:
+            action = await self._pending.add(
+                kind=REPLY_RETRY_KIND,
+                chat_id=state.request.chat_id,
+                owner_user_id=state.request.user_id,
+                thread_id=state.request.thread_id,
+                expires_at=datetime.now(timezone.utc) + timedelta(days=1),
+                payload={
+                    "language": state.language,
+                    "request": turn_request_payload(state.request),
+                },
+            )
+        except Exception:
+            logger.exception("Could not store a reply retry for chat %s", state.request.chat_id)
+            return
+        state.steps.append("reply_retry")
+        state.retry_screen = Screen(
+            text=fallback,
+            html=False,
+            rows=(
+                (
+                    Button(
+                        text=catalog(state.language).RETRY_TURN,
+                        callback_data=callback_data(action.id, REPLY_RETRY_VERB),
+                    ),
+                ),
+            ),
+        )
 
     async def _replied_spread(self, state: _TurnState) -> DealtSpread | None:
         """The dealt spread this message replies to, if it replies to one."""
@@ -1534,7 +1597,8 @@ class TurnService:
                 language=state.language,
             )
             state.draft = draft
-        if draft.text:
+        fallback = catalog(state.language).FALLBACK
+        if draft.text and draft.text != fallback:
             embedding = await self._embed_one(draft.text)
             await self._messages.add(
                 chat_id=state.request.chat_id,
@@ -1564,7 +1628,11 @@ class TurnService:
             )
         ):
             self._clock.mark_group_flirt(state.request.chat_id, state.text)
-        if draft.text and state.request.chat_type in {"group", "supergroup"}:
+        if (
+            draft.text
+            and draft.text != fallback
+            and state.request.chat_type in {"group", "supergroup"}
+        ):
             self._note_presence(state)
 
     def _note_presence(self, state: _TurnState) -> None:
@@ -1632,7 +1700,7 @@ class TurnService:
             poster_title=poster_title,
             poster_url=poster_url,
             poster_caption=poster_caption,
-            screen=state.picker_screen,
+            screen=state.retry_screen or state.picker_screen,
         )
 
     async def record_sent_reply(

@@ -96,6 +96,7 @@ REPORT_STAFF = (
 # Classic café nudge (kept for i18n/docs); live path rotates via cafe_nudge.py.
 NUDGE = "easy, {name} — we brew lattes here, not venom ☕"
 FALLBACK = "Give me a second, my thoughts wandered. Say that again?"
+RETRY_TURN = "Try again"
 POSTER_UNAVAILABLE = "I couldn't fetch the poster image right now."
 DOCS_PUBLISH_FAILED = "Could not publish docs to Telegraph."
 STATS_WRONG_BOT = "That command is for @{username}. Send /stats or /stats@{username}."

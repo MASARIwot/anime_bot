@@ -97,6 +97,7 @@ REPORT_STAFF = (
 # Classic café nudge (kept for i18n/docs); live path rotates via cafe_nudge.py.
 NUDGE = "гей {name}, легше~ ми каву варимо, не отруту ☕"
 FALLBACK = "Хвилинку, думки розбіглися. Напиши ще раз?"
+RETRY_TURN = "Ще раз"
 POSTER_UNAVAILABLE = "Не вдалося підтягнути постер зараз."
 DOCS_PUBLISH_FAILED = "Не вдалося опублікувати docs на Telegraph."
 STATS_WRONG_BOT = "Ця команда для @{username}. Надішли /stats або /stats@{username}."
