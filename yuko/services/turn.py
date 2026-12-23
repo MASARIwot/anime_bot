@@ -261,7 +261,6 @@ class _TurnState:
     logged_id: int | None = None
     gate_reason: str = ""
     name_ping: bool = False
-    reply_context: str = ""
     replied: RepliedBotMessage | None = None
     recalled_block: str = ""
     vibe: str = "chill"
@@ -864,7 +863,6 @@ class TurnService:
         )
         state.gate_reason = decision.reason
         state.name_ping = decision.name_ping
-        state.reply_context = decision.reply_context
         if not decision.should_reply:
             if await self._poll_followup_opens_gate(state):
                 state.gate_reason = "poll"
@@ -1002,8 +1000,6 @@ class TurnService:
             replied=state.replied,
         )
         state.recalled_block = loaded.prompt_block
-        if loaded.reply_context and not state.reply_context:
-            state.reply_context = loaded.reply_context
 
     async def classify_vibe(self, state: _TurnState) -> None:
         state.steps.append("classify_vibe")
@@ -1276,7 +1272,7 @@ class TurnService:
         spread_cue = (
             self._tarot_cover.instruction(state.dealt_spread) if state.dealt_spread else ""
         )
-        parts = [state.recalled_block, state.tool_context, state.reply_context, state.text, spread_cue]
+        parts = [state.recalled_block, state.tool_context, state.text, spread_cue]
         user_text = "\n\n".join(part for part in parts if part)
         images: tuple[bytes, ...] = ()
         if state.request.media_bytes_list:

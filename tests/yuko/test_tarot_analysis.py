@@ -328,12 +328,11 @@ async def test_reply_to_a_spread_sees_every_card_side_and_question_after_flips(
         reply_to_user_id=106101106,
         bot_id=106101106,
     )
-    decision = decide(
-        follow_up, replied=RepliedBotMessage.from_stored(stored), replied_to_bot_message=True
-    )
+    replied = RepliedBotMessage.from_stored(stored)
+    decision = decide(follow_up, replied=replied, replied_to_bot_message=True)
     assert decision.should_reply
     for title in titles:
-        assert title in decision.reply_context
+        assert title in replied.cue()
     assert reply.calls == 0 and intent.calls == 0
 
 

@@ -203,7 +203,7 @@ def test_reply_to_bot_uses_stored_snippet() -> None:
         replied_to_bot_message=True,
     )
     assert decision.should_reply is True
-    assert "попередня відповідь" in decision.reply_context
+    assert decision.reason == "reply"
 
 
 def test_reply_to_another_person_stays_closed_without_other_triggers() -> None:
