@@ -261,10 +261,10 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 ## Moderation → Support (`MODERATION_CHAT_ID`)
 
 - Hard blocklist hits (soft seed banter skipped) → public café nudge from `yuko/services/cafe_nudge.py` (varied copy; may lean on recent chat cues; sticker shy / warn-light / clown). Cooldown 30 minutes per user.
-- `/report` (reply) → triage + staff keyboard (dismiss / warn / keyword / delete). This is the manual path when a person asks for help.
+- `/report` (reply) → triage + staff keyboard (dismiss / warn / keyword / delete). ACK only once the staff post lands; a failed post is logged and gets `REPORT_UNDELIVERED`.
 - `/moderate` (reply, and `/moderate@bot`) → Support **Block / No** (+ **Delete**) after triage; anyone who can post may use it. Needs a reply to a member's message, not the bot.
 - **Flood** (many messages in a short window, groups) → automatic Support alert with deep link + quote, inline **Block / No** (+ **Delete** when rights allow). Block tries `banChatMember` and records a warn.
-- Ordinary café chat stays conversation: a bare «Юко», a reply, a poll correction, or a tag on someone else's text does **not** auto-forward to Support. Photo/video asks stay on the vision path. Staff review needs `/report` or `/moderate`.
+- Ordinary café chat stays conversation: a bare «Юко», a reply, a poll correction, or a tag on someone else's text does **not** auto-forward to Support. Photo/video asks stay on the vision path.
 
 ## Live UX / ops debt (pointer)
 

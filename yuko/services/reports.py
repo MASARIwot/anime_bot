@@ -52,6 +52,15 @@ class ReportCase:
     forward_message_id: int | None = None
     triage_called: bool = False
     buttons: tuple[str, ...] = field(default_factory=tuple)
+    undelivered_ack: str = ""
+
+    @property
+    def has_staff_post(self) -> bool:
+        return self.staff_text is not None and self.moderation_chat_id is not None and self.report_id is not None
+
+    def reply_for(self, *, delivered: bool) -> str:
+        """Reporter reply once the staff post settled; never claim a post staff did not get."""
+        return self.ack if delivered else self.undelivered_ack
 
 
 class ReportService:
@@ -174,6 +183,7 @@ class ReportService:
         )
         return ReportCase(
             ack=strings.REPORT_ACK,
+            undelivered_ack=strings.REPORT_UNDELIVERED,
             report_id=report.id,
             staff_text=staff_text,
             screen=screen,

@@ -172,6 +172,8 @@ async def test_report_escapes_html_and_offers_staff_buttons(sessions, settings) 
     assert "delete" in case.buttons
     assert case.moderation_chat_id == settings.moderation_chat_id
     assert case.forward is True
+    assert case.has_staff_post
+    assert case.reply_for(delivered=False) != case.ack
     stored = await PostgresModerationRepository(sessions).get_report(case.report_id)
     assert stored is not None
     assert stored.status == "open"

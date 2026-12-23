@@ -86,6 +86,10 @@ MODERATE_NEED_REPLY = (
     "You can add a reason: <code>/moderate reason</code>"
 )
 REPORT_ACK = "Got it. I am looking into this."
+REPORT_UNDELIVERED = (
+    "I couldn't pass this report to the moderators, so they can't see it yet. "
+    "Try /report again in a bit, or message an admin directly."
+)
 REPORT_STAFF = (
     "<b>New report</b>\n\n"
     "<b>Reporter:</b> {reporter}\n"
