@@ -178,7 +178,8 @@ async def test_one_card_open_view_has_no_pager(sessions) -> None:
     assert view is not None
     assert view.screen is None
     assert view.prompt is None
-    assert "<b>Ця карта:</b> " in view.message.text
+    assert "Ця карта" not in view.message.text
+    assert "наступний крок" not in view.message.text
     open_spreads = await pending.list_open_in_chat(CHAT_ID, kind="tarot_spread")
     assert open_spreads == []
 
