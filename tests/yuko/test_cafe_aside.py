@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from tests.yuko.helpers import build_turns, turn
-from yuko.domain.turn import TurnRequest
+from yuko.domain.turn import Mention, TurnRequest
 from yuko.repositories.users import PostgresUserRepository
 from yuko.services.cafe_aside import (
     aside_reply_is_pg17,
@@ -88,6 +88,8 @@ def test_grammar_hint_stays_out_of_lines_for_someone_else() -> None:
     clock = ReplyClock()
     for request in (
         _group(text="Оль, сьогодні пять серій вийшло"),
+        _group(text="@sasha сьогодні пять серій вийшло", mentions=(Mention(username="sasha"),)),
+        _group(text=OBVIOUS_GRAMMAR, mentions=(Mention(user_id=3),)),
         _group(text=OBVIOUS_GRAMMAR, reply_to_message_id=12, reply_to_user_id=3),
         _group(text=OBVIOUS_GRAMMAR, forward_label="Forwarded from Сашко"),
     ):

@@ -151,6 +151,35 @@ def test_ukrainian_search_ask_opens_group_gate() -> None:
     assert decision.reason == "keyword"
 
 
+def test_directed_keywords_match_whole_words_only() -> None:
+    for text in (
+        "newspaper on the table",
+        "research methods in archaeology",
+        "pollen season is awful",
+        "recommendation for tonight",
+        "searching for a cafe",
+        "googled it already",
+        "polls are fun",
+    ):
+        decision = decide(_request(text=text))
+        assert decision.should_reply is False, text
+        assert decision.reason == "silent", text
+
+    for text, reason in (
+        ("news today", "keyword"),
+        ("search this", "keyword"),
+        ("порадь аніме", "keyword"),
+        ("що нового в іграх?", "keyword"),
+        ("які новини?", "keyword"),
+        ("Погугли", "keyword"),
+        ("what's new in games?", "keyword"),
+        ("make a poll", "poll"),
+    ):
+        decision = decide(_request(text=text))
+        assert decision.should_reply is True, text
+        assert decision.reason == reason, text
+
+
 def test_catalog_browse_ask_opens_group_gate_without_name() -> None:
     # Live café 22 Dec: «Меню для геншин» matched the parser, then the group
     # gate dropped it in ~135 ms because «меню» is not a directed keyword.

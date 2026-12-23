@@ -143,10 +143,17 @@ def test_gate_follow_up_and_other_member() -> None:
 
 def test_directed_keyword_for_another_member_stays_silent() -> None:
     clock = ReplyClock()
-    for text in ("які новини, Петре?", "порадь мені, Оль, серіал"):
-        decision = decide(_group(text=text), clock=clock, now=NOW)
-        assert decision.should_reply is False, text
-        assert decision.reason == "other_member", text
+    for request in (
+        _group(text="які новини, Петре?"),
+        _group(text="порадь мені, Оль, серіал"),
+        _group(text="@sasha порадь аніме", mentions=(Mention(username="sasha"),)),
+        _group(text="які новини?", mentions=(Mention(user_id=3),)),
+        _group(text="порадь аніме", reply_to_message_id=12, reply_to_user_id=3),
+        _group(text="що нового в іграх?", reply_to_message_id=12, reply_to_user_id=3),
+    ):
+        decision = decide(request, clock=clock, now=NOW)
+        assert decision.should_reply is False, request.text
+        assert decision.reason == "other_member", request.text
     assert decide(_group(text="що нового в іграх?"), clock=clock, now=NOW).reason == "keyword"
     assert decide(_group(text="Юко, які новини?"), clock=clock, now=NOW).reason == "name"
 

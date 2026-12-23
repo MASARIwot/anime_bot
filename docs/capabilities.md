@@ -8,7 +8,7 @@ Open this page in any Telegram chat with `/capabilities`. Yuko publishes it thro
 
 Yuko is a multi-chat anime café Telegram bot. She speaks Ukrainian and English. Live traffic is mostly Ukrainian; slash commands in groups default to Ukrainian unless the user saved English.
 
-She answers every private message. In groups she answers when someone names her, @mentions her, replies to her, or asks a directed café question (recommend a drink, search, news, poll, named catalog menu, tarot spread). Ordinary unnamed chatter stays quiet.
+She answers every private message. In groups she answers when someone names her, @mentions her, replies to her, or asks a directed café question (recommend a drink, search, news, poll, named catalog menu, tarot spread). A directed keyword counts only as a whole word: «порадь», search, news, poll. Words that only contain those letters stay quiet: newspaper, research, pollen. Ordinary unnamed chatter stays quiet.
 
 After she answers someone in a group, that person can keep talking with her for about 2 minutes without her name: short follow-ups such as «а чому?» or «а щось коротше?» still reach her, up to 3 in a row. Naming her, @mentioning her, or replying to her starts a fresh window. Other people's short lines in that window are not hers.
 
