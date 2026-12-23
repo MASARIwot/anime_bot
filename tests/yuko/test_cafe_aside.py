@@ -37,10 +37,11 @@ def _group(**overrides) -> TurnRequest:
     return TurnRequest(**base)
 
 
-def test_unnamed_swear_stays_silent() -> None:
+def test_unnamed_swear_gets_a_rare_reaction() -> None:
     for text in (LIVE_SWEAR, "блять, знову лаги", "бля, який крутий тайтл", "damn this episode"):
         decision = decide(_group(text=text), clock=ReplyClock(), now=NOW)
-        assert decision.should_reply is False, text
+        assert decision.should_reply is True, text
+        assert decision.reason == "swear", text
 
 
 def test_obvious_missing_apostrophe_is_grammar() -> None:
@@ -119,13 +120,15 @@ def test_named_request_still_opens() -> None:
 
 
 @pytest.mark.asyncio
-async def test_group_swear_without_name_is_silent_in_turn(sessions) -> None:
+async def test_group_swear_without_name_gets_a_canned_reaction(sessions) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")
     turns, reply, _intent, _vibe = await build_turns(sessions)
     result = await turns.handle(turn(text=LIVE_SWEAR, telegram_message_id=80))
-    assert result.kind == "silence"
-    assert result.messages == ()
+    assert result.kind == "reply"
+    assert result.messages
+    assert "бля" not in result.messages[0].text.lower()
+    assert "cafe_swear" in result.steps
     assert reply.calls == 0
 
 

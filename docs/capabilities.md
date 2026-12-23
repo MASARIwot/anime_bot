@@ -16,7 +16,7 @@ She stays out of a line meant for someone else: one that calls another member by
 
 A flirt inside that conversation gets a short canned line, no model call. A compliment («ти така гарна») gets a warm flirt back. A bold come-on («хочу тебе поцілувати», «підеш на побачення?») gets a tease. An explicit line keeps the café-rules refusal («Під юбку не можна~ …»). She avoids the lines that chat heard recently. The same tease again, or another flirt within 3 minutes of her last flirt answer in that chat, stays quiet. A flirt by name, @mention, or reply to her goes to her normal reply, which can flirt back too.
 
-She does not comment on swearing. Rarely, a line spoken to the room with an obvious Ukrainian slip (missing apostrophe such as «пять», or «-тся» for «-ться») gets one short Ukrainian hint: «Тихенька правка: краще «п'ять»~». At most one hint per chat every 6 hours and one per person a day. Russian lines, quotes, forwards, and lines meant for her or for someone else never get one.
+Clear swearing in a group gets one short café remark, and the reply never repeats the swear. At most one such remark per chat every 3 minutes. A reply attached to someone else's post still counts. A line that calls or @mentions another member, a quote, a forward, and a line meant for her stay on their usual paths. Hard abuse still gets the blocklist nudge. Rarely, a line spoken to the room with an obvious Ukrainian slip (missing apostrophe such as «пять», or «-тся» for «-ться») gets one short Ukrainian hint: «Тихенька правка: краще «п'ять»~». At most one hint per chat every 6 hours and one per person a day. Russian lines, quotes, forwards, and lines meant for her or for someone else never get one.
 
 Her name counts only as a whole word: «Юко», «Юка», «Юкочко» / «Юкочка» (and their case forms), «Yuko», or her @handle. «Юко, привіт» and «Юко-тян» call her. Words that only contain the letters do not: «падлюка», «гадюка», «злюка», «Йоко Оно», `@yuko_bot_fan`.
 
@@ -137,7 +137,7 @@ Ask her to watch, follow, or periodically check a subject. She clarifies an uncl
 
 Public auto-moderation stays rare: spam, abuse, and bots.
 
-- Hard blocklist hit → one short café nudge, 30-minute cooldown per user.
+- Hard blocklist hit → one short café nudge, 30-minute cooldown per user. Common misspellings of «дебіл» such as «дибіли» count as that hit.
 - `/report` (reply) → Support case: dismiss, warn, add keyword, delete. Yuko says she got it only after the case reaches Support. If it does not, she says so and suggests trying again or messaging an admin.
 - `/moderate` (reply to a member) → Support **Block** / **No**, plus **Delete** when rights allow. Yuko says she sent it to Support only after the case reaches Support. If it does not, she says so and suggests trying again or messaging an admin.
 - Flood in a group → automatic Support alert with **Block** / **No**.

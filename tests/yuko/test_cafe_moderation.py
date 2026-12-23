@@ -46,6 +46,8 @@ def test_hard_abuse_and_threats_still_auto_nudge() -> None:
     assert "тупий" not in {item.lower() for item in hard}
     assert "мудак" in {item.lower() for item in hard}
     assert should_auto_nudge("Сука", keywords) is True
+    assert should_auto_nudge("Криворукі дибіли", keywords) is True
+    assert should_auto_nudge("ти дебіл", keywords) is True
 
 
 def test_staff_added_soft_word_still_auto_nudges() -> None:
@@ -174,6 +176,17 @@ async def test_mild_insult_does_not_nudge_in_cafe_turn(sessions) -> None:
     assert result.kind != "nudge"
     # Gate may silence ambient group chat; either way the model path is fine.
     assert "moderate" in result.steps
+
+
+@pytest.mark.asyncio
+async def test_misspelled_debil_nudges_in_cafe_turn(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Сашко")
+    turns, reply, _intent, _vibe = await build_turns(sessions)
+    result = await turns.handle(turn(text="Криворукі дибіли", telegram_message_id=93))
+    assert result.kind == "nudge"
+    assert "Оля" in result.messages[0].text
+    assert reply.calls == 0
 
 
 @pytest.mark.asyncio

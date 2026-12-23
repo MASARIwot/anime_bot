@@ -68,7 +68,14 @@ JOIN_BURST_WINDOW = timedelta(seconds=60)
 JOIN_BURST_ALERT_COOLDOWN = timedelta(minutes=10)
 
 
+# Live chat misspells «дебіл». pymorphy keeps «дибіли» as «дибіл», so the
+# seed lemma never hits unless the spelling is folded first.
+_INSULT_STEMS = ("дибіл", "дебил")
+
+
 def _lemma(word: str) -> str:
+    if word.startswith(_INSULT_STEMS):
+        return "дебіл"
     if re.fullmatch(r"[a-z]+", word):
         return word
     return _morph.parse(word)[0].normal_form

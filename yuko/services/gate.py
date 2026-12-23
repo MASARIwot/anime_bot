@@ -15,6 +15,7 @@ from yuko.domain.tarot import looks_like_tarot_spread
 from yuko.domain.turn import TurnRequest
 from yuko.services.cafe_aside import looks_like_obvious_grammar
 from yuko.services.cafe_flirt import decide_group_flirt_reply, looks_like_flirt
+from yuko.services.cafe_swear import looks_like_clear_swear
 from yuko.services.polls import looks_like_poll_ask
 from yuko.services.presence import ConversationPresence
 
@@ -104,6 +105,8 @@ RECENT_FLIRT_REPLIES = 6
 # Grammar hints are rare: one per chat every few hours, one per person a day.
 GRAMMAR_CHAT_COOLDOWN = timedelta(hours=6)
 GRAMMAR_USER_COOLDOWN = timedelta(hours=24)
+# One swear remark per chat in a short window, so a burst gets one reaction.
+SWEAR_CHAT_COOLDOWN = timedelta(minutes=3)
 GROUP_TYPES = {"group", "supergroup"}
 _VISUAL_KINDS = frozenset({"photo", "video", "animation"})
 _VISUAL_MARKERS = ("[photo]", "[video]", "[animation]")
@@ -134,6 +137,7 @@ class ReplyClock:
         self._recent_flirt_replies: dict[int, deque[str]] = {}
         self._last_grammar_chat: dict[int, datetime] = {}
         self._last_grammar_user: dict[tuple[int, int], datetime] = {}
+        self._last_swear_chat: dict[int, datetime] = {}
 
     def within(self, chat_id: int, window: timedelta = KEYWORD_COOLDOWN, *, now: datetime | None = None) -> bool:
         last = self._last.get(chat_id)
@@ -185,6 +189,16 @@ class ReplyClock:
         stamp = now or datetime.now()
         self._last_grammar_chat[chat_id] = stamp
         self._last_grammar_user[(chat_id, user_id)] = stamp
+
+    def swear_reaction_allowed(self, chat_id: int, *, now: datetime | None = None) -> bool:
+        last = self._last_swear_chat.get(chat_id)
+        if last is None:
+            return True
+        current = now or datetime.now()
+        return current - last > SWEAR_CHAT_COOLDOWN
+
+    def mark_swear_reaction(self, chat_id: int, *, now: datetime | None = None) -> None:
+        self._last_swear_chat[chat_id] = now or datetime.now()
 
 
 def addresses_bot(request: TurnRequest) -> bool:
@@ -292,7 +306,16 @@ def decide(
         return GateDecision(True, "poll")
 
     # «Оль, ти така гарна», «які новини, Петре?», a reply to Сашко: not hers.
+    # A reply that only carries мат can still get the rare swear remark: the
+    # comment is attached to a post, and the swear is spoken to the room.
     if verdict.is_other_member:
+        if (
+            verdict.signal is AddressSignal.OTHER_REPLY
+            and not request.forward_label
+            and looks_like_clear_swear(text)
+            and (clock is None or clock.swear_reaction_allowed(request.chat_id, now=now))
+        ):
+            return GateDecision(True, "swear")
         return GateDecision(False, "other_member")
 
     if verdict.signal is AddressSignal.FOLLOW_UP:
@@ -312,6 +335,14 @@ def decide(
     cooling = clock.within(request.chat_id, now=now) if clock is not None else False
     if looks_like_directed_keyword(text) and not cooling:
         return GateDecision(True, "keyword")
+
+    # A rare café remark for clear мат spoken to the room.
+    if (
+        not request.forward_label
+        and looks_like_clear_swear(text)
+        and (clock is None or clock.swear_reaction_allowed(request.chat_id, now=now))
+    ):
+        return GateDecision(True, "swear")
 
     # A rare Ukrainian grammar hint for a line spoken to the room.
     if looks_like_obvious_grammar(text) and not request.forward_label:

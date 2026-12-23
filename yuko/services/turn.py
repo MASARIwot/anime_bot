@@ -59,6 +59,7 @@ from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.repositories.users import UserRepository
 from yuko.services.admission import SilentAdmission, TurnAdmission
 from yuko.services.cafe_aside import obvious_grammar_fix, pick_grammar_aside
+from yuko.services.cafe_swear import looks_like_clear_swear, pick_swear_aside
 from yuko.services.cafe_flirt import flirt_tier, looks_like_addressed_flirt, pick_cafe_flirt_reply
 from yuko.services.entity_lookup import (
     EntityLookupChain,
@@ -641,6 +642,9 @@ class TurnService:
         early = await self.cafe_flirt(state)
         if early is not None:
             return early
+        early = await self.cafe_swear(state)
+        if early is not None:
+            return early
         early = await self.cafe_aside(state)
         if early is not None:
             return early
@@ -931,6 +935,24 @@ class TurnService:
         )
         self._clock.note_flirt_reply(state.request.chat_id, reply)
         state.draft = ReplyDraft(text=reply, language=state.language)
+        await self._soften_group_trailing_emoji(state)
+        await self.persist(state)
+        return self.present(state)
+
+    async def cafe_swear(self, state: _TurnState) -> TurnResult | None:
+        """Rare group remark for clear мат: canned, no model, never echoes the swear."""
+        if state.gate_reason != "swear":
+            return None
+        if state.request.chat_type not in {"group", "supergroup"}:
+            return None
+        if not looks_like_clear_swear(state.text):
+            return None
+        state.steps.append("cafe_swear")
+        seed = f"{state.request.user_id}|{state.request.telegram_message_id}|{state.text}"
+        state.draft = ReplyDraft(
+            text=pick_swear_aside(state.language, seed=seed),
+            language=state.language,
+        )
         await self._soften_group_trailing_emoji(state)
         await self.persist(state)
         return self.present(state)
@@ -1651,6 +1673,8 @@ class TurnService:
         key = (request.chat_id, request.thread_id, request.user_id)
         if state.gate_reason == "grammar":
             self._clock.mark_grammar_hint(request.chat_id, request.user_id)
+        elif state.gate_reason == "swear":
+            self._clock.mark_swear_reaction(request.chat_id)
         elif state.gate_reason in {"follow_up", "flirt"}:
             self._presence.note_follow_up(*key)
         else:
