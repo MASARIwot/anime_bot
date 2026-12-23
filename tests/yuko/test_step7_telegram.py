@@ -59,11 +59,15 @@ class FakeBot:
 @pytest.mark.asyncio
 async def test_command_scopes_cover_languages_and_tasks() -> None:
     bot = FakeBot()
-    await register_command_scopes(bot)  # type: ignore[arg-type]
+    await register_command_scopes(  # type: ignore[arg-type]
+        bot, admin_ids=[1001], maintenance_chat_id=-2002
+    )
     scopes = [call for call in bot.calls if call[0] == "commands"]
     assert any(call[2] == "BotCommandScopeAllPrivateChats" and call[3] == "uk" for call in scopes)
     assert any(call[2] == "BotCommandScopeAllGroupChats" and call[3] == "en" for call in scopes)
     assert any(call[2] == "BotCommandScopeAllChatAdministrators" and call[3] == "uk" for call in scopes)
+    assert any(call[2] == "BotCommandScopeChat" for call in scopes)
+    assert any(call[2] == "BotCommandScopeChatMember" for call in scopes)
     assert "tasks" in {item.command for item in private_commands("en")}
     assert "tasks" in {item.command for item in group_commands("uk")}
     assert "moderate" in {item.command for item in group_commands("uk")}

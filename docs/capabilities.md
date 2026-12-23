@@ -36,7 +36,7 @@ Group tone is short café chat, PG-17. Private chats can be freer when the user 
 
 `/menu` opens the café board: coffee, tea, cold drinks, extras, and mood picks. She can recommend a drink in conversation and pair some anime titles with a drink.
 
-`ADMIN_IDS` can add, remove, and reprice items with `/menu_add`, `/menu_remove`, `/menu_price`, and `/menu_show_admin`.
+`ADMIN_IDS` can add, remove, and reprice items with `/menu_add`, `/menu_remove`, `/menu_price`, and `/menu_show_admin`. Those staff commands stay on the admin command menu: in each admin's private chat, and for that admin in Maintenance. The public slash menu lists only commands anyone can use.
 
 ## Catalog menus
 
@@ -108,7 +108,7 @@ Ask her to watch, follow, or periodically check a subject. She clarifies an uncl
 | Command | What it does |
 |---|---|
 | `/start` | Intro |
-| `/help` | Short command list |
+| `/help` | A few phrase examples, then the commands |
 | `/menu` | Café menu |
 | `/news` | Anime currently airing |
 | `/search <query>` | Web search with sources |
@@ -124,8 +124,8 @@ Ask her to watch, follow, or periodically check a subject. She clarifies an uncl
 | `/docs` | Architecture page on Telegraph (any chat) |
 | `/capabilities` | Capabilities page on Telegraph (any chat); Ukrainian by default, `/capabilities en` for English |
 | `/taro` | Three-card tarot spread (any chat), with an opt-in «Аналіз Юко» button; `/taro day` is the card of the day |
-| `/stats` | Operator metrics table (last 6h, 🟢 / 🟡 / 🔴). `ADMIN_IDS` in `MAINTENANCE_CHAT_ID` only |
-| `/menu_add` `/menu_remove` `/menu_price` `/menu_show_admin` | Café menu edits. `ADMIN_IDS` only |
+| `/stats` | Operator metrics table (last 6h, 🟢 / 🟡 / 🔴). `ADMIN_IDS` in `MAINTENANCE_CHAT_ID` only. Shown on that admin's Maintenance command menu |
+| `/menu_add` `/menu_remove` `/menu_price` `/menu_show_admin` | Café menu edits. `ADMIN_IDS` only. Shown on the staff command menu, not the public one |
 
 ## Moderation and staff
 

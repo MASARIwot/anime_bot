@@ -179,7 +179,7 @@ anime_bot/
 | Command | Description |
 |---|---|
 | `/start` | Intro + your Telegram ID |
-| `/help` | What Yuko can do |
+| `/help` | Phrase examples, then the commands |
 | `/menu` | Café menu |
 | `/news` | Currently airing anime (AniList) |
 | `/search <query>` | Web search with sources |
