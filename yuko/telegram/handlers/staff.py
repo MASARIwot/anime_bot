@@ -68,10 +68,14 @@ async def post_staff_case(
     case: ReportCase,
     source: Message,
     bot_identity: BotIdentity,
-) -> None:
-    """Post a flood / mention-review case to MODERATION_CHAT_ID with optional forward."""
+) -> bool:
+    """Post a case to MODERATION_CHAT_ID with optional forward.
+
+    True once staff hold the case card. A failed forward or bookkeeping step after
+    that is logged but does not undo delivery.
+    """
     if case.staff_text is None or case.moderation_chat_id is None or case.report_id is None:
-        return
+        return False
     try:
         markup = markup_for(case.screen, bot_username=bot_identity.username) if case.screen else None
         posted = await bot.send_message(
@@ -79,7 +83,16 @@ async def post_staff_case(
             prepared_text(case.staff_text, already_html=True),
             reply_markup=markup,
         )
-        owner = case.reported_user_id or (source.from_user.id if source.from_user else 0)
+    except Exception as exc:
+        logger.warning(
+            "Staff case %s did not reach moderation chat %s: %s",
+            case.report_id,
+            case.moderation_chat_id,
+            type(exc).__name__,
+        )
+        return False
+    owner = case.reported_user_id or (source.from_user.id if source.from_user else 0)
+    try:
         await reports.remember_posted(
             report_id=case.report_id,
             chat_id=case.moderation_chat_id,
@@ -95,5 +108,10 @@ async def post_staff_case(
                 message_id=forwarded.message_id,
                 user_id=owner,
             )
-    except Exception:
-        logger.info("Could not post staff moderation case")
+    except Exception as exc:
+        logger.warning(
+            "Staff case %s posted; forward or bookkeeping failed: %s",
+            case.report_id,
+            type(exc).__name__,
+        )
+    return True

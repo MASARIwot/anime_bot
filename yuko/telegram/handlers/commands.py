@@ -629,33 +629,17 @@ async def cmd_report(
         message_date=message_date,
         chat_type=str(message.chat.type),
     )
-    await message.reply(case.ack)
-    if case.staff_text and case.moderation_chat_id is not None and case.report_id is not None:
-        try:
-            markup = markup_for(case.screen, bot_username=bot_identity.username) if case.screen else None
-            posted = await bot.send_message(
-                case.moderation_chat_id,
-                prepared_text(case.staff_text, already_html=True),
-                reply_markup=markup,
-            )
-            owner = case.reported_user_id or message.from_user.id
-            await reports.remember_posted(
-                report_id=case.report_id,
-                chat_id=case.moderation_chat_id,
-                message_id=posted.message_id,
-                user_id=owner,
-            )
-            if case.forward and replied is not None:
-                forwarded = await bot.forward_message(
-                    case.moderation_chat_id, message.chat.id, replied.message_id
-                )
-                await reports.remember_forward(
-                    chat_id=case.moderation_chat_id,
-                    message_id=forwarded.message_id,
-                    user_id=owner,
-                )
-        except Exception:
-            pass
+    if not case.has_staff_post:
+        await message.reply(case.ack)
+        return
+    delivered = await post_staff_case(
+        bot=bot,
+        reports=reports,
+        case=case,
+        source=message,
+        bot_identity=bot_identity,
+    )
+    await message.reply(case.reply_for(delivered=delivered))
 
 
 @router.message(Command("moderate"))
