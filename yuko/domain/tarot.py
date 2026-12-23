@@ -95,7 +95,9 @@ _FOLLOW_UP_DEAL_FORMS = frozenset({
     "reshuffle",
 })
 _FOLLOW_UP_DEAL_AGAIN = re.compile(r"\b(?:deal|draw)\s+(?:again|another|more|new)\b", re.IGNORECASE)
-_NEGATIONS = frozenset({"не", "don't", "dont", "never"})
+_NEGATIONS = frozenset({"не", "don't", "dont", "not", "never"})
+# «не треба розкидати таро»: a modal between the negation and the deal verb.
+_NEGATED_MODALS = frozenset({"треба", "потрібно", "варто", "можна"})
 # Words that may follow a bare follow-up deal verb besides the deal fillers.
 _FOLLOW_UP_FILLERS = frozenset({"раз", "знову", "заново", "again"})
 # Without a tarot noun, only an imperative deal verb directly before a card noun
@@ -390,6 +392,14 @@ def _lore_before(text: str, tokens: Sequence[_Token], start: int) -> bool:
     return bool(_TAROT_LORE.search(text[clause_start : tokens[start].start]))
 
 
+def _is_negated(tokens: Sequence[_Token], index: int) -> bool:
+    """«не розкидай», «не треба розкидати», "don't draw", "do not deal"."""
+    before = index - 1
+    if before >= 0 and tokens[before].lower in _NEGATED_MODALS:
+        before -= 1
+    return before >= 0 and tokens[before].lower in _NEGATIONS
+
+
 def _tarot_deal_span(text: str, tokens: Sequence[_Token]) -> _DealSpan | None:
     for index, token in enumerate(tokens):
         if not token.is_word or not _TAROT_WORD.fullmatch(token.lower):
@@ -397,6 +407,8 @@ def _tarot_deal_span(text: str, tokens: Sequence[_Token]) -> _DealSpan | None:
         left = _reach_deal_word(tokens, index, -1)
         right = _reach_deal_word(tokens, index, 1)
         if left is None and right is None:
+            continue
+        if any(deal is not None and _is_negated(tokens, deal) for deal in (left, right)):
             continue
         span = _DealSpan(
             start=index if left is None else left,
@@ -431,9 +443,19 @@ def parse_tarot_spread_ask(text: str) -> TarotSpreadAsk | None:
         return None
     if _is_daily_ask(cleaned):
         return TarotSpreadAsk(count=ONE_CARD_COUNT, raw_text=cleaned, daily=True)
-    if _tarot_deal_span(cleaned, _tokens(cleaned)) is None and not _CARD_DEAL.search(cleaned):
+    tokens = _tokens(cleaned)
+    if _tarot_deal_span(cleaned, tokens) is None and not _asks_to_deal_cards(cleaned, tokens):
         return None
     return _spread_ask(cleaned)
+
+
+def _asks_to_deal_cards(cleaned: str, tokens: Sequence[_Token]) -> bool:
+    """«розкинь карти», but not «не розкидай карти»."""
+    verb_at = {token.start: index for index, token in enumerate(tokens)}
+    return any(
+        not _is_negated(tokens, verb_at[match.start()]) if match.start() in verb_at else True
+        for match in _CARD_DEAL.finditer(cleaned)
+    )
 
 
 def parse_tarot_follow_up_deal(text: str) -> TarotSpreadAsk | None:
@@ -459,7 +481,7 @@ def _redeal_verbs(cleaned: str, tokens: Sequence[_Token]) -> list[int]:
     for index, token in enumerate(tokens):
         if not token.is_word or token.lower not in _FOLLOW_UP_DEAL_FORMS:
             continue
-        if index > 0 and tokens[index - 1].lower in _NEGATIONS:
+        if _is_negated(tokens, index):
             continue
         if _lore_before(cleaned, tokens, index):
             continue
