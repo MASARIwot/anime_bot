@@ -19,7 +19,7 @@ from yuko.domain.catalog_browse import (
     looks_like_catalog_browse,
     parse_catalog_browse_ask,
 )
-from yuko.domain.tarot import looks_like_tarot_spread, parse_tarot_spread_ask
+from yuko.domain.tarot import DealtSpread, looks_like_tarot_spread, parse_tarot_spread_ask
 from yuko.domain.gap import GapKind
 from yuko.domain.news_claim import NewsClaimPolicy
 from yuko.domain.replied import RepliedBotMessage
@@ -81,6 +81,8 @@ from yuko.services.polls import (
     wants_poll_photo,
 )
 from yuko.services.tarot import TarotSpreadService, TarotSpreadView
+from yuko.services.tarot_follow_up import TarotFollowUpCover
+from yuko.services.tarot_guard import TarotCardMentions
 from yuko.services.steam_news import (
     SteamNewsCaller,
     SteamNewsPickerService,
@@ -277,6 +279,18 @@ class _TurnState:
     steam_hit: object | None = None
     picker_screen: Screen | None = None
     staff_case: object | None = None
+    reply_prompt: _ReplyPrompt | None = None
+    dealt_spread: DealtSpread | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _ReplyPrompt:
+    """What the reply model was asked this turn, so one retry can ask again."""
+
+    system: str
+    user_text: str
+    images: tuple[bytes, ...]
+    image_mime: str
 
 
 class ChatTurnLock:
@@ -511,6 +525,7 @@ class TurnService:
         steam_news_tool: SteamNewsCaller | None = None,
         catalog_browse: object | None = None,
         tarot_spread: TarotSpreadService | None = None,
+        tarot_cover: TarotFollowUpCover | None = None,
         ops: object | None = None,
         watch: object | None = None,
         reports: object | None = None,
@@ -552,6 +567,9 @@ class TurnService:
         self._catalog_browse = catalog_browse
         self._tarot_spread = (
             tarot_spread if tarot_spread is not None else TarotSpreadService(pending=pending)
+        )
+        self._tarot_cover = tarot_cover or TarotFollowUpCover(
+            self._tarot_spread.reader, TarotCardMentions(self._tarot_spread.cards())
         )
         self._ops = ops
         self._watch = watch
@@ -632,6 +650,7 @@ class TurnService:
         await self._collapse_duplicate_reply(state)
         self._fit_reply_length(state)
         self._ground_news_claim(state)
+        await self._cover_dealt_spread(state)
         await self._soften_group_trailing_emoji(state)
         await self.persist(state)
         return self.present(state)
@@ -1253,7 +1272,11 @@ class TurnService:
             previous_reply=previous_reply,
             reply_length=reply_length,
         )
-        parts = [state.recalled_block, state.tool_context, state.reply_context, state.text]
+        state.dealt_spread = await self._replied_spread(state)
+        spread_cue = (
+            self._tarot_cover.instruction(state.dealt_spread) if state.dealt_spread else ""
+        )
+        parts = [state.recalled_block, state.tool_context, state.reply_context, state.text, spread_cue]
         user_text = "\n\n".join(part for part in parts if part)
         images: tuple[bytes, ...] = ()
         if state.request.media_bytes_list:
@@ -1270,23 +1293,69 @@ class TurnService:
         elif images:
             # Mention/reply attached media even when the classifier picked another intent.
             user_text += "\n\n[User shared media with this message. Consider the image(s) when answering.]"
+        state.reply_prompt = _ReplyPrompt(
+            system=system,
+            user_text=user_text,
+            images=images,
+            image_mime=state.request.media_mime or "image/jpeg",
+        )
+        state.draft = await self._generate_reply(state, state.reply_prompt)
+
+    async def _generate_reply(self, state: _TurnState, prompt: _ReplyPrompt) -> ReplyDraft:
+        """One reply model call; a failure becomes the fallback line."""
         try:
-            state.draft = await timed(
+            return await timed(
                 self._metrics,
                 MetricName.LLM_REPLY,
                 self._reply.generate(
-                    system=system,
-                    user_text=user_text,
+                    system=prompt.system,
+                    user_text=prompt.user_text,
                     deps=self._deps(state),
-                    images=images,
-                    image_mime=state.request.media_mime or "image/jpeg",
+                    images=prompt.images,
+                    image_mime=prompt.image_mime,
                 ),
             )
         except Exception as exc:
             logger.warning("Reply model failed for chat %s", state.request.chat_id)
-            state.draft = ReplyDraft(text=catalog(state.language).FALLBACK, language=state.language)
             if self._ops is not None:
                 await self._ops.publish(await self._ops.note_openai_error(exc))
+            return ReplyDraft(text=catalog(state.language).FALLBACK, language=state.language)
+
+    async def _replied_spread(self, state: _TurnState) -> DealtSpread | None:
+        """The dealt spread this message replies to, if it replies to one."""
+        message_id = state.request.reply_to_message_id
+        if state.replied is None or not state.replied.whole or message_id is None:
+            return None
+        return await self._tarot_spread.spread_for_message(state.request.chat_id, message_id)
+
+    async def _cover_dealt_spread(self, state: _TurnState) -> None:
+        """A reply about a dealt spread names every dealt card, or the template recap goes out.
+
+        One retry names the cards the first reply left out. The recap never re-deals:
+        it reads the stored deal.
+        """
+        spread, prompt, draft = state.dealt_spread, state.reply_prompt, state.draft
+        if spread is None or prompt is None or draft is None:
+            return
+        coverage = self._tarot_cover.coverage(draft.text, spread)
+        if coverage.complete:
+            return
+        state.steps.append("tarot_cover_retry")
+        retry = replace(
+            prompt,
+            user_text=f"{prompt.user_text}\n\n{self._tarot_cover.retry_note(spread, coverage)}",
+        )
+        retried = await self._generate_reply(state, retry)
+        retried = replace(
+            retried,
+            text=_NEWS_CLAIM.fit(retried.text, evidence=state.tool_context, language=state.language),
+        )
+        if self._tarot_cover.coverage(retried.text, spread).complete:
+            state.draft = retried
+            return
+        logger.info("Tarot follow-up still dropped a card in chat %s; sent the recap", state.request.chat_id)
+        state.steps.append("tarot_recap")
+        state.draft = ReplyDraft(text=self._tarot_cover.recap(spread), language=spread.language)
 
     def _already_said_draft(self, state: _TurnState, draft: ReplyDraft) -> ReplyDraft:
         return ReplyDraft(

@@ -82,6 +82,8 @@ from yuko.services.recall import RecallService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
 from yuko.services.tarot import TarotSpreadService
 from yuko.services.tarot_analysis import TarotAnalysisGuard, TarotAnalysisService
+from yuko.services.tarot_follow_up import TarotFollowUpCover
+from yuko.services.tarot_guard import TarotCardMentions
 from yuko.services.turn import TurnService
 from yuko.settings import ConfigLoader
 from yuko.telegram.context import BotIdentity
@@ -305,6 +307,7 @@ async def build_runtime(
         steam_news_tool=steam_news_tool,
         catalog_browse=catalog_browse,
         tarot_spread=tarot_spread,
+        tarot_cover=TarotFollowUpCover(tarot_spread.reader, TarotCardMentions(tarot_deck.cards())),
         ops=ops_service,
         watch=watch_service,
         reports=reports,

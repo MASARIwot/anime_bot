@@ -15,6 +15,7 @@ from yuko.domain.tarot import (
     TAROT_ANALYSIS_VERB,
     TAROT_SPREAD_KIND,
     DealtCard,
+    DealtSpread,
     TarotAnalysisInput,
     TarotQuestion,
     TarotSpreadAsk,
@@ -120,6 +121,9 @@ class TarotSpreadService:
     @property
     def reader(self) -> TarotReader:
         return self._reader
+
+    def cards(self) -> tuple[TarotCard, ...]:
+        return tuple(self._deck.cards())
 
     def parse(self, text: str) -> TarotSpreadAsk | None:
         return parse_tarot_spread_ask(text)
@@ -473,6 +477,25 @@ class TarotSpreadService:
             page = _PAGE_VERBS[verb]
             return page if page < count else None
         return None
+
+    async def spread_for_message(self, chat_id: int, message_id: int) -> DealtSpread | None:
+        """The spread dealt in one bot message, read from its stored deal."""
+        if self._pending is None:
+            return None
+        action = await self._pending.find_for_prompt(chat_id, message_id, kind=TAROT_SPREAD_KIND)
+        if action is None:
+            return None
+        return self.spread_from_payload(action.payload)
+
+    def spread_from_payload(self, payload: dict) -> DealtSpread | None:
+        dealt = self.dealt_from_payload(payload)
+        if not dealt:
+            return None
+        return DealtSpread(
+            cards=dealt,
+            question=self.question_from_payload(payload),
+            language="en" if payload.get("language") == "en" else "uk",
+        )
 
     def dealt_from_payload(self, payload: dict) -> tuple[DealtCard, ...]:
         raw = payload.get("cards") or []

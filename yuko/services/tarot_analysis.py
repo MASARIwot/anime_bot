@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from collections.abc import Iterable
 from functools import partial
 
@@ -22,6 +21,7 @@ from yuko.i18n import catalog
 from yuko.repositories.messages import MessageRepository
 from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.services.tarot import TarotSpreadService
+from yuko.services.tarot_guard import TarotCardMentions
 
 logger = logging.getLogger(__name__)
 
@@ -30,54 +30,25 @@ ANALYSIS_PAYLOAD_KEY = "analysis"
 DEFAULT_ANALYSIS_TIMEOUT_SECONDS = 12.0
 ANALYSIS_MAX_CHARS = 2000
 
-_APOSTROPHES = str.maketrans({"’": "'", "ʼ": "'"})
-# Case endings a model may put on a Ukrainian title word («Королеву», «Тузом»).
-_ENDINGS = (
-    "ами|ями|ові|еві|ого|ому|ою|ею|єю|ом|ем|єм|ів|їв|ам|ям|ах|ях|им|ім|ій|ої|ий|их|"
-    "а|я|у|ю|і|ї|е|є|о|и|ь|й|'s|s"
-)
-_SOFT_TAIL = "аяоеєьйіиїю"
-
-
-def _word_pattern(word: str) -> str:
-    stem = word[:-1] if len(word) > 3 and word[-1] in _SOFT_TAIL else word
-    return f"{re.escape(stem)}(?:{_ENDINGS})?"
-
-
-def _title_pattern(title: str) -> re.Pattern[str]:
-    words = title.translate(_APOSTROPHES).split()
-    if len(words) > 1 and words[0] == "The":
-        words = words[1:]
-    body = r"\s+".join(_word_pattern(word) for word in words)
-    return re.compile(rf"(?<![\w']){body}(?![\w'])")
-
-
 class TarotAnalysisGuard:
     """Reject a model reading that drops a dealt card or names a card outside the spread."""
 
     def __init__(self, cards: Iterable[TarotCard]) -> None:
-        self._patterns: list[tuple[str, str, re.Pattern[str]]] = []
+        cards = tuple(cards)
+        self._mentions = TarotCardMentions(cards)
         self._keys_by_title: dict[str, str] = {}
         for card in cards:
-            for title in (card.title_uk, card.title_en):
-                self._patterns.append((card.key, title, _title_pattern(title)))
-                self._keys_by_title[title] = card.key
+            self._keys_by_title[card.title_uk] = card.key
+            self._keys_by_title[card.title_en] = card.key
 
     def accepts(self, text: str, reading: TarotAnalysisInput) -> bool:
-        body = (text or "").translate(_APOSTROPHES).strip()
+        body = (text or "").strip()
         if not body or len(body) > ANALYSIS_MAX_CHARS:
             return False
-        dealt_keys = {self._keys_by_title.get(card.title) for card in reading.cards}
-        dealt_titles = {card.title for card in reading.cards}
-        masked = body
-        for key, title, pattern in self._patterns:
-            if title in dealt_titles and not pattern.search(body):
-                return False
-            if key in dealt_keys:
-                masked = pattern.sub(" ", masked)
-        return not any(
-            pattern.search(masked) for key, _title, pattern in self._patterns if key not in dealt_keys
-        )
+        keys = [self._keys_by_title.get(card.title, "") for card in reading.cards]
+        if self._mentions.missing(body, keys, language=reading.language):
+            return False
+        return not self._mentions.names_other_card(body, keys)
 
 
 class TarotAnalysisService:
