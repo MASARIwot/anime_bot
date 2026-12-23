@@ -212,6 +212,7 @@ async def test_mention_review_runs_triage_and_support_buttons(sessions, settings
     assert triage.calls == 1
     assert case.triage_called is True
     assert case.ack == uk.REVIEW_ACK
+    assert case.undelivered_ack == uk.REVIEW_UNDELIVERED
     assert case.staff_text is not None
     assert "Перевірка" in case.staff_text
     assert "образливе" in case.staff_text
@@ -347,6 +348,7 @@ async def test_reply_moderate_opens_support_alert_with_block_no_delete(sessions,
     assert case.report_id is not None
     assert case.moderation_chat_id == settings.moderation_chat_id
     assert case.ack == uk.REVIEW_ACK
+    assert case.undelivered_ack == uk.REVIEW_UNDELIVERED
     assert case.staff_text is not None
     assert "Перевірка" in case.staff_text
     assert "&lt;b&gt;spam&lt;/b&gt;" in case.staff_text

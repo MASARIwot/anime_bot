@@ -307,6 +307,10 @@ REVIEW_STAFF = (
     "<blockquote>{excerpt}</blockquote>"
 )
 REVIEW_ACK = "Looking at that message — sent it to Support."
+REVIEW_UNDELIVERED = (
+    "I couldn't pass that message to Support, so the moderators can't see it yet. "
+    "Try /moderate again in a bit, or message an admin directly."
+)
 REVIEW_REASON = "review"
 WATCH_CLARIFY = "That name is unclear. Choose what to watch, or reply with the exact name."
 WATCH_CLARIFY_EMPTY = "Please clarify the name. Reply with it, and I will offer choices if several match."

@@ -681,12 +681,11 @@ async def cmd_moderate(
         reported_username=replied.from_user.username,
         chat_type=str(message.chat.type),
     )
-    if case.ack:
-        await message.reply(case.ack)
-    await post_staff_case(
+    delivered = await post_staff_case(
         bot=bot,
         reports=reports,
         case=case,
         source=message,
         bot_identity=bot_identity,
     )
+    await message.reply(case.reply_for(delivered=delivered))
