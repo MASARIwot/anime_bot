@@ -142,16 +142,21 @@ class TarotSpreadService:
                 ask_text=request.text,
                 reply_text=request.reply_text,
                 reply_to_message_id=request.reply_to_message_id,
+                reply_to_bot=request.replies_to_bot,
             )
         keys = tuple(card.key for card in self._deck.cards())
         return deal_from_seed(seed, keys, count=ask.count)
 
     def question_for(self, request: TurnRequest) -> TarotQuestion | None:
-        """The question the reading answers: the replied-to line first, then the ask."""
+        """The question the reading answers: a replied-to person's line first, then the ask.
+
+        A reply to the bot never quotes the bot's own earlier answer.
+        """
         read = spread_question(
             ask_text=request.text,
             reply_text=request.reply_text,
             reply_to_message_id=request.reply_to_message_id,
+            reply_to_bot=request.replies_to_bot,
         )
         found = tarot_question(read)
         if found is None and read != request.text:

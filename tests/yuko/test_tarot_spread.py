@@ -132,6 +132,28 @@ def test_reply_ask_reads_the_replied_message() -> None:
     assert deal_from_seed(on_reply, KEYS, count=3) != deal_from_seed(plain, KEYS, count=3)
 
 
+def test_reply_to_the_bot_reads_the_ask_not_the_bot_line() -> None:
+    bot_line = "Як сценарну оцінку: приблизно 50% — затяжна війна"
+    assert (
+        spread_question(
+            ask_text=SPREAD_ASK,
+            reply_text=bot_line,
+            reply_to_message_id=44,
+            reply_to_bot=True,
+        )
+        == SPREAD_ASK
+    )
+    seed = spread_seed(
+        chat_id=-100,
+        message_id=45,
+        ask_text=SPREAD_ASK,
+        reply_text=bot_line,
+        reply_to_message_id=44,
+        reply_to_bot=True,
+    )
+    assert seed == spread_seed(chat_id=-100, message_id=45, ask_text=SPREAD_ASK)
+
+
 def test_seed_is_keyed_to_the_asking_message() -> None:
     first = spread_seed(chat_id=-100, message_id=31, ask_text="/taro")
     assert first == spread_seed(chat_id=-100, message_id=31, ask_text="/taro")

@@ -485,9 +485,14 @@ def spread_question(
     ask_text: str,
     reply_text: str = "",
     reply_to_message_id: int | None = None,
+    reply_to_bot: bool = False,
 ) -> str:
-    """The text a spread reads: the replied-to message for a reply, otherwise the ask."""
-    if reply_to_message_id is not None:
+    """The text a spread reads: the replied-to message for a reply, otherwise the ask.
+
+    A reply to the bot's own message reads the ask: that message is an earlier
+    answer, not the question the asker wants the cards to read.
+    """
+    if reply_to_message_id is not None and not reply_to_bot:
         replied = normalize_seed(reply_text)
         if replied:
             return replied
@@ -501,6 +506,7 @@ def spread_seed(
     ask_text: str,
     reply_text: str = "",
     reply_to_message_id: int | None = None,
+    reply_to_bot: bool = False,
 ) -> str:
     """Key one deal to the asking message, so a repeated ask deals a new spread.
 
@@ -511,6 +517,7 @@ def spread_seed(
         ask_text=ask_text,
         reply_text=reply_text,
         reply_to_message_id=reply_to_message_id,
+        reply_to_bot=reply_to_bot,
     )
     if message_id is None:
         return question

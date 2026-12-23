@@ -27,7 +27,7 @@ from yuko.domain.tarot import (
     parse_tarot_spread_ask,
     tarot_question,
 )
-from yuko.domain.turn import ReplyDraft
+from yuko.domain.turn import ReplyDraft, TurnRequest
 from yuko.i18n import en, uk
 from yuko.repositories.messages import PostgresMessageRepository
 from yuko.repositories.pending_actions import PostgresPendingActionRepository
@@ -192,6 +192,45 @@ def test_reply_spread_answers_the_replied_question() -> None:
     assert service.question_for(request) == TarotQuestion(
         text="чи поїдемо ми влітку на море", yes_no=True
     )
+
+
+# #165: a reply to Yuko's own probability answer quoted that answer, cut at 80 chars.
+LIVE_BOT_REPLY = (
+    "Як сценарну оцінку, не як реальну розвідку чи прогноз: приблизно 50% — затяжна "
+    "війна на виснаження, 30% — заморожування, 20% — інше."
+)
+LIVE_REPLY_ASK = "Нє, розкинь таро і дай аналіз вірогідностей"
+
+
+def _reply_to_yuko(text: str) -> TurnRequest:
+    return turn(
+        text=text,
+        reply_text=LIVE_BOT_REPLY,
+        reply_to_message_id=55,
+        reply_to_user_id=99,
+        chat_type="private",
+        chat_id=7,
+    )
+
+
+def test_reply_to_yuko_does_not_quote_her_earlier_answer() -> None:
+    service = TarotSpreadService()
+    request = _reply_to_yuko(LIVE_REPLY_ASK)
+    assert service.question_for(request) is None
+    view = service.view_for(request, language="uk")
+    assert view is not None
+    assert "Як сценарну" not in view.message.text
+    assert "Відповідь" not in view.message.text
+
+
+def test_reply_to_yuko_quotes_the_current_ask() -> None:
+    service = TarotSpreadService()
+    request = _reply_to_yuko("розкинь таро, що чекає мене завтра?")
+    assert service.question_for(request) == TarotQuestion(text="що чекає мене завтра", yes_no=False)
+    view = service.view_for(request, language="uk")
+    assert view is not None
+    assert "на «що чекає мене завтра»:" in view.message.text
+    assert "Як сценарну" not in view.message.text
 
 
 # --- 3a. Reversed cards get a real reversed line ---------------------------------------

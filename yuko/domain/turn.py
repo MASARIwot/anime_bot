@@ -56,6 +56,11 @@ class TurnRequest:
     # A «Ще раз» tap reruns the stored turn without logging the line again.
     rerun: bool = False
 
+    @property
+    def replies_to_bot(self) -> bool:
+        """Whether this message is a Telegram reply to one of the bot's own messages."""
+        return bool(self.bot_id) and self.reply_to_user_id == self.bot_id
+
 
 REPLY_RETRY_KIND = "reply_retry"
 REPLY_RETRY_VERB = "retry"
