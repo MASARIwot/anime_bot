@@ -236,6 +236,66 @@ def is_collective_question(text: str) -> bool:
     return bool(_PLACE.search(cleaned) or _GROUP.search(cleaned))
 
 
+# A preposition or article right before a group cue: «у світі», «для нас», "in the world".
+_SUBJECT_LEAD_IN = re.compile(
+    r"(?:^|(?<=\s))((?:[ВвУу]|у|для|про|in|In|for|about|the)\s+)$"
+)
+# A carried subject that already names the place or group with its lead-in.
+_SUBJECT_HAS_LEAD_IN = re.compile(
+    r"^(?:[ВвУу]|у|для|про|in|for|about|the)\b",
+    re.IGNORECASE,
+)
+
+
+def collective_subject(text: str) -> str | None:
+    """The place or group phrase that made ``text`` collective, if any.
+
+    «що очікувати наступного тижня в Україні» → «в Україні»;
+    «що чекає у світі» → «у світі»; «що чекає світ» → «світ».
+    """
+    cleaned = text or ""
+    if not is_collective_question(cleaned):
+        return None
+    place = _PLACE.search(cleaned)
+    if place is not None:
+        return place.group(0)
+    group = _GROUP.search(cleaned)
+    if group is None:
+        return None
+    lead = _SUBJECT_LEAD_IN.search(cleaned[: group.start()])
+    if lead is not None:
+        return f"{lead.group(1)}{group.group(0)}"
+    return group.group(0)
+
+
+def continue_follow_up_question(
+    asked: TarotQuestion | None,
+    previous: TarotQuestion | None,
+) -> TarotQuestion | None:
+    """A follow-up that names no new subject keeps the previous collective one.
+
+    «що буде далі» after a spread about Ukraine becomes «що буде далі в Україні»,
+    so the new reading stays impersonal. A follow-up that names a person or a
+    new place keeps its own subject. A bare noun subject («світ») falls back to
+    the previous question, which already reads as a full sentence.
+    """
+    if asked is None or previous is None or not previous.collective:
+        return asked
+    if asked.collective or _PERSONAL.search(asked.text):
+        return asked
+    subject = collective_subject(previous.text)
+    if subject is None:
+        return TarotQuestion(text=previous.text, yes_no=asked.yes_no)
+    if subject.casefold() in asked.text.casefold():
+        return asked
+    if _SUBJECT_HAS_LEAD_IN.match(subject) is None:
+        return TarotQuestion(text=previous.text, yes_no=asked.yes_no)
+    carried = _short_question(f"{asked.text} {subject}")
+    if not is_collective_question(carried):
+        return TarotQuestion(text=previous.text, yes_no=asked.yes_no)
+    return TarotQuestion(text=carried, yes_no=asked.yes_no)
+
+
 @dataclass(frozen=True, slots=True)
 class AnalysisCard:
     """One dealt card as the analysis model sees it."""

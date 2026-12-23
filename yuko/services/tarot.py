@@ -21,6 +21,7 @@ from yuko.domain.tarot import (
     TarotQuestion,
     TarotSpreadAsk,
     TarotSpreadPrompt,
+    continue_follow_up_question,
     daily_seed,
     deal_from_seed,
     parse_tarot_follow_up_deal,
@@ -177,6 +178,29 @@ class TarotSpreadService:
             found = tarot_question(request.text)
         return found
 
+    async def _question_for_deal(
+        self,
+        request: TurnRequest,
+        *,
+        chat_id: int | None,
+        thread_id: int,
+    ) -> TarotQuestion | None:
+        """The reading's question: a named ask keeps its own; a follow-up deal may keep the last collective subject.
+
+        «а тепер розкидай … що буде далі» after a spread about Ukraine names no
+        new subject, so the previous «в Україні» rides on the new question.
+        """
+        asked = self.question_for(request)
+        if parse_tarot_spread_ask(request.text) is not None:
+            return asked
+        previous = await self.latest_spread(
+            request.chat_id if chat_id is None else chat_id,
+            thread_id,
+        )
+        return continue_follow_up_question(
+            asked, None if previous is None else previous.question
+        )
+
     def _today(self) -> date:
         return self._clock().astimezone(DAILY_CARD_ZONE).date()
 
@@ -238,7 +262,9 @@ class TarotSpreadService:
         if in_group and self._recent.is_repeat(request.chat_id, request.user_id, parsed, now=now):
             return self._repeat_view(language=language, daily=parsed.daily)
         dealt = self.deal_for_request(request, parsed)
-        question = self.question_for(request)
+        question = await self._question_for_deal(
+            request, chat_id=chat_id, thread_id=thread_id
+        )
         if in_group:
             self._recent.note(request.chat_id, request.user_id, parsed, now=now)
         action_id = None
