@@ -97,6 +97,7 @@ from yuko.services.steam_news import (
     format_steam_news_context,
     steam_news_ask_from_text,
 )
+from yuko.services.stock import StockCaller, format_stock_context
 from yuko.services.web_ask import (
     WEB_GROUNDING_NOTE,
     WEB_SEARCH_EMPTY_QUERY,
@@ -534,6 +535,7 @@ class TurnService:
         picker: object | None = None,
         steam_news: SteamNewsPickerService | None = None,
         steam_news_tool: SteamNewsCaller | None = None,
+        stock_tool: StockCaller | None = None,
         catalog_browse: object | None = None,
         tarot_spread: TarotSpreadService | None = None,
         tarot_cover: TarotFollowUpCover | None = None,
@@ -575,6 +577,7 @@ class TurnService:
         self._picker = picker
         self._steam_news = steam_news
         self._steam_news_tool = steam_news_tool
+        self._stock_tool = stock_tool
         self._catalog_browse = catalog_browse
         self._tarot_spread = (
             tarot_spread if tarot_spread is not None else TarotSpreadService(pending=pending)
@@ -1284,6 +1287,13 @@ class TurnService:
                 )
                 await self._note_steam_news(state, feed)
                 state.tool_context = format_steam_news_context(feed, language=state.language)
+            elif state.intent == "stock" and self._stock_tool is not None:
+                snapshot = await timed(
+                    self._metrics,
+                    MetricName.TOOL_STOCK,
+                    self._stock_tool.call(query=state.query),
+                )
+                state.tool_context = format_stock_context(snapshot, language=state.language)
             elif state.intent == "steam_search" and self._steam is not None:
                 await timed(
                     self._metrics, MetricName.TOOL_STEAM, self._prefetch_steam(state, today=today)
@@ -2160,6 +2170,7 @@ class TurnService:
             recalled_context=state.recalled_block,
             media=media,
             steam_news=self._steam_news_tool,
+            stock=self._stock_tool,
         )
 
 

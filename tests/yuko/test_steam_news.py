@@ -592,6 +592,7 @@ async def test_reply_agent_registers_steam_news_tool(settings) -> None:
     agent = PydanticReplyAgent(ModelClient(settings))
     names = agent.registered_tool_names()
     assert "steam_news" in names
+    assert "stock" in names
     tool = SteamNewsTool(FakeSteam(), FakeSteamNewsSource())
     deps = AgentDeps(
         chat_id=7,

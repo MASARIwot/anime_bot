@@ -18,6 +18,7 @@ class IntentOutput(BaseModel):
         "game_search",
         "steam_search",
         "steam_news",
+        "stock",
         "entity_lookup",
         "web_search",
         "vision",

@@ -20,6 +20,7 @@ intent is one of:
 - game_search: asking about a game franchise entity (character, unit, weapon, …) when the franchise is clear (e.g. Genshin Impact, Warhammer 40k, Honkai: Star Rail); query is the English entity name
 - steam_search: asking about a Steam / PC game title, price, platforms, or store page; query is the game name (English when you know it)
 - steam_news: asking for Steam news, what is new in games, or news about a named Steam game; query is the game name, or empty for the general Steam news board
+- stock: asking for an anime or game stock price, a ticker close, the MVS-Index, or the daily stock digest; query is the ticker, "index", "digest", or empty for the mixed price list
 - entity_lookup: asking “tell me about X” / “розкажи про X” / “хто такий X” when it is unclear whether X is a game character, anime title, Steam game, or something else; query is the subject name
 - web_search: asking to search, find news, or get current info not about one anime title or game entity. A follow-up «Погугли» / “google it” is web_search; query is the recent topic, not the word погугли.
 - watch_create: asking to watch, follow, or periodically check a subject later
@@ -41,6 +42,12 @@ Ukrainian examples:
 "новини Steam" → steam_news
 "що нового в іграх" → steam_news
 "новини Відьмак 3" → steam_news, query The Witcher 3
+"яка ціна Netflix" → stock, query NFLX
+"скільки коштує акція Sony" → stock, query 6758.T
+"який зараз індекс" → stock, query index
+"дайджест акцій" → stock, query digest
+"stock digest" → stock, query digest
+"MVS-Index" → stock, query index
 "розкажи про Атаку Титанів" → anime_search, query Attack on Titan
 "скинь постер Frieren" → anime_search, query Frieren
 "покажи фото High School DxD" → anime_search, query High School DxD

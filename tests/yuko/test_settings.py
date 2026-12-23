@@ -92,6 +92,7 @@ def test_franchise_and_anilist_defaults(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.delenv("STARRAIL_ASSET_BASE", raising=False)
     monkeypatch.delenv("STEAM_STORE_BASE", raising=False)
     monkeypatch.delenv("ANILIST_API_URL", raising=False)
+    monkeypatch.delenv("STOCK_API_URL", raising=False)
     config = ConfigLoader.from_environment(_env_file=None)
     assert config.genshin_api_base == "https://gi.yatta.moe/api/v2/en"
     assert config.genshin_asset_base == "https://gi.yatta.moe/assets/UI"
@@ -100,6 +101,7 @@ def test_franchise_and_anilist_defaults(monkeypatch: pytest.MonkeyPatch) -> None
     assert config.starrail_asset_base == "https://sr.yatta.moe/hsr/assets/UI"
     assert config.steam_store_base == "https://store.steampowered.com"
     assert config.anilist_api_url == "https://graphql.anilist.co"
+    assert config.stock_api_url == "http://api:8000"
     monkeypatch.setenv("GENSHIN_API_BASE", "https://genshin.example/api/")
     monkeypatch.setenv("GENSHIN_ASSET_BASE", "https://cdn.example/ui/")
     monkeypatch.setenv("WARHAMMER40K_API_BASE", "https://wahapedia.example/wh40k11ed/")
@@ -107,6 +109,7 @@ def test_franchise_and_anilist_defaults(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setenv("STARRAIL_ASSET_BASE", "https://cdn.example/hsr/")
     monkeypatch.setenv("STEAM_STORE_BASE", "https://store.example/")
     monkeypatch.setenv("ANILIST_API_URL", "https://anilist.example/graphql/")
+    monkeypatch.setenv("STOCK_API_URL", "http://stock.example:8000/")
     config = ConfigLoader.from_environment(_env_file=None)
     assert config.genshin_api_base == "https://genshin.example/api"
     assert config.genshin_asset_base == "https://cdn.example/ui"
@@ -115,6 +118,7 @@ def test_franchise_and_anilist_defaults(monkeypatch: pytest.MonkeyPatch) -> None
     assert config.starrail_asset_base == "https://cdn.example/hsr"
     assert config.steam_store_base == "https://store.example"
     assert config.anilist_api_url == "https://anilist.example/graphql"
+    assert config.stock_api_url == "http://stock.example:8000"
 
 
 def test_config_loader_keeps_validated_settings(monkeypatch: pytest.MonkeyPatch) -> None:
