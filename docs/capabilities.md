@@ -22,6 +22,8 @@ Her name counts only as a whole word: «Юко», «Юка», «Юкочко» /
 
 «Юко друкує…» (or the private draft) appears only once she has decided to answer. An ignored line, and anything from someone who used `/dontreadme`, gets no typing cue.
 
+A private reply over Telegram's 4096-character limit arrives as several messages, with any buttons on the last one. In a group, a reply that long is cut to one message ending in «…». A photo caption over 1024 characters is cut at a word, never inside formatting; in a private chat the rest follows as text.
+
 Group tone is short café chat, PG-17. Private chats can be freer when the user steers that way. She may attach a sticker when the mood fits.
 
 If a reply model call fails or hits its deadline, she sends «Хвилинку, думки розбіглися. Напиши ще раз?» with an owner-bound **Ще раз** button. Only the person whose turn failed can tap it; the tap reruns that same turn, including the photo or clip from the stored Telegram file. In a group, an unnamed keyword ask that fails stays silent.

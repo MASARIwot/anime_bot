@@ -22,6 +22,7 @@ from yuko.repositories.ops import OpsRepository
 from yuko.telegram.presenters.escaping import prepared_text
 from yuko.telegram.presenters.keyboards import markup_for
 from yuko.telegram.presenters.rich import rich_message_for
+from yuko.telegram.presenters.text_layout import TEXT_LAYOUT
 
 logger = logging.getLogger(__name__)
 
@@ -239,7 +240,7 @@ async def deliver_media(
                 logger.warning("Callback post failed")
             await _send_follow_up(message, outcome.follow_up, **kwargs)
         return
-    caption = (outcome.photo_caption or "")[:1024]
+    caption = TEXT_LAYOUT.caption(outcome.photo_caption or "", html=True)
     # Rich text detail without attaching the same keyboard twice on the photo.
     if outcome.post is not None and outcome.post.rich is not None and markup is None:
         from yuko.telegram.presenters.send import send_screen

@@ -16,7 +16,7 @@ from aiogram.types import EphemeralMessageParameters, FSInputFile, Message
 from yuko.domain.view import RichDocument
 from yuko.telegram.presenters.rich import rich_message_for
 
-from yuko.domain.turn import OutgoingMessage, TurnResult
+from yuko.domain.turn import TurnResult
 from yuko.domain.view import Screen
 from yuko.i18n import catalog as strings
 from yuko.services.memory import MemoryService
@@ -27,6 +27,8 @@ from yuko.telegram.presenters.escaping import prepared_text
 from yuko.domain.poll import PollPrompt
 from yuko.domain.watch import WatchPrompt
 from yuko.telegram.presenters.keyboards import force_reply_for, markup_for
+from yuko.telegram.presenters.text_layout import TEXT_LAYOUT
+from yuko.domain.text_limits import CAPTION_LIMIT, MESSAGE_LIMIT
 
 logger = logging.getLogger(__name__)
 
@@ -337,7 +339,7 @@ async def send_poll_prompt(
     photo = photo_url or prompt.photo_url
     sent = None
     if photo:
-        body = prepared_text(screen.text, already_html=screen.html)[:1024]
+        body = TEXT_LAYOUT.caption(screen.text, html=screen.html)
         markup = markup_for(screen, bot_username=bot_username)
         try:
             sent = await message.answer_photo(
@@ -436,12 +438,10 @@ async def _send_poster(
     caption_bits = [str(title)]
     if score not in (None, "", "N/A"):
         caption_bits.append(str(score))
-    caption = prepared_text(" — ".join(caption_bits), already_html=False, autolink=False)
+    plain = " — ".join(caption_bits)
     if anime.get("trailer_url"):
-        caption += "\n" + prepared_text(
-            str(anime["trailer_url"]), already_html=False, autolink=False
-        )
-    caption = caption[:1024]
+        plain += "\n" + str(anime["trailer_url"])
+    caption = TEXT_LAYOUT.caption(plain, html=False, autolink=False)
     try:
         await bot.send_chat_action(message.chat.id, ChatAction.UPLOAD_PHOTO)
         await message.answer_photo(
@@ -454,6 +454,50 @@ async def _send_poster(
     except Exception:
         logger.warning("Poster send failed for chat %s", message.chat.id)
         return False
+
+
+def reply_parts(text: str, *, html: bool, private: bool, caption: bool) -> list[str]:
+    """A DM reply splits into Telegram-sized parts; a group reply stays one part.
+
+    With ``caption`` the first part fits a photo caption.
+    """
+    first_limit = CAPTION_LIMIT if caption else MESSAGE_LIMIT
+    if private:
+        return TEXT_LAYOUT.split(text, html=html, first_limit=first_limit) or [""]
+    return [TEXT_LAYOUT.fit(text, html=html, limit=first_limit)]
+
+
+def _markup_on_last(send_kwargs: dict, markup, *, last: bool) -> dict:
+    kwargs = dict(send_kwargs)
+    if markup is not None and last:
+        kwargs["reply_markup"] = markup
+    return kwargs
+
+
+async def _send_follow_up_parts(
+    message: Message,
+    parts: list[str],
+    *,
+    markup,
+    disable_preview: bool,
+) -> list[Message]:
+    """Send the rest of a split reply in order; buttons ride on the last part."""
+    sent: list[Message] = []
+    for index, part in enumerate(parts):
+        last = index == len(parts) - 1
+        try:
+            sent.append(
+                await message.answer(
+                    part,
+                    parse_mode=ParseMode.HTML,
+                    disable_web_page_preview=disable_preview,
+                    reply_markup=markup if last else None,
+                )
+            )
+        except Exception:
+            logger.warning("Reply part %s send failed for chat %s", index + 2, message.chat.id)
+            break
+    return sent
 
 
 async def send_turn_result(
@@ -529,80 +573,79 @@ async def send_turn_result(
             )
 
         private = result.chat_type == "private" or str(message.chat.type) == "private"
+        markup = markup_for(result.screen, bot_username=bot_username) if result.screen is not None else None
         for outgoing in result.messages:
             if not outgoing.text:
                 continue
             text = outgoing.text
             if poster_expected and not poster_sent:
                 text = honest_poster_text(text, language=result.language)
-                outgoing = OutgoingMessage(
-                    text=text,
-                    sticker_file_id=outgoing.sticker_file_id,
-                    photo_file_id=outgoing.photo_file_id,
-                    photo_url=outgoing.photo_url,
-                    photo_path=outgoing.photo_path,
-                    sticker_mood=outgoing.sticker_mood,
-                    html=outgoing.html,
-                    disable_preview=outgoing.disable_preview,
-                    reply_context=outgoing.reply_context,
-                )
-            body = prepared_text(outgoing.text, already_html=outgoing.html)
-            reply_kwargs = dict(send_kwargs)
-            if result.screen is not None:
-                reply_kwargs["reply_markup"] = markup_for(result.screen, bot_username=bot_username)
-            if private and len(outgoing.text) >= DRAFT_MIN_CHARS and not outgoing.photo_path:
+            photo_path = outgoing.photo_path
+            has_photo = bool(photo_path and Path(photo_path).is_file())
+            parts = reply_parts(text, html=outgoing.html, private=private, caption=has_photo)
+            if private and len(text) >= DRAFT_MIN_CHARS and not photo_path:
                 await show_draft(
                     bot,
                     message.chat.id,
                     message.message_id or 1,
-                    body,
+                    parts[0],
                     thread_id,
                 )
+            sent_messages: list[Message] = []
             try:
-                photo_path = outgoing.photo_path
-                if photo_path and Path(photo_path).is_file():
+                if has_photo:
                     sent = await message.reply_photo(
                         FSInputFile(photo_path),
-                        caption=body[:1024],
+                        caption=parts[0],
                         parse_mode=ParseMode.HTML,
-                        **reply_kwargs,
+                        **_markup_on_last(send_kwargs, markup, last=len(parts) == 1),
                     )
                 elif result.screen is not None and result.screen.rich is not None:
                     sent = await send_screen(message, result.screen, bot_username=bot_username)
                     if sent is None:
                         continue
+                    parts = parts[:1]
                 else:
                     sent = await message.reply(
-                        body,
+                        parts[0],
                         parse_mode=ParseMode.HTML,
                         disable_web_page_preview=outgoing.disable_preview,
-                        **reply_kwargs,
+                        **_markup_on_last(send_kwargs, markup, last=len(parts) == 1),
                     )
+                sent_messages = [sent]
             except Exception:
                 logger.warning("Reply send failed for chat %s", message.chat.id)
-                if outgoing.photo_path:
-                    try:
-                        sent = await message.reply(
-                            body,
-                            parse_mode=ParseMode.HTML,
-                            disable_web_page_preview=True,
-                            **reply_kwargs,
-                        )
-                    except Exception:
-                        logger.warning("Reply send failed for chat %s", message.chat.id)
-                        continue
-                else:
+                if not photo_path:
                     continue
+                parts = reply_parts(text, html=outgoing.html, private=private, caption=False)
+                try:
+                    sent = await message.reply(
+                        parts[0],
+                        parse_mode=ParseMode.HTML,
+                        disable_web_page_preview=True,
+                        **_markup_on_last(send_kwargs, markup, last=len(parts) == 1),
+                    )
+                except Exception:
+                    logger.warning("Reply send failed for chat %s", message.chat.id)
+                    continue
+                sent_messages = [sent]
+            sent_messages += await _send_follow_up_parts(
+                message,
+                parts[1:],
+                markup=markup,
+                disable_preview=outgoing.disable_preview,
+            )
             if result.tarot_prompt is not None and tarot is not None:
-                await tarot.bind(result.tarot_prompt.action_id, stored_message_id(sent))
+                await tarot.bind(result.tarot_prompt.action_id, stored_message_id(sent_messages[0]))
             if result.kind in {"reply", "fallback"} and result.user_id is not None:
-                await turns.record_sent_reply(
-                    chat_id=message.chat.id,
-                    message_id=sent.message_id,
-                    user_id=result.user_id,
-                    snippet=outgoing.text,
-                    reply_context=outgoing.reply_context,
-                )
+                for delivered in sent_messages:
+                    await turns.record_sent_reply(
+                        chat_id=message.chat.id,
+                        message_id=delivered.message_id,
+                        user_id=result.user_id,
+                        snippet=text,
+                        reply_context=outgoing.reply_context,
+                    )
 
     await send_confirmations(
         bot=bot,

@@ -42,7 +42,7 @@ from yuko.services.callbacks import CallbackService
 from yuko.services.commands import CommandService
 from yuko.services.memory import MemoryService
 from yuko.services.menu import MenuService
-from yuko.services.picker import AnimePickerService, split_caption
+from yuko.services.picker import AnimePickerService
 from yuko.services.privacy import PrivacyService
 from yuko.telegram.context import BotIdentity, apply_prepared_media, turn_request_from_message
 from yuko.telegram.media import PreparedMedia, prepare_media
@@ -288,12 +288,6 @@ def test_video_limits_and_keyframe_count() -> None:
     stamps = keyframe_timestamps(10)
     assert len(stamps) == 4
     assert stamps == sorted(stamps)
-
-
-def test_caption_overflow_continues_after_limit() -> None:
-    head, rest = split_caption("a" * 20 + "\n" + "b" * 20, limit=24)
-    assert len(head) <= 24
-    assert rest is not None and rest.startswith("b")
 
 
 def test_media_download_does_not_build_a_token_url() -> None:

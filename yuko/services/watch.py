@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from yuko.agents.deps import AgentDeps
 from yuko.agents.research import ResearchReport, ResearchReporter
+from yuko.domain.text_limits import PlainTextSplitter, telegram_length
 from yuko.domain.turn import TurnRequest, TurnResult
 from yuko.domain.view import Button, CallbackOutcome, Screen, TelegramCopy
 from yuko.domain.watch import WatchPrompt, WatchTask
@@ -32,6 +33,8 @@ DEFAULT_TIMEZONE = "Europe/Kyiv"
 DEFAULT_HOUR = 10
 ACTION_TTL = timedelta(days=1)
 FAILURE_LIMIT = 3
+REPORT_LIMIT = 3900
+REPORT_TITLE_LIMIT = 256
 
 GENERIC_NAMES = {
     "anime",
@@ -214,21 +217,24 @@ def report_hash(report: ResearchReport) -> str:
 
 
 def format_report(report: ResearchReport, *, short: bool = False) -> str:
-    title = escape(report.title or "")
+    """Report HTML whose visible text fits ``REPORT_LIMIT``; plain parts are cut before escaping."""
+    plain = PlainTextSplitter()
+    title = plain.fit(report.title or "", REPORT_TITLE_LIMIT)
     findings = report.findings or ""
     if short and len(findings) > 400:
         findings = findings[:400].rstrip() + "…"
-    lines = [f"<b>{title}</b>", escape(findings)]
-    if not short:
-        for source in report.sources[:6]:
-            text = str(source or "").strip()
-            if text.startswith("http://") or text.startswith("https://"):
-                href = html.escape(text, quote=True)
-                lines.append(f'<a href="{href}">{escape(text)}</a>')
-            else:
-                lines.append(escape(text))
-    body = "\n".join(line for line in lines if line)
-    return body[:3900]
+    sources = [] if short else [str(source or "").strip() for source in report.sources[:6]]
+    sources = [text for text in sources if text]
+    used = sum(telegram_length(text) + 1 for text in (title, *sources))
+    findings = plain.fit(findings, max(REPORT_LIMIT - used, 0))
+    lines = [f"<b>{escape(title)}</b>", escape(findings)]
+    for text in sources:
+        if text.startswith("http://") or text.startswith("https://"):
+            href = html.escape(text, quote=True)
+            lines.append(f'<a href="{href}">{escape(text)}</a>')
+        else:
+            lines.append(escape(text))
+    return "\n".join(line for line in lines if line)
 
 
 def delivery_place(task: WatchTask, language: str) -> str:

@@ -37,16 +37,6 @@ def snapshot_show(show: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def split_caption(caption: str, limit: int = 1024) -> tuple[str, str | None]:
-    """Split a long caption for Telegram photo limits (kept for callers/tests)."""
-    if len(caption) <= limit:
-        return caption, None
-    cut = caption.rfind("\n", 0, limit)
-    if cut < limit // 2:
-        cut = limit
-    return caption[:cut], caption[cut:].lstrip()
-
-
 class AnimePickerService:
     def __init__(
         self,
