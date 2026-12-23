@@ -20,6 +20,7 @@ from yuko.domain.catalog_browse import (
     parse_catalog_browse_ask,
 )
 from yuko.domain.tarot import DealtSpread, looks_like_tarot_spread, parse_tarot_spread_ask
+from yuko.domain.forecast import ForecastOddsPolicy, gives_percentages
 from yuko.domain.gap import GapKind
 from yuko.domain.news_claim import NewsClaimPolicy
 from yuko.domain.replied import RepliedBotMessage
@@ -116,6 +117,7 @@ from yuko.services.stickers import StickerCatalog
 logger = logging.getLogger(__name__)
 _REPLY_LENGTH = ReplyLengthPolicy()
 _NEWS_CLAIM = NewsClaimPolicy()
+_FORECAST_ODDS = ForecastOddsPolicy()
 REPLY_SNIPPET_MAX_CHARS = 200
 # A whole three-card spread with question and answer fits well under this.
 REPLY_CONTEXT_MAX_CHARS = 2000
@@ -667,6 +669,7 @@ class TurnService:
             self._ground_news_claim(state)
         await self._cover_dealt_spread(state)
         if not state.reply_failed:
+            await self._refuse_forecast_odds(state)
             await self._soften_group_trailing_emoji(state)
         await self._settle_failed_reply(state)
         await self.persist(state)
@@ -958,7 +961,9 @@ class TurnService:
         has_bytes = bool(request.media_bytes_list or request.media_bytes)
         if wants_media_analysis(state.text, request.media_kind, has_bytes=has_bytes):
             return None
-        ask = parse_tarot_spread_ask(state.text)
+        ask = parse_tarot_spread_ask(state.text) or await self._tarot_spread.follow_up_ask(
+            state.text, chat_id=request.chat_id, thread_id=request.thread_id
+        )
         if ask is None:
             return None
         view = await self._tarot_spread.open_view(
@@ -1500,6 +1505,27 @@ class TurnService:
         logger.info("Tarot follow-up still dropped a card in chat %s; sent the recap", state.request.chat_id)
         state.steps.append("tarot_recap")
         state.draft = ReplyDraft(text=self._tarot_cover.recap(spread), language=spread.language)
+
+    async def _refuse_forecast_odds(self, state: _TurnState) -> None:
+        """Invented odds on a war, or odds read from a spread, never go out.
+
+        The reply becomes a short refusal plus the latest spread's own reading
+        (its mood, read from the stored deal), or a hint to ask for one.
+        """
+        draft = state.draft
+        if draft is None or not gives_percentages(draft.text):
+            return
+        spread = state.dealt_spread or await self._tarot_spread.latest_spread(
+            state.request.chat_id, state.request.thread_id
+        )
+        if not _FORECAST_ODDS.blocks(ask=state.text, reply=draft.text, tarot_context=spread is not None):
+            return
+        state.steps.append("forecast_odds_refused")
+        strings = catalog(state.language)
+        mood = self._tarot_cover.recap(spread) if spread is not None else strings.FORECAST_ODDS_DEAL_HINT
+        state.draft = ReplyDraft(
+            text=f"{strings.FORECAST_ODDS_REFUSAL}\n{mood}", language=state.language
+        )
 
     def _already_said_draft(self, state: _TurnState, draft: ReplyDraft) -> ReplyDraft:
         return ReplyDraft(

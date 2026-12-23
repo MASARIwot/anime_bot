@@ -16,6 +16,7 @@ from functools import partial
 
 from yuko.agents.tarot_analysis import TarotAnalyst
 from yuko.data.tarot import TarotCard
+from yuko.domain.forecast import gives_percentages
 from yuko.domain.tarot import TarotAnalysisInput
 from yuko.domain.view import CallbackOutcome, CallbackReply
 from yuko.domain.watch import PendingAction
@@ -118,9 +119,9 @@ class TarotAnalysisGuard:
         return trimmed if self.accepts(trimmed, reading) else None
 
     def accepts(self, text: str, reading: TarotAnalysisInput) -> bool:
-        """Every dealt card named, no other card, and short enough to send."""
+        """Every dealt card named, no other card, no invented odds, and short enough to send."""
         body = (text or "").strip()
-        if not body or len(body) > ANALYSIS_MAX_CHARS:
+        if not body or len(body) > ANALYSIS_MAX_CHARS or gives_percentages(body):
             return False
         keys = self._keys(reading)
         if self._mentions.missing(body, keys, language=reading.language):

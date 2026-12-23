@@ -9,6 +9,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 
+from yuko.domain.forecast import asks_for_odds
+
 _BOT_NOISE = re.compile(
     r"@?\b(?:yuko|юко|yoko|youko|юка|йоко)(?:_bot)?\b",
     re.IGNORECASE,
@@ -73,6 +75,29 @@ _FUZZY_DEAL_FORMS = (
     "reading",
 )
 _FUZZY_DEAL_MIN_LEN = 6
+# Right after a spread, an imperative deal verb alone («а тепер розкидай») asks
+# for a new deal: the tarot noun is already on the table. Exact forms only:
+# «розклад» (a timetable) and «розкидає» are one edit away.
+_FOLLOW_UP_DEAL_FORMS = frozenset({
+    "розкинь",
+    "розкиньте",
+    "розкидай",
+    "розкидайте",
+    "розклади",
+    "розкладіть",
+    "витягни",
+    "витягніть",
+    "погадай",
+    "погадайте",
+    "поворожи",
+    "перекинь",
+    "redeal",
+    "reshuffle",
+})
+_FOLLOW_UP_DEAL_AGAIN = re.compile(r"\b(?:deal|draw)\s+(?:again|another|more|new)\b", re.IGNORECASE)
+_NEGATIONS = frozenset({"не", "don't", "dont", "never"})
+# Words that may follow a bare follow-up deal verb besides the deal fillers.
+_FOLLOW_UP_FILLERS = frozenset({"раз", "знову", "заново", "again"})
 # Without a tarot noun, only an imperative deal verb directly before a card noun
 # counts («розкинь карти», «витягни мені одну карту»). «картоплю», «картинку»,
 # «на карті», «картка» and «credit cards» are not card nouns in this position.
@@ -128,6 +153,8 @@ SPREAD_READING_GUIDANCE = (
 )
 
 SPREAD_TTL_DAYS = 7
+# How long after a spread a bare deal verb («розкидай») still means a new deal.
+FOLLOW_UP_DEAL_WINDOW = timedelta(minutes=30)
 TAROT_SPREAD_KIND = "tarot_spread"
 # Callback verb for «Аналіз Юко» on the same ``tarot_spread`` action as the pager.
 TAROT_ANALYSIS_VERB = "a"
@@ -148,6 +175,8 @@ class TarotSpreadAsk:
     count: int
     raw_text: str = ""
     daily: bool = False
+    # The asker wants probabilities («по вірогідностям»); the cards give none.
+    odds: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -386,7 +415,7 @@ def parse_tarot_spread_ask(text: str) -> TarotSpreadAsk | None:
     if _TARO_COMMAND.match(raw):
         if _TARO_DAILY_ARG.match(raw):
             return TarotSpreadAsk(count=ONE_CARD_COUNT, raw_text=raw, daily=True)
-        return TarotSpreadAsk(count=THREE_CARD_COUNT, raw_text=raw)
+        return TarotSpreadAsk(count=THREE_CARD_COUNT, raw_text=raw, odds=asks_for_odds(raw))
     cleaned = _clean_ask(text)
     if not cleaned:
         return None
@@ -396,8 +425,53 @@ def parse_tarot_spread_ask(text: str) -> TarotSpreadAsk | None:
         return TarotSpreadAsk(count=ONE_CARD_COUNT, raw_text=cleaned, daily=True)
     if _tarot_deal_span(cleaned, _tokens(cleaned)) is None and not _CARD_DEAL.search(cleaned):
         return None
+    return _spread_ask(cleaned)
+
+
+def parse_tarot_follow_up_deal(text: str) -> TarotSpreadAsk | None:
+    """A bare imperative deal verb with no tarot noun («а тепер розкидай», "deal again").
+
+    It means a deal only in a chat that was just dealt a spread: the caller checks
+    ``FOLLOW_UP_DEAL_WINDOW`` and tries ``parse_tarot_spread_ask`` first.
+    """
+    cleaned = _clean_ask(text)
+    if not cleaned or _POLL_NOISE.search(cleaned) or _MENU_NOISE.search(cleaned):
+        return None
+    if _FOLLOW_UP_DEAL_AGAIN.search(cleaned):
+        return _spread_ask(cleaned)
+    tokens = _tokens(cleaned)
+    for index, token in enumerate(tokens):
+        if not token.is_word or token.lower not in _FOLLOW_UP_DEAL_FORMS:
+            continue
+        if index > 0 and tokens[index - 1].lower in _NEGATIONS:
+            continue
+        if _lore_before(cleaned, tokens, index) or not _deal_verb_stands_alone(tokens, index):
+            continue
+        return _spread_ask(cleaned)
+    return None
+
+
+def _deal_verb_stands_alone(tokens: Sequence[_Token], index: int) -> bool:
+    """«розкидай по вірогідностям», «розкинь ще», «розкидай, що буде» — not «розкидай картинки»."""
+    if index + 1 >= len(tokens):
+        return True
+    following = tokens[index + 1]
+    if not following.is_word:
+        return True
+    word = following.lower
+    if word.startswith(("карт", "card")):
+        return re.fullmatch(_CARD_NOUN, word) is not None
+    return bool(
+        _DEAL_FILLER.fullmatch(word)
+        or _QUESTION_WORD.fullmatch(word)
+        or word in _TIME_WORDS
+        or word in _FOLLOW_UP_FILLERS
+    )
+
+
+def _spread_ask(cleaned: str) -> TarotSpreadAsk:
     count = ONE_CARD_COUNT if _ONE_CARD.search(cleaned) else THREE_CARD_COUNT
-    return TarotSpreadAsk(count=count, raw_text=cleaned)
+    return TarotSpreadAsk(count=count, raw_text=cleaned, odds=asks_for_odds(cleaned))
 
 
 def _question_kind(tokens: Sequence[_Token], index: int, span: _DealSpan | None) -> bool | None:
