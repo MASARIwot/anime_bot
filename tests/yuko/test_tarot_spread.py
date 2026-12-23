@@ -466,7 +466,8 @@ def test_one_card_spread_is_not_a_three_card_pager() -> None:
     assert view.prompt is None
     assert view.message.photo_path
     assert view.message.text.startswith("<b>Карта — ")
-    assert "<b>Ця карта:</b> " in view.message.text
+    assert "Ця карта" not in view.message.text
+    assert "наступний крок" not in view.message.text
     assert "Минуле" not in view.message.text
     assert "Попередня" not in view.message.text
 

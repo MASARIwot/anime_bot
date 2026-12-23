@@ -471,13 +471,23 @@ class TarotSpreadService:
         card = self._reader.card_for(hit)
         if card is None:
             return None
-        lines = [self._caption(card, hit, position=positions[page], english=english)]
+        one_card = len(dealt) == 1
+        lines = [
+            self._caption(
+                card,
+                hit,
+                position=positions[page],
+                english=english,
+                include_meaning=not one_card,
+            )
+        ]
         reading = self._reader.slot_line(
             hit, page=page, count=len(dealt), english=english, question=question
         )
         if reading:
             lines.append(reading)
-        lines.append("")
+        if not one_card:
+            lines.append("")
         lines.append(
             self._reader.reading(
                 dealt, language="en" if english else "uk", question=question, odds=odds
@@ -614,14 +624,16 @@ class TarotSpreadService:
         *,
         position: str,
         english: bool,
+        include_meaning: bool = True,
     ) -> str:
         title = card.title_en if english else card.title_uk
         if hit.reversed:
             title = f"{title} · reversed" if english else f"{title} · перевернута"
         lines = [f"<b>{escape(position)} — {escape(title)}</b>"]
-        meaning = self._reader.meaning(card, hit, english=english)
-        if meaning:
-            lines.append(escape(meaning))
+        if include_meaning:
+            meaning = self._reader.meaning(card, hit, english=english)
+            if meaning:
+                lines.append(escape(meaning))
         if not Path(card.image_path).is_file():
             lines.append(
                 "Card image is missing from the deck."

@@ -25,6 +25,7 @@ from yuko.data.tarot_reading import (
     step_pace,
 )
 from yuko.data.tarot_reversed import REVERSED_MEANINGS
+from yuko.data.tarot_spoken import spoken_note
 from yuko.domain.tarot import (
     SPREAD_READING_GUIDANCE,
     AnalysisCard,
@@ -387,16 +388,23 @@ class TarotReader:
             return "rather no" if english else "радше ні"
         return "maybe, but not right away" if english else "можливо, але не одразу"
 
-    def _one_card_summary(self, hit: DealtCard, *, english: bool) -> str:
-        """The card's lean and its next step; the caption above already gives its meaning."""
-        lead = "This card:" if english else "Ця карта:"
+    def spoken_note(self, hit: DealtCard, *, english: bool) -> str:
+        """A short spoken note from this card's own meaning and step."""
+        note = spoken_note(hit.key, hit.reversed)
+        if note is not None:
+            return note.render(english=english)
+        card = self.card_for(hit)
+        meaning = "" if card is None else self.meaning(card, hit, english=english)
         cue = SPREAD_CUES.get(hit.key)
         if cue is None:
-            return f"<b>{escape(lead)}</b>"
-        lean = self.lean(hit, english=english)
+            return meaning
         step = self._step(hit, cue, english=english)
-        body = f"{lean}; next step: {step}." if english else f"{lean}; наступний крок — {step}."
-        return f"<b>{escape(lead)}</b> {escape(body)}"
+        nudge = f"{_capital(step)}."
+        return f"{meaning} {nudge}".strip()
+
+    def _one_card_summary(self, hit: DealtCard, *, english: bool) -> str:
+        """One-card reading: a spoken note, with no catalog labels."""
+        return escape(self.spoken_note(hit, english=english))
 
     def _three_card_synthesis(
         self,

@@ -303,7 +303,8 @@ def test_card_of_the_day_caption_names_the_slot() -> None:
     view = service.view_for(turn(text="Юко, карта дня"), language="uk")
     assert view is not None
     assert view.message.text.startswith("<b>Карта дня — ")
-    assert "<b>Ця карта:</b> " in view.message.text
+    assert "Ця карта" not in view.message.text
+    assert "наступний крок" not in view.message.text
     assert view.history_text.startswith("Карта дня:")
 
 
