@@ -1,0 +1,369 @@
+"""Create, list, and update chat work items. Handlers render the returned screen."""
+
+from __future__ import annotations
+
+import html
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+
+from yuko.domain.turn import Mention
+from yuko.domain.view import Screen
+from yuko.domain.work import (
+    CLOSED_STATUSES,
+    GROUP_TYPES,
+    OPEN_STATUSES,
+    WorkAsk,
+    WorkItem,
+    can_edit,
+    can_view,
+    clip_note,
+    clip_title,
+    default_visibility,
+    dependency_cycle,
+    parse_todo_command,
+    parse_work_phrase,
+)
+from yuko.i18n import catalog
+from yuko.repositories.chats import ChatRepository
+from yuko.repositories.users import UserRepository
+from yuko.repositories.work_items import WorkItemRepository
+
+CLOSED_LIST_LIMIT = 10
+
+
+def escape(value: str) -> str:
+    return html.escape(value or "", quote=False)
+
+
+@dataclass(frozen=True, slots=True)
+class WorkContext:
+    user_id: int
+    chat_id: int
+    thread_id: int
+    chat_type: str
+    language: str
+    reply_to_user_id: int | None = None
+    mentions: tuple[Mention, ...] = ()
+    bot_id: int = 0
+
+
+class WorkService:
+    def __init__(
+        self,
+        items: WorkItemRepository,
+        users: UserRepository,
+        chats: ChatRepository,
+    ) -> None:
+        self._items = items
+        self._users = users
+        self._chats = chats
+
+    async def handle_command(self, raw_args: str | None, context: WorkContext) -> Screen:
+        return await self.apply(parse_todo_command(raw_args), context)
+
+    async def handle_phrase(self, text: str, context: WorkContext) -> Screen | None:
+        ask = parse_work_phrase(text)
+        if ask is None:
+            return None
+        return await self.apply(ask, context)
+
+    async def apply(self, ask: WorkAsk, context: WorkContext) -> Screen:
+        strings = catalog(context.language)
+        if ask.action == "usage":
+            return Screen(text=strings.TODO_USAGE)
+        if ask.action == "list":
+            return await self.list_screen(context, closed=False)
+        if ask.action == "list_done":
+            return await self.list_screen(context, closed=True)
+        if ask.action == "create":
+            return await self._create(ask, context)
+        if ask.item_id is None:
+            return Screen(text=strings.TODO_USAGE)
+        item = await self._visible_item(ask.item_id, context)
+        if item is None:
+            return Screen(text=strings.TODO_MISSING)
+        if ask.action == "show":
+            return Screen(text=await self._detail(item, context))
+        if not can_edit(item, context.user_id):
+            return Screen(text=strings.TODO_FORBIDDEN)
+        if ask.action == "status":
+            return await self._set_status(item, ask.status or "open", context)
+        if ask.action == "progress":
+            return await self._set_progress(item, ask.note or "", context)
+        if ask.action == "block":
+            return await self._block(item, ask.note or "", context)
+        if ask.action == "unblock":
+            return await self._unblock(item, context)
+        if ask.action == "assign":
+            return await self._assign(item, ask.assignee_token, context)
+        if ask.action == "depend":
+            return await self._depend(item, ask, context)
+        if ask.action == "close":
+            return await self._close(item, context, status="done")
+        if ask.action == "cancel":
+            return await self._close(item, context, status="cancelled")
+        return Screen(text=strings.TODO_USAGE)
+
+    async def list_screen(self, context: WorkContext, *, closed: bool) -> Screen:
+        strings = catalog(context.language)
+        visible = [
+            item
+            for item in await self._items.list_in_thread(context.chat_id, context.thread_id)
+            if can_view(item, context.user_id)
+        ]
+        if closed:
+            chosen = [item for item in visible if item.status in CLOSED_STATUSES][-CLOSED_LIST_LIMIT:]
+            title = strings.TODO_CLOSED_TITLE
+            empty = strings.TODO_CLOSED_EMPTY
+        else:
+            chosen = [item for item in visible if item.status in OPEN_STATUSES]
+            title = strings.TODO_TITLE_GROUP if context.chat_type in GROUP_TYPES else strings.TODO_TITLE_PRIVATE
+            empty = strings.TODO_EMPTY
+        if not chosen:
+            return Screen(text=f"<b>{title}</b>\n\n{empty}")
+        lines = [f"<b>{title}</b>", ""]
+        for item in chosen:
+            lines.append(await self._line(item, context))
+        return Screen(text="\n".join(lines))
+
+    async def _create(self, ask: WorkAsk, context: WorkContext) -> Screen:
+        strings = catalog(context.language)
+        title = clip_title(ask.title or "")
+        if not title:
+            return Screen(text=strings.TODO_NEED_TITLE)
+        item = await self._items.create(
+            chat_id=context.chat_id,
+            thread_id=context.thread_id,
+            created_by=context.user_id,
+            visibility=default_visibility(context.chat_type),
+            title=title,
+            status="open",
+            assignee_user_id=context.user_id,
+        )
+        return Screen(text=strings.TODO_CREATED.format(detail=await self._detail(item, context)))
+
+    async def _set_status(self, item: WorkItem, status: str, context: WorkContext) -> Screen:
+        strings = catalog(context.language)
+        if status not in {"open", "doing"}:
+            return Screen(text=strings.TODO_USAGE)
+        blocker = None if status != "blocked" else item.blocker_note
+        updated = await self._items.save(
+            replace(item, status=status, blocker_note=blocker, closed_at=None)
+        )
+        return Screen(text=await self._detail(updated, context))
+
+    async def _set_progress(self, item: WorkItem, note: str, context: WorkContext) -> Screen:
+        strings = catalog(context.language)
+        cleaned = clip_note(note)
+        if not cleaned:
+            return Screen(text=strings.TODO_USAGE)
+        status = item.status if item.status in OPEN_STATUSES else "doing"
+        if status == "open":
+            status = "doing"
+        updated = await self._items.save(replace(item, progress_note=cleaned, status=status, closed_at=None))
+        return Screen(text=await self._detail(updated, context))
+
+    async def _block(self, item: WorkItem, note: str, context: WorkContext) -> Screen:
+        strings = catalog(context.language)
+        cleaned = clip_note(note)
+        if not cleaned:
+            return Screen(text=strings.TODO_NEED_BLOCKER)
+        updated = await self._items.save(
+            replace(item, status="blocked", blocker_note=cleaned, closed_at=None)
+        )
+        return Screen(text=strings.TODO_BLOCKED.format(detail=await self._detail(updated, context)))
+
+    async def _unblock(self, item: WorkItem, context: WorkContext) -> Screen:
+        updated = await self._items.save(
+            replace(item, status="doing", blocker_note=None, closed_at=None)
+        )
+        return Screen(text=await self._detail(updated, context))
+
+    async def _assign(self, item: WorkItem, token: str | None, context: WorkContext) -> Screen:
+        strings = catalog(context.language)
+        assignee_id = await self._resolve_assignee(token, context)
+        if assignee_id is None:
+            return Screen(text=strings.TODO_ASSIGNEE_UNKNOWN)
+        if not await self._assignee_in_chat(assignee_id, context):
+            return Screen(text=strings.TODO_ASSIGNEE_UNKNOWN)
+        status = "doing" if item.status == "open" else item.status
+        updated = await self._items.save(replace(item, assignee_user_id=assignee_id, status=status))
+        name = await self._person_label(assignee_id, context)
+        return Screen(
+            text=strings.TODO_ASSIGNED.format(
+                id=updated.id,
+                name=escape(name),
+                detail=await self._detail(updated, context),
+            )
+        )
+
+    async def _depend(self, item: WorkItem, ask: WorkAsk, context: WorkContext) -> Screen:
+        strings = catalog(context.language)
+        if ask.clear_dependency:
+            updated = await self._items.save(replace(item, depends_on_id=None))
+            return Screen(text=await self._detail(updated, context))
+        if ask.depends_on_id is None:
+            return Screen(text=strings.TODO_USAGE)
+        other = await self._visible_item(ask.depends_on_id, context)
+        if other is None:
+            return Screen(text=strings.TODO_DEPEND_MISSING)
+        edges = {
+            row.id: row.depends_on_id
+            for row in await self._items.list_in_thread(context.chat_id, context.thread_id)
+        }
+        if dependency_cycle(item.id, other.id, edges):
+            return Screen(text=strings.TODO_CYCLE)
+        updated = await self._items.save(replace(item, depends_on_id=other.id))
+        return Screen(
+            text=strings.TODO_DEPENDS.format(
+                id=updated.id,
+                other=other.id,
+                title=escape(other.title),
+            )
+        )
+
+    async def _close(self, item: WorkItem, context: WorkContext, *, status: str) -> Screen:
+        strings = catalog(context.language)
+        now = datetime.now(timezone.utc)
+        updated = await self._items.save(replace(item, status=status, closed_at=now))
+        detail = await self._detail(updated, context)
+        waiting = [
+            row
+            for row in await self._items.dependents_of(item.id)
+            if row.chat_id == context.chat_id
+            and row.thread_id == context.thread_id
+            and row.status in OPEN_STATUSES
+            and can_view(row, context.user_id)
+        ]
+        key = strings.TODO_CLOSED if status == "done" else strings.TODO_CANCELLED
+        text = key.format(detail=detail)
+        if waiting:
+            names = ", ".join(f"#{row.id}" for row in waiting)
+            text = f"{text}\n{strings.TODO_STILL_WAITING.format(items=names)}"
+        return Screen(text=text)
+
+    async def _visible_item(self, item_id: int, context: WorkContext) -> WorkItem | None:
+        item = await self._items.get(item_id)
+        if item is None:
+            return None
+        if item.chat_id != context.chat_id or item.thread_id != context.thread_id:
+            return None
+        if not can_view(item, context.user_id):
+            return None
+        return item
+
+    async def _line(self, item: WorkItem, context: WorkContext) -> str:
+        strings = catalog(context.language)
+        bits = [
+            f"#{item.id} {escape(item.title)}",
+            escape(self._status_label(item.status, context.language)),
+            escape(await self._person_label(item.assignee_user_id, context)),
+        ]
+        if item.depends_on_id:
+            bits.append(strings.TODO_WAITS.format(id=item.depends_on_id))
+        if item.status == "blocked" and item.blocker_note:
+            bits.append(escape(item.blocker_note))
+        elif item.progress_note:
+            bits.append(escape(item.progress_note))
+        return " · ".join(bits)
+
+    async def _detail(self, item: WorkItem, context: WorkContext) -> str:
+        strings = catalog(context.language)
+        lines = [
+            strings.TODO_DETAIL.format(
+                id=item.id,
+                title=escape(item.title),
+                status=escape(self._status_label(item.status, context.language)),
+                name=escape(await self._person_label(item.assignee_user_id, context)),
+            )
+        ]
+        if item.progress_note:
+            lines.append(strings.TODO_PROGRESS.format(note=escape(item.progress_note)))
+        if item.blocker_note:
+            lines.append(strings.TODO_BLOCKER.format(note=escape(item.blocker_note)))
+        if item.depends_on_id:
+            other = await self._items.get(item.depends_on_id)
+            title = escape(other.title) if other and can_view(other, context.user_id) else ""
+            if title:
+                lines.append(strings.TODO_DEPENDS_LINE.format(id=item.depends_on_id, title=title))
+            else:
+                lines.append(strings.TODO_WAITS.format(id=item.depends_on_id))
+        return "\n".join(lines)
+
+    def _status_label(self, status: str, language: str) -> str:
+        strings = catalog(language)
+        return {
+            "open": strings.TODO_STATUS_OPEN,
+            "doing": strings.TODO_STATUS_DOING,
+            "blocked": strings.TODO_STATUS_BLOCKED,
+            "done": strings.TODO_STATUS_DONE,
+            "cancelled": strings.TODO_STATUS_CANCELLED,
+        }.get(status, status)
+
+    async def _person_label(self, user_id: int | None, context: WorkContext) -> str:
+        strings = catalog(context.language)
+        if user_id is None:
+            return strings.TODO_UNASSIGNED
+        if user_id == context.user_id:
+            return strings.TODO_YOU
+        user = await self._users.get(user_id)
+        if user and user.first_name:
+            return user.first_name
+        if user and user.username:
+            return f"@{user.username}"
+        return strings.TODO_SOMEONE
+
+    async def _resolve_assignee(self, token: str | None, context: WorkContext) -> int | None:
+        if context.reply_to_user_id and context.reply_to_user_id != context.bot_id and not (token or "").strip():
+            return context.reply_to_user_id
+        raw = (token or "").strip()
+        if not raw and context.reply_to_user_id and context.reply_to_user_id != context.bot_id:
+            return context.reply_to_user_id
+        if raw.casefold() in {"me", "мене", "я", "собі"}:
+            return context.user_id
+        mention_id = self._mention_id(raw, context)
+        if mention_id is not None:
+            return mention_id
+        handle = raw.lstrip("@").strip()
+        if handle:
+            found = await self._users.find_by_username(handle)
+            if found is not None:
+                return found.user_id
+            named = await self._find_by_first_name(handle, context)
+            if named is not None:
+                return named
+        if context.reply_to_user_id and context.reply_to_user_id != context.bot_id:
+            return context.reply_to_user_id
+        return None
+
+    def _mention_id(self, token: str, context: WorkContext) -> int | None:
+        needle = token.lstrip("@").casefold()
+        for mention in context.mentions:
+            if mention.user_id and (
+                not needle
+                or (mention.username and mention.username.casefold() == needle)
+                or token == ""
+            ):
+                if mention.user_id != context.bot_id:
+                    return mention.user_id
+        if not token:
+            for mention in context.mentions:
+                if mention.user_id and mention.user_id != context.bot_id:
+                    return mention.user_id
+        return None
+
+    async def _find_by_first_name(self, name: str, context: WorkContext) -> int | None:
+        needle = name.casefold()
+        matches: list[int] = []
+        for user_id in await self._chats.list_member_ids(context.chat_id):
+            user = await self._users.get(user_id)
+            if user and user.first_name and user.first_name.casefold() == needle:
+                matches.append(user_id)
+        if len(matches) == 1:
+            return matches[0]
+        return None
+
+    async def _assignee_in_chat(self, user_id: int, context: WorkContext) -> bool:
+        if context.chat_type == "private":
+            return user_id == context.chat_id or user_id == context.user_id
+        return await self._chats.get_member(context.chat_id, user_id) is not None

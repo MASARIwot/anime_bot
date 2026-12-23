@@ -18,6 +18,7 @@ from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.repositories.summaries import SummaryRepository
 from yuko.repositories.users import UserRepository
 from yuko.repositories.watch_tasks import WatchTaskRepository
+from yuko.repositories.work_items import WorkItemRepository
 from yuko.services.memory import callback_data
 
 
@@ -30,6 +31,7 @@ class PrivacyService:
         messages: MessageRepository | None = None,
         summaries: SummaryRepository | None = None,
         watches: WatchTaskRepository | None = None,
+        work_items: WorkItemRepository | None = None,
         pending: PendingActionRepository | None = None,
         ops: OpsRepository | None = None,
         moderation: ModerationRepository | None = None,
@@ -42,6 +44,7 @@ class PrivacyService:
         self._messages = messages
         self._summaries = summaries
         self._watches = watches
+        self._work_items = work_items
         self._pending = pending
         self._ops = ops
         self._moderation = moderation
@@ -178,6 +181,9 @@ class PrivacyService:
             await self._summaries.delete_chat_summaries(sorted(chat_ids))
         if self._watches is not None:
             await self._watches.delete_for_owner(user_id)
+        if self._work_items is not None:
+            await self._work_items.delete_private_for_user(user_id)
+            await self._work_items.unassign_user(user_id)
         if self._pending is not None:
             await self._pending.delete_for_owner(user_id)
         if self._ops is not None:

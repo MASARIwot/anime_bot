@@ -44,6 +44,7 @@ from yuko.telegram.command_scopes import register_command_scopes
 from yuko.repositories.chats import PostgresChatRepository
 from yuko.repositories.deletable import PostgresDeletableMessageRepository
 from yuko.repositories.watch_tasks import PostgresWatchTaskRepository
+from yuko.repositories.work_items import PostgresWorkItemRepository
 from yuko.repositories.facts import PostgresFactRepository
 from yuko.repositories.gaps import PostgresGapRepository
 from yuko.repositories.menu import PostgresMenuRepository
@@ -79,6 +80,7 @@ from yuko.services.retention import RetentionService
 from yuko.services.summaries import SummaryService
 from yuko.services.scheduler import Scheduler
 from yuko.services.watch import WatchService
+from yuko.services.work import WorkService
 from yuko.services.persona import PersonaBuilder
 from yuko.services.privacy import PrivacyService
 from yuko.services.recall import RecallService
@@ -124,6 +126,7 @@ class RewriteRuntime:
     ops_service: OpsService
     reports: ReportService
     watches: WatchService
+    work: WorkService
     polls: PollService
     gaps: GapNoteService
     scheduler: Scheduler
@@ -203,6 +206,7 @@ async def build_runtime(
     stock_tool = StockTool(stock_client)
     web = DuckDuckGoSearch(session=http_session)
     watches = PostgresWatchTaskRepository(sessions)
+    work_items = PostgresWorkItemRepository(sessions)
     deletable = PostgresDeletableMessageRepository(sessions)
     privacy = PrivacyService(
         users,
@@ -210,6 +214,7 @@ async def build_runtime(
         messages=messages_repo,
         summaries=summaries,
         watches=watches,
+        work_items=work_items,
         pending=pending,
         ops=ops,
         moderation=moderation,
@@ -265,6 +270,7 @@ async def build_runtime(
         users=users,
         ops=ops_service,
     )
+    work_service = WorkService(work_items, users, chats)
     reports = ReportService(
         moderation=moderation,
         users=users,
@@ -318,6 +324,7 @@ async def build_runtime(
         tarot_cover=TarotFollowUpCover(tarot_spread.reader, TarotCardMentions(tarot_deck.cards())),
         ops=ops_service,
         watch=watch_service,
+        work=work_service,
         reports=reports,
         polls=poll_service,
         gaps=gap_notes,
@@ -404,6 +411,7 @@ async def build_runtime(
         ops_service=ops_service,
         reports=reports,
         watches=watch_service,
+        work=work_service,
         polls=poll_service,
         gaps=gap_notes,
         scheduler=scheduler,
@@ -437,6 +445,7 @@ def build_dispatcher(runtime: RewriteRuntime) -> Dispatcher:
     dispatcher["config"] = runtime.config
     dispatcher["reports"] = runtime.reports
     dispatcher["watch"] = runtime.watches
+    dispatcher["work"] = runtime.work
     dispatcher["polls"] = runtime.polls
     dispatcher["privacy"] = runtime.privacy
     dispatcher["ops_service"] = runtime.ops_service

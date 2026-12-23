@@ -20,6 +20,7 @@ from yuko.repositories.summaries import PostgresSummaryRepository
 from yuko.repositories.unit_of_work import UnitOfWork
 from yuko.repositories.users import PostgresUserRepository
 from yuko.repositories.watch_tasks import PostgresWatchTaskRepository
+from yuko.repositories.work_items import PostgresWorkItemRepository
 
 
 @pytest.mark.asyncio
@@ -277,6 +278,15 @@ async def test_chat_id_rewrite_moves_history(sessions) -> None:
         sensitivity="ordinary",
         confirmed=True,
     )
+    work_items = PostgresWorkItemRepository(sessions)
+    item = await work_items.create(
+        chat_id=-50,
+        thread_id=0,
+        created_by=7,
+        visibility="chat",
+        title="переїзд",
+        assignee_user_id=7,
+    )
 
     await chats.rewrite_chat_id(-50, -10050)
     moved = await chats.get(-10050)
@@ -286,6 +296,9 @@ async def test_chat_id_rewrite_moves_history(sessions) -> None:
     assert (await messages.recent_in_thread(-10050, 0))[0].content == "до міграції"
     assert await facts.get(7, -10050, "usual_drink") is not None
     assert await chats.get_member(-10050, 7) is not None
+    moved_item = await work_items.get(item.id)
+    assert moved_item is not None
+    assert moved_item.chat_id == -10050
 
     await chats.rewrite_chat_id(-50, -10050)
     assert (await chats.get(-10050)).chat_type == "supergroup"

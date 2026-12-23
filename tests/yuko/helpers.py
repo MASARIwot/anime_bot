@@ -45,6 +45,7 @@ async def build_turns(
     steam_news_tool=None,
     stock_tool=None,
     gaps=None,
+    work=None,
 ) -> tuple[TurnService, FakeReply, FakeIntent, FakeVibe]:
     users = PostgresUserRepository(sessions)
     messages = PostgresMessageRepository(sessions)
@@ -78,6 +79,7 @@ async def build_turns(
         gaps=gaps,
         web=web if web is not None else FakeWeb(),
         embedder=FakeEmbedder(),
+        work=work,
     )
     return turns, reply_agent, intent_agent, vibe
 

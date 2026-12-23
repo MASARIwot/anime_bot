@@ -107,6 +107,18 @@ Facts are chat-scoped. She asks to confirm a new fact in the direct chat.
 
 She also keeps chat-scoped summaries of important talks, including an open group talk that involves her, and uses those later.
 
+`/privacy` and delete-my-data cover work-list items: private items of that person are removed, and they are cleared as assignee on shared items.
+
+## Work list
+
+`/todo` is the shared work list. It is separate from watch tasks (`/tasks`). In a group the list is visible to everyone in that chat and shows who is doing what. Anyone in the chat can read it. Only the creator and the assignee can change an item. A private title is not posted on the shared list.
+
+`/todo add Замовити молоко` adds an item. The creator is the assignee until someone reassigns it. `/todo` lists open, doing, and blocked items with status and assignee. `/todo 3 doing`, `/todo 3 progress …`, `/todo 3 block …`, `/todo 3 assign @olha` (or a reply to that person), `/todo 3 depends 2`, `/todo 3 done`, and `/todo 3 cancel` update one item. `/todo done` shows recently closed items.
+
+A named phrase does the same: «Юко, додай справу: замовити молоко», «Юко, список справ», «Юко, справа 3 готова». Slash `/todo` works without her name. One item may wait on one other item in the same list. A loop is refused. Closing an item that others still wait on warns.
+
+In a private chat the same command keeps that person's own list.
+
 ## Watch tasks
 
 Ask her to watch, follow, or periodically check a subject. She clarifies an unclear name, then weekly or monthly. `/tasks` lists the person's watches with pause, resume, and cancel.
@@ -127,6 +139,7 @@ Ask her to watch, follow, or periodically check a subject. She clarifies an uncl
 | `/memory` | Facts in this chat |
 | `/settings` | Reading, language, delete data |
 | `/tasks` | Watch tasks |
+| `/todo` | Shared work list: add, assign, status, blocker, dependency, close |
 | `/report` | Report a message (reply) |
 | `/moderate` | Send a member's message to Support (reply) |
 | `/docs` | Architecture page on Telegraph (any chat) |
