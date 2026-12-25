@@ -280,6 +280,23 @@ async def test_genshin_search_raiden_and_furina_with_media() -> None:
     assert "Plane of Euthymia" in client.format_context(raiden)
 
 
+def test_genshin_weapon_possessive_names_stay_distinct() -> None:
+    index = [
+        {"id": "1", "name": "Alley Hunter"},
+        {"id": "2", "name": "Hunter's Bow"},
+        {"id": "3", "name": "Fang of the Mountain King"},
+        {"id": "4", "name": "King's Squire"},
+    ]
+    hunter = _best_index_match("Hunter", index)
+    assert hunter is not None and hunter["name"] == "Alley Hunter"
+    bow = _best_index_match("Hunter's Bow", index)
+    assert bow is not None and bow["name"] == "Hunter's Bow"
+    king = _best_index_match("King", index)
+    assert king is not None and king["name"] == "Fang of the Mountain King"
+    squire = _best_index_match("King's", index)
+    assert squire is not None and squire["name"] == "King's Squire"
+
+
 def test_genshin_index_does_not_treat_yuko_as_yukong() -> None:
     index = [_YUKONG_ROW, _FURINA_ROW]
     for query in ("юко", "Юко", "Yuko", "yuko", "Аналіз юко", "Аналіз Юко"):

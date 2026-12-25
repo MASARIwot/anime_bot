@@ -129,6 +129,12 @@ def test_precise_catalog_index_rejects_bot_name_substring() -> None:
     assert best_precise_catalog_index("eljonson", "eljonson", apostrophe_names, apostrophe_compact) == 0
     assert best_precise_catalog_index("el’jonson", "eljonson", apostrophe_names, apostrophe_compact) == 0
     assert best_precise_catalog_index("hestan", "hestan", apostrophe_names, apostrophe_compact) == 1
+    weapon_names = ["alley hunter", "hunter's bow", "fang of the mountain king", "king's squire"]
+    weapon_compact = ["alleyhunter", "huntersbow", "fangofthemountainking", "kingssquire"]
+    assert best_precise_catalog_index("hunter", "hunter", weapon_names, weapon_compact) == 0
+    assert best_precise_catalog_index("hunter's bow", "huntersbow", weapon_names, weapon_compact) == 1
+    assert best_precise_catalog_index("king", "king", weapon_names, weapon_compact) == 2
+    assert best_precise_catalog_index("king's", "kings", weapon_names, weapon_compact) == 3
 
 
 def test_cafe_display_names_for_captions() -> None:

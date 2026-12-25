@@ -119,12 +119,17 @@ def strip_trailing_possessive(value: str) -> str:
 
 def catalog_match_tokens(value: str) -> tuple[str, ...]:
     """Whole-word tokens for catalog index match; apostrophes stay inside a name."""
-    tokens: list[str] = []
-    for part in _MATCH_TOKEN_RE.findall(value or ""):
-        token = strip_trailing_possessive(part.casefold())
-        if token:
-            tokens.append(token)
-    return tuple(tokens)
+    return tuple(part.casefold() for part in _MATCH_TOKEN_RE.findall(value or ""))
+
+
+def strip_token_possessives(tokens: Sequence[str]) -> tuple[str, ...]:
+    """Drop a trailing English possessive from each query token."""
+    stripped: list[str] = []
+    for token in tokens:
+        value = strip_trailing_possessive(token)
+        if value:
+            stripped.append(value)
+    return tuple(stripped)
 
 
 def strip_catalog_query_punct(value: str) -> str:
@@ -165,27 +170,72 @@ def best_precise_catalog_index(
     """
     if len(folded_names) != len(compact_names):
         raise ValueError("folded_names and compact_names must be the same length")
-    needle = strip_trailing_possessive(needle)
+    needle = (needle or "").strip()
     compact_query = compact_query or ""
     if (not needle and not compact_query) or not folded_names:
         return None
 
+    picked = _exact_or_compact_index(needle, compact_query, folded_names, compact_names)
+    if picked is not None:
+        return picked
+
+    compact_of = compact_token or (lambda value: _NON_ALNUM_RE.sub("", (value or "").lower()))
+    needle_tokens = catalog_match_tokens(needle) if needle else ()
+    raw_hits = _token_hits(
+        needle_tokens,
+        compact_query,
+        folded_names,
+        compact_of=compact_of,
+    )
+    if raw_hits:
+        return _unique_folded_index(raw_hits, folded_names)
+
+    stripped_needle = strip_trailing_possessive(needle)
+    stripped_tokens = strip_token_possessives(needle_tokens)
+    if stripped_needle == needle and stripped_tokens == needle_tokens:
+        return None
+    picked = _exact_or_compact_index(
+        stripped_needle,
+        compact_query,
+        folded_names,
+        compact_names,
+    )
+    if picked is not None:
+        return picked
+    return _token_match_index(
+        stripped_tokens,
+        compact_query,
+        folded_names,
+        compact_of=compact_of,
+    )
+
+
+def _exact_or_compact_index(
+    needle: str,
+    compact_query: str,
+    folded_names: Sequence[str],
+    compact_names: Sequence[str],
+) -> int | None:
     if needle:
         exact = [i for i, name in enumerate(folded_names) if name == needle]
         picked = _unique_folded_index(exact, folded_names)
         if picked is not None:
             return picked
-
     if compact_query:
         compact_hits = [
             i for i, compact in enumerate(compact_names) if compact and compact == compact_query
         ]
-        picked = _unique_folded_index(compact_hits, folded_names)
-        if picked is not None:
-            return picked
+        return _unique_folded_index(compact_hits, folded_names)
+    return None
 
-    compact_of = compact_token or (lambda value: _NON_ALNUM_RE.sub("", (value or "").lower()))
-    needle_tokens = catalog_match_tokens(needle) if needle else ()
+
+def _token_hits(
+    needle_tokens: Sequence[str],
+    compact_query: str,
+    folded_names: Sequence[str],
+    *,
+    compact_of: Callable[[str], str],
+) -> list[int]:
     needle_token = needle_tokens[0] if len(needle_tokens) == 1 else ""
     token_hits: list[int] = []
     for i, name in enumerate(folded_names):
@@ -198,7 +248,25 @@ def best_precise_catalog_index(
             continue
         if needle_tokens and tokens and _contains_token_span(needle_tokens, tokens):
             token_hits.append(i)
-    return _unique_folded_index(token_hits, folded_names)
+    return token_hits
+
+
+def _token_match_index(
+    needle_tokens: Sequence[str],
+    compact_query: str,
+    folded_names: Sequence[str],
+    *,
+    compact_of: Callable[[str], str],
+) -> int | None:
+    return _unique_folded_index(
+        _token_hits(
+            needle_tokens,
+            compact_query,
+            folded_names,
+            compact_of=compact_of,
+        ),
+        folded_names,
+    )
 
 
 def _restore_token_case(original: str, lemma_lower: str) -> str:
@@ -395,9 +463,7 @@ class CatalogNameResolver:
         return best
 
     def alias(self, query: str) -> str | None:
-        raw = strip_trailing_possessive(
-            strip_catalog_query_punct(query) or (query or "").strip()
-        )
+        raw = strip_catalog_query_punct(query) or (query or "").strip()
         key = normalize_name_key(raw)
         if not key:
             return None
@@ -414,9 +480,7 @@ class CatalogNameResolver:
 
     def candidates(self, query: str) -> tuple[str, ...]:
         """Deduped search forms: alias → case-lemma → translit → original → Latin variants."""
-        raw = strip_trailing_possessive(
-            strip_catalog_query_punct(query) or (query or "").strip()
-        )
+        raw = strip_catalog_query_punct(query) or (query or "").strip()
         if not raw:
             return ()
 
