@@ -19,7 +19,11 @@ import aiohttp
 from yuko.integrations.http_session import request_timeout_kwargs, session_scope
 
 from yuko.domain.franchise import CatalogEntry
-from yuko.integrations.catalog_names import CatalogNameResolver, default_genshin_name_resolver
+from yuko.integrations.catalog_names import (
+    CatalogNameResolver,
+    best_precise_catalog_index,
+    default_genshin_name_resolver,
+)
 from yuko.integrations.franchise import format_entry_context
 
 logger = logging.getLogger(__name__)
@@ -506,43 +510,18 @@ def _best_index_match(query: str, index: list[dict[str, Any]]) -> dict[str, Any]
     compact_q = _compact_name(query)
     if not needle and not compact_q:
         return None
-
-    def name_of(item: dict[str, Any]) -> str:
-        return str(item.get("name") or "").strip()
-
-    for item in index:
-        if name_of(item).lower() == needle:
-            return item
-    for item in index:
-        if compact_q and _compact_name(name_of(item)) == compact_q:
-            return item
-
-    token_hits: list[dict[str, Any]] = []
-    for item in index:
-        tokens = [part for part in re.split(r"[\s\-]+", name_of(item).lower()) if part]
-        if needle and needle in tokens:
-            token_hits.append(item)
-        elif compact_q and any(_compact_name(part) == compact_q for part in tokens):
-            token_hits.append(item)
-    unique_token = _unique_by_name(token_hits)
-    if unique_token is not None:
-        return unique_token
-
-    substring_hits: list[dict[str, Any]] = []
-    for item in index:
-        name = name_of(item).lower()
-        if needle and (needle in name or name in needle):
-            substring_hits.append(item)
-    return _unique_by_name(substring_hits) or (substring_hits[0] if len(substring_hits) == 1 else None)
-
-
-def _unique_by_name(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
-    if not rows:
+    names = [str(item.get("name") or "").strip().lower() for item in index]
+    compact_names = [_compact_name(name) for name in names]
+    picked = best_precise_catalog_index(
+        needle,
+        compact_q,
+        names,
+        compact_names,
+        compact_token=_compact_name,
+    )
+    if picked is None:
         return None
-    names = {str(item.get("name") or "").strip().lower() for item in rows}
-    if len(names) == 1:
-        return rows[0]
-    return None
+    return index[picked]
 
 
 # Kind path on yatta is /avatar and /weapon, not /characters. Map before request.

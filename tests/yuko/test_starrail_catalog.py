@@ -6,7 +6,7 @@ from unittest.mock import patch
 import aiohttp
 import pytest
 
-from tests.yuko.fakes import FakeIntent, FakeReply
+from tests.yuko.fakes import FakeAnime, FakeIntent, FakeReply, FakeWeb
 from tests.yuko.helpers import build_turns, turn
 from yuko.domain.turn import ReplyDraft
 from yuko.integrations.catalog_names import default_starrail_name_resolver
@@ -14,6 +14,7 @@ from yuko.integrations.franchise import CatalogRegistry, extract_catalog_query
 from yuko.integrations.starrail import (
     MATCH_KEYWORDS,
     StarRailCatalogClient,
+    _best_index_match,
     clean_catalog_name,
     splash_url,
 )
@@ -214,6 +215,14 @@ _SILVER_WOLF_ROW = {
     "icon": "1006",
     "route": "Silver Wolf",
 }
+_YUKONG_ROW = {
+    "id": 1207,
+    "name": "Yukong",
+    "rank": 4,
+    "types": {"pathType": "Harmony", "combatType": "Imaginary"},
+    "icon": "1207",
+    "route": "Yukong",
+}
 
 
 def _kafka_detail() -> dict:
@@ -240,6 +249,20 @@ def _firefly_detail() -> dict:
         "fetter": {
             "faction": "Stellaron Hunters",
             "description": "A member of the Stellaron Hunters, clad in mechanized armor known as SAM.",
+        },
+    }
+
+
+def _yukong_detail() -> dict:
+    return {
+        **_YUKONG_ROW,
+        "types": {
+            "pathType": {"id": "Harmony", "name": "Harmony"},
+            "combatType": {"id": "Imaginary", "name": "Imaginary"},
+        },
+        "fetter": {
+            "faction": "Xianzhou Luofu",
+            "description": "Head of the Sky-Faring Commission.",
         },
     }
 
@@ -271,6 +294,24 @@ def test_starrail_matches_franchise_keywords() -> None:
     assert client.matches("хто така Кафка у hsr?")
     assert not client.matches("просто матча в кафе")
     assert not client.matches("любиш genshin?")
+
+
+def test_starrail_index_does_not_treat_yuko_as_yukong() -> None:
+    index = [_YUKONG_ROW, _KAFKA_ROW]
+    for query in ("юко", "Юко", "Yuko", "yuko", "Аналіз юко", "Аналіз Юко"):
+        assert _best_index_match(query, index) is None
+        for candidate in default_starrail_name_resolver().candidates(query):
+            assert _best_index_match(candidate, index) is None
+    yukong = _best_index_match("Yukong", index)
+    assert yukong is not None
+    assert yukong["name"] == "Yukong"
+    assert _best_index_match("Yukong's", index)["name"] == "Yukong"
+    assert _best_index_match("Yukong's photo", index)["name"] == "Yukong"
+    assert _best_index_match("please Yukong's now", index)["name"] == "Yukong"
+    assert _best_index_match("Kafka", index)["name"] == "Kafka"
+    assert _best_index_match("Kafka's splash", index)["name"] == "Kafka"
+    assert _best_index_match("Yuko's", index) is None
+    assert _best_index_match("Yuko's photo", index) is None
 
 
 def test_ua_starrail_aliases_and_genitive() -> None:
@@ -627,3 +668,61 @@ async def test_turn_game_search_injects_starrail_context(sessions) -> None:
     assert "Kafka" in reply.last_user_text
     assert "Honkai: Star Rail" in reply.last_user_text
     assert "Nihility" in reply.last_user_text
+
+
+@pytest.mark.asyncio
+async def test_starrail_search_yuko_is_not_yukong() -> None:
+    _ScriptedSession.responses = {
+        "/avatar/1207": (200, _detail(_yukong_detail())),
+        "/avatar/1005": (200, _detail(_kafka_detail())),
+        **_base_responses(_YUKONG_ROW, _KAFKA_ROW),
+    }
+    _ScriptedSession.heads = {}
+    client = StarRailCatalogClient(base_url="https://yatta.test/api/v2/en")
+    with patch("yuko.integrations.starrail.aiohttp.ClientSession", _ScriptedSession):
+        for query in ("юко", "Юко", "Yuko", "Аналіз юко", "Аналіз Юко"):
+            assert await client.search(query) is None
+        yukong = await client.search("Yukong")
+        possessive = await client.search("Yukong's")
+        ua = await client.search("юйкун")
+        ua_comma = await client.search("Юйкун,")
+        short = await client.search("юкун")
+        kafka = await client.search("Kafka")
+        kafka_possessive = await client.search("Kafka's")
+    assert yukong is not None and yukong.name == "Yukong"
+    assert possessive is not None and possessive.name == "Yukong"
+    assert ua is not None and ua.name == "Yukong"
+    assert ua_comma is not None and ua_comma.name == "Yukong"
+    assert short is not None and short.name == "Yukong"
+    assert kafka is not None and kafka.name == "Kafka"
+    assert kafka_possessive is not None and kafka_possessive.name == "Kafka"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("intent", ["entity_lookup", "game_search"])
+@pytest.mark.parametrize("query", ["юко", "Yuko"])
+async def test_turn_analiz_yuko_does_not_prefetch_yukong(sessions, intent: str, query: str) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    _ScriptedSession.responses = {
+        "/avatar/1207": (200, _detail(_yukong_detail())),
+        **_base_responses(_YUKONG_ROW, _KAFKA_ROW),
+    }
+    _ScriptedSession.heads = {}
+    catalog = StarRailCatalogClient(base_url="https://yatta.test/api/v2/en")
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent=intent, query=query),
+        reply=FakeReply(ReplyDraft(text="Можу розібрати, що ти маєш на увазі.", language="uk")),
+        catalogs=CatalogRegistry((catalog,)),
+        anime=FakeAnime(miss=True),
+        web=FakeWeb(miss=True),
+    )
+    with patch("yuko.integrations.starrail.aiohttp.ClientSession", _ScriptedSession):
+        result = await turns.handle(
+            turn(chat_type="private", chat_id=7, text="Аналіз юко")
+        )
+    assert result.kind == "reply"
+    assert "Yukong" not in reply.last_user_text
+    assert "Юйкун" not in reply.last_user_text
+    assert "Honkai: Star Rail" not in reply.last_user_text
