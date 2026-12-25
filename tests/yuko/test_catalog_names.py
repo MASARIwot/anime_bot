@@ -120,6 +120,10 @@ def test_precise_catalog_index_rejects_bot_name_substring() -> None:
     assert best_precise_catalog_index("yukong's", "yukongs", names, compact) == 0
     assert best_precise_catalog_index("yukong,", "yukong", names, compact) == 0
     assert best_precise_catalog_index("yuko's", "yukos", names, compact) is None
+    assert best_precise_catalog_index("yukong's photo", "yukongsphoto", names, compact) == 0
+    assert best_precise_catalog_index("please yukong's now", "pleaseyukongsnow", names, compact) == 0
+    assert best_precise_catalog_index("kafka's splash", "kafkassplash", names, compact) == 1
+    assert best_precise_catalog_index("yuko's photo", "yukosphoto", names, compact) is None
     apostrophe_names = ["lion el’jonson", "vulkan he’stan"]
     apostrophe_compact = ["lioneljonson", "vulkanhestan"]
     assert best_precise_catalog_index("eljonson", "eljonson", apostrophe_names, apostrophe_compact) == 0

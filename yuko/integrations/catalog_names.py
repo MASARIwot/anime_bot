@@ -112,9 +112,19 @@ def name_tokens(value: str) -> tuple[str, ...]:
     return tuple(part for part in cleaned.split() if part)
 
 
+def strip_trailing_possessive(value: str) -> str:
+    """Drop a trailing English possessive so ``Yukong's`` still names Yukong."""
+    return _POSSESSIVE_RE.sub("", (value or "").strip())
+
+
 def catalog_match_tokens(value: str) -> tuple[str, ...]:
     """Whole-word tokens for catalog index match; apostrophes stay inside a name."""
-    return tuple(part.casefold() for part in _MATCH_TOKEN_RE.findall(value or ""))
+    tokens: list[str] = []
+    for part in _MATCH_TOKEN_RE.findall(value or ""):
+        token = strip_trailing_possessive(part.casefold())
+        if token:
+            tokens.append(token)
+    return tuple(tokens)
 
 
 def strip_catalog_query_punct(value: str) -> str:
@@ -122,11 +132,6 @@ def strip_catalog_query_punct(value: str) -> str:
     text = _QUERY_PUNCT_RE.sub(" ", value or "")
     text = _EDGE_APOSTROPHE_RE.sub(" ", text)
     return " ".join(text.split())
-
-
-def strip_trailing_possessive(value: str) -> str:
-    """Drop a trailing English possessive so ``Yukong's`` still names Yukong."""
-    return _POSSESSIVE_RE.sub("", (value or "").strip())
 
 
 def _contains_token_span(haystack: Sequence[str], needle: Sequence[str]) -> bool:

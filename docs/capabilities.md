@@ -73,7 +73,7 @@ Every new ask deals a new spread, including bare `/taro` and repeating the same 
 
 ## Lookups
 
-Ask in plain language. A photo or poster ask attaches catalog or anime art when a hit exists. A miss stays an honest miss. Catalog lookup uses a whole name or a whole word of that name. Her own name is ordinary chat: «Аналіз юко» and «Аналіз Юко» stay with Yuko, and they do not open a Star Rail, Genshin, or Warhammer card just because those letters sit inside a longer character name. A real character ask such as Yukong, Юйкун, or Юкун still resolves.
+Ask in plain language. A photo or poster ask attaches catalog or anime art when a hit exists. A miss stays an honest miss. Catalog lookup uses a whole name or a whole word of that name. A possessive such as Yukong's still names that character. Her own name is ordinary chat: «Аналіз юко» and «Аналіз Юко» stay with Yuko, and they do not open a Star Rail, Genshin, or Warhammer card just because those letters sit inside a longer character name. A real character ask such as Yukong, Юйкун, or Юкун still resolves.
 
 - **Anime** — title facts, currently airing via `/news`, posters (AniList).
 - **Genshin Impact** — characters and art from Project Amber. Ukrainian names such as Фуріна resolve.

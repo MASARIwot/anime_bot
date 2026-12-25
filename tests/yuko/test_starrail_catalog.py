@@ -306,8 +306,12 @@ def test_starrail_index_does_not_treat_yuko_as_yukong() -> None:
     assert yukong is not None
     assert yukong["name"] == "Yukong"
     assert _best_index_match("Yukong's", index)["name"] == "Yukong"
+    assert _best_index_match("Yukong's photo", index)["name"] == "Yukong"
+    assert _best_index_match("please Yukong's now", index)["name"] == "Yukong"
     assert _best_index_match("Kafka", index)["name"] == "Kafka"
+    assert _best_index_match("Kafka's splash", index)["name"] == "Kafka"
     assert _best_index_match("Yuko's", index) is None
+    assert _best_index_match("Yuko's photo", index) is None
 
 
 def test_ua_starrail_aliases_and_genitive() -> None:
