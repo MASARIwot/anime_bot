@@ -15,7 +15,7 @@ while catalog search and API ids stay Latin.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Final
 
 _CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
@@ -100,6 +100,72 @@ def name_tokens(value: str) -> tuple[str, ...]:
     """Lowercase tokens for catalog-name matching (keeps word boundaries)."""
     cleaned = _NAME_SPLIT_RE.sub(" ", (value or "").strip().lower())
     return tuple(part for part in cleaned.split() if part)
+
+
+def _contains_token_span(haystack: Sequence[str], needle: Sequence[str]) -> bool:
+    span = len(needle)
+    if span == 0 or span > len(haystack):
+        return False
+    return any(tuple(haystack[i : i + span]) == tuple(needle) for i in range(len(haystack) - span + 1))
+
+
+def _unique_folded_index(indices: Sequence[int], folded_names: Sequence[str]) -> int | None:
+    if not indices:
+        return None
+    names = {folded_names[i] for i in indices}
+    if len(names) == 1:
+        return indices[0]
+    return None
+
+
+def best_precise_catalog_index(
+    needle: str,
+    compact_query: str,
+    folded_names: Sequence[str],
+    compact_names: Sequence[str],
+    *,
+    compact_token: Callable[[str], str] | None = None,
+) -> int | None:
+    """Pick a catalog row by exact, compact, or whole-token name match.
+
+    Mid-token substring containment is not a hit: ``yuko`` is not Yukong.
+    A whole catalog name may still appear as a token span inside a longer query.
+    """
+    if len(folded_names) != len(compact_names):
+        raise ValueError("folded_names and compact_names must be the same length")
+    needle = (needle or "").strip()
+    compact_query = compact_query or ""
+    if (not needle and not compact_query) or not folded_names:
+        return None
+
+    if needle:
+        exact = [i for i, name in enumerate(folded_names) if name == needle]
+        picked = _unique_folded_index(exact, folded_names)
+        if picked is not None:
+            return picked
+
+    if compact_query:
+        compact_hits = [
+            i for i, compact in enumerate(compact_names) if compact and compact == compact_query
+        ]
+        picked = _unique_folded_index(compact_hits, folded_names)
+        if picked is not None:
+            return picked
+
+    compact_of = compact_token or (lambda value: _NON_ALNUM_RE.sub("", (value or "").lower()))
+    needle_tokens = name_tokens(needle) if needle else ()
+    token_hits: list[int] = []
+    for i, name in enumerate(folded_names):
+        tokens = name_tokens(name)
+        if needle and needle in tokens:
+            token_hits.append(i)
+            continue
+        if compact_query and any(compact_of(part) == compact_query for part in tokens):
+            token_hits.append(i)
+            continue
+        if needle_tokens and tokens and _contains_token_span(needle_tokens, tokens):
+            token_hits.append(i)
+    return _unique_folded_index(token_hits, folded_names)
 
 
 def _restore_token_case(original: str, lemma_lower: str) -> str:

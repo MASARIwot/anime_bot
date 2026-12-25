@@ -8,6 +8,7 @@ import pytest
 
 from yuko.integrations.catalog_names import (
     CatalogNameResolver,
+    best_precise_catalog_index,
     default_cafe_display_names,
     default_genshin_name_resolver,
     default_starrail_name_resolver,
@@ -89,6 +90,29 @@ def test_custom_resolver_aliases_only() -> None:
     resolver = CatalogNameResolver({"тестовий": "Test Hero"})
     assert resolver.candidates("тестовий")[0] == "Test Hero"
     assert resolver.alias_count == 1
+
+
+def test_bot_name_is_not_a_yukong_alias() -> None:
+    resolver = default_starrail_name_resolver()
+    for query in ("юко", "Юко", "Yuko", "yuko", "Аналіз юко", "Аналіз Юко"):
+        assert resolver.alias(query) is None
+        forms = {form.casefold() for form in resolver.candidates(query)}
+        assert "yukong" not in forms
+    assert resolver.alias("юйкун") == "Yukong"
+    assert resolver.alias("юкун") == "Yukong"
+    assert resolver.candidates("Yukong")[0] == "Yukong"
+
+
+def test_precise_catalog_index_rejects_bot_name_substring() -> None:
+    names = ["yukong", "kafka", "raiden shogun"]
+    compact = ["yukong", "kafka", "raidenshogun"]
+    for query in ("yuko", "юко", "аналіз юко"):
+        needle = query.casefold()
+        compact_q = "".join(ch for ch in needle if ch.isalnum())
+        assert best_precise_catalog_index(needle, compact_q, names, compact) is None
+    assert best_precise_catalog_index("yukong", "yukong", names, compact) == 0
+    assert best_precise_catalog_index("raiden", "raiden", names, compact) == 2
+    assert best_precise_catalog_index("please yukong now", "pleaseyukongnow", names, compact) == 0
 
 
 def test_cafe_display_names_for_captions() -> None:

@@ -14,6 +14,7 @@ from yuko.integrations.franchise import CatalogRegistry, extract_catalog_query
 from yuko.integrations.warhammer40k import (
     MATCH_KEYWORDS,
     Warhammer40kCatalogClient,
+    _best_index_match,
     fold_catalog_name,
     parse_wahapedia_csv,
     strip_html,
@@ -215,6 +216,42 @@ async def test_warhammer_cyrillic_and_genitive_hit() -> None:
     assert genitive.name == "Roboute Guilliman"
     assert kharn is not None
     assert kharn.name == "Khârn The Betrayer"
+
+
+def test_warhammer_index_does_not_treat_yuko_as_yukong() -> None:
+    index = [
+        {"id": "000008888", "name": "Yukong"},
+        {"id": "000000138", "name": "Roboute Guilliman"},
+    ]
+    for query in ("юко", "Юко", "Yuko", "yuko", "Аналіз юко", "Аналіз Юко"):
+        assert _best_index_match(query, index) is None
+    yukong = _best_index_match("Yukong", index)
+    assert yukong is not None
+    assert yukong["name"] == "Yukong"
+    guilliman = _best_index_match("Guilliman", index)
+    assert guilliman is not None
+    assert guilliman["name"] == "Roboute Guilliman"
+
+
+@pytest.mark.asyncio
+async def test_warhammer_search_yuko_is_not_yukong() -> None:
+    datasheets = (
+        _DATASHEETS
+        + "000008888|Yukong|SM|000000139|A synthetic substring foil.|Infantry|| |false|false||||https://wahapedia.test/Yukong|\n"
+    )
+    _ScriptedSession.responses = {
+        "/Datasheets.csv": (200, datasheets),
+        "/Factions.csv": (200, _FACTIONS),
+        "/Datasheets_models.csv": (200, _MODELS),
+    }
+    client = Warhammer40kCatalogClient(base_url="https://wahapedia.test/wh40k11ed")
+    with patch("yuko.integrations.warhammer40k.aiohttp.ClientSession", _ScriptedSession):
+        for query in ("юко", "Юко", "Yuko", "Аналіз юко"):
+            assert await client.search(query) is None
+        yukong = await client.search("Yukong")
+        guilliman = await client.search("Guilliman")
+    assert yukong is not None and yukong.name == "Yukong"
+    assert guilliman is not None and guilliman.name == "Roboute Guilliman"
 
 
 @pytest.mark.asyncio

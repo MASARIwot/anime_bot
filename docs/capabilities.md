@@ -73,11 +73,11 @@ Every new ask deals a new spread, including bare `/taro` and repeating the same 
 
 ## Lookups
 
-Ask in plain language. A photo or poster ask attaches catalog or anime art when a hit exists. A miss stays an honest miss.
+Ask in plain language. A photo or poster ask attaches catalog or anime art when a hit exists. A miss stays an honest miss. Catalog lookup uses a whole name or a whole word of that name. Her own name is ordinary chat: «Аналіз юко» and «Аналіз Юко» stay with Yuko, and they do not open a Star Rail, Genshin, or Warhammer card just because those letters sit inside a longer character name. A real character ask such as Yukong, Юйкун, or Юкун still resolves.
 
 - **Anime** — title facts, currently airing via `/news`, posters (AniList).
 - **Genshin Impact** — characters and art from Project Amber. Ukrainian names such as Фуріна resolve.
-- **Honkai: Star Rail** — playable roster and art from Project Yatta.
+- **Honkai: Star Rail** — playable roster and art from Project Yatta. Юйкун / Yukong still resolve.
 - **Warhammer 40k** — datasheets from Wahapedia. Ordinary single-unit photo asks stay honest: those pages have no unit portraits. Primarch portraits come from the Primarch menu.
 - **Steam games** — store name, public price, platforms, short description, header image. Ukrainian titles such as Відьмак 3 resolve.
 - **Unclear names** — «розкажи про X» tries franchise catalog, then Steam, then anime, then the web.

@@ -31,6 +31,7 @@ from yuko.integrations.http_session import request_timeout_kwargs, session_scope
 from yuko.domain.franchise import CatalogEntry
 from yuko.integrations.catalog_names import (
     CatalogNameResolver,
+    best_precise_catalog_index,
     default_warhammer40k_name_resolver,
 )
 from yuko.integrations.franchise import format_entry_context
@@ -450,40 +451,15 @@ def _best_index_match(query: str, index: list[dict[str, Any]]) -> dict[str, Any]
     compact_q = compact_catalog_name(query)
     if not needle and not compact_q:
         return None
-
-    def name_of(item: dict[str, Any]) -> str:
-        return str(item.get("name") or "").strip()
-
-    for item in index:
-        if fold_catalog_name(name_of(item)) == needle:
-            return item
-    for item in index:
-        if compact_q and compact_catalog_name(name_of(item)) == compact_q:
-            return item
-
-    token_hits: list[dict[str, Any]] = []
-    for item in index:
-        tokens = [part for part in re.split(r"[\s\-]+", fold_catalog_name(name_of(item))) if part]
-        if needle and needle in tokens:
-            token_hits.append(item)
-        elif compact_q and any(compact_catalog_name(part) == compact_q for part in tokens):
-            token_hits.append(item)
-    unique_token = _unique_by_name(token_hits)
-    if unique_token is not None:
-        return unique_token
-
-    substring_hits: list[dict[str, Any]] = []
-    for item in index:
-        name = fold_catalog_name(name_of(item))
-        if needle and (needle in name or name in needle):
-            substring_hits.append(item)
-    return _unique_by_name(substring_hits) or (substring_hits[0] if len(substring_hits) == 1 else None)
-
-
-def _unique_by_name(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
-    if not rows:
+    names = [fold_catalog_name(str(item.get("name") or "")) for item in index]
+    compact_names = [compact_catalog_name(name) for name in names]
+    picked = best_precise_catalog_index(
+        needle,
+        compact_q,
+        names,
+        compact_names,
+        compact_token=compact_catalog_name,
+    )
+    if picked is None:
         return None
-    names = {fold_catalog_name(str(item.get("name") or "")) for item in rows}
-    if len(names) == 1:
-        return rows[0]
-    return None
+    return index[picked]
