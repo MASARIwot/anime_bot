@@ -24,8 +24,16 @@ _CYR_CONSONANTS = frozenset("бвгґджзйклмнпрстфхцчшщ")
 _UK_MARKERS = frozenset("іїєґ")
 _RU_MARKERS = frozenset("ыэёъ")
 _NAME_SPLIT_RE = re.compile(r"[•·:—–\-_\/&]+")
-_MATCH_TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
-_QUERY_PUNCT_RE = re.compile(r"[^\w\s\-]+", re.UNICODE)
+_APOSTROPHE_CLASS = r"'’ʼ`"
+_MATCH_TOKEN_RE = re.compile(
+    rf"[^\W_]+(?:[{_APOSTROPHE_CLASS}][^\W_]+)*",
+    re.UNICODE,
+)
+_QUERY_PUNCT_RE = re.compile(rf"[^\w\s\-{_APOSTROPHE_CLASS}]+", re.UNICODE)
+_EDGE_APOSTROPHE_RE = re.compile(
+    rf"(?<![^\W_])[{_APOSTROPHE_CLASS}]|[{_APOSTROPHE_CLASS}](?![^\W_])"
+)
+_POSSESSIVE_RE = re.compile(rf"(?<=[^\W_])[{_APOSTROPHE_CLASS}]s$", re.IGNORECASE)
 
 # Informal UA/RU → Latin for game names (х→h so «Ху»≈Hu; г→g so «геншин»≈genshin).
 _CYRILLIC_LATIN: Final[dict[str, str]] = {
@@ -105,13 +113,20 @@ def name_tokens(value: str) -> tuple[str, ...]:
 
 
 def catalog_match_tokens(value: str) -> tuple[str, ...]:
-    """Whole-word tokens for catalog index match; punctuation is a boundary."""
+    """Whole-word tokens for catalog index match; apostrophes stay inside a name."""
     return tuple(part.casefold() for part in _MATCH_TOKEN_RE.findall(value or ""))
 
 
 def strip_catalog_query_punct(value: str) -> str:
-    """Drop punctuation so ``Yukong's`` / ``Юйкун,`` still resolve as whole names."""
-    return " ".join(_QUERY_PUNCT_RE.sub(" ", value or "").split())
+    """Drop sentence punctuation; keep apostrophes inside names such as Дех'я."""
+    text = _QUERY_PUNCT_RE.sub(" ", value or "")
+    text = _EDGE_APOSTROPHE_RE.sub(" ", text)
+    return " ".join(text.split())
+
+
+def strip_trailing_possessive(value: str) -> str:
+    """Drop a trailing English possessive so ``Yukong's`` still names Yukong."""
+    return _POSSESSIVE_RE.sub("", (value or "").strip())
 
 
 def _contains_token_span(haystack: Sequence[str], needle: Sequence[str]) -> bool:
@@ -145,7 +160,7 @@ def best_precise_catalog_index(
     """
     if len(folded_names) != len(compact_names):
         raise ValueError("folded_names and compact_names must be the same length")
-    needle = (needle or "").strip()
+    needle = strip_trailing_possessive(needle)
     compact_query = compact_query or ""
     if (not needle and not compact_query) or not folded_names:
         return None
@@ -375,7 +390,9 @@ class CatalogNameResolver:
         return best
 
     def alias(self, query: str) -> str | None:
-        raw = strip_catalog_query_punct(query) or (query or "").strip()
+        raw = strip_trailing_possessive(
+            strip_catalog_query_punct(query) or (query or "").strip()
+        )
         key = normalize_name_key(raw)
         if not key:
             return None
@@ -392,7 +409,9 @@ class CatalogNameResolver:
 
     def candidates(self, query: str) -> tuple[str, ...]:
         """Deduped search forms: alias → case-lemma → translit → original → Latin variants."""
-        raw = strip_catalog_query_punct(query) or (query or "").strip()
+        raw = strip_trailing_possessive(
+            strip_catalog_query_punct(query) or (query or "").strip()
+        )
         if not raw:
             return ()
 

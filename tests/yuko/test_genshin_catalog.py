@@ -174,6 +174,16 @@ _YUKONG_ROW = {
     "icon": "UI_AvatarIcon_Yukong",
     "route": "Yukong",
 }
+_DEHYA_ROW = {
+    "id": 10000079,
+    "name": "Dehya",
+    "element": "Fire",
+    "weaponType": "WEAPON_CLAYMORE",
+    "region": "SUMERU",
+    "rank": 5,
+    "icon": "UI_AvatarIcon_Dehya",
+    "route": "Dehya",
+}
 
 
 def test_slugify_and_query_extract() -> None:
@@ -297,6 +307,19 @@ async def test_genshin_search_yuko_is_not_yukong() -> None:
         furina = await client.search("Furina")
     assert yukong is not None and yukong.name == "Yukong"
     assert furina is not None and furina.name == "Furina"
+
+
+@pytest.mark.asyncio
+async def test_genshin_search_inflected_dehya_apostrophe() -> None:
+    _ScriptedSession.responses = {
+        "/avatar/10000079": (200, _detail({**_DEHYA_ROW, "fetter": {"title": "Flame-Mane"}})),
+        "/avatar": (200, _avatar_index(_DEHYA_ROW)),
+    }
+    client = GenshinCatalogClient(base_url="https://yatta.test/api/v2/en")
+    with patch("yuko.integrations.genshin.aiohttp.ClientSession", _ScriptedSession):
+        for query in ("Дех'я", "Дех'ї", "Дех'ю"):
+            hit = await client.search(query)
+            assert hit is not None and hit.name == "Dehya"
 
 
 @pytest.mark.asyncio

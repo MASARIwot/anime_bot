@@ -233,6 +233,21 @@ def test_warhammer_index_does_not_treat_yuko_as_yukong() -> None:
     assert guilliman["name"] == "Roboute Guilliman"
 
 
+def test_warhammer_apostrophe_surnames_still_match() -> None:
+    index = [
+        {"id": "000002682", "name": "Lion El’jonson"},
+        {"id": "000002683", "name": "Vulkan He’stan"},
+    ]
+    for query in ("Eljonson", "El’Jonson", "El'Jonson"):
+        hit = _best_index_match(query, index)
+        assert hit is not None
+        assert hit["name"] == "Lion El’jonson"
+    for query in ("Hestan", "He’stan"):
+        hit = _best_index_match(query, index)
+        assert hit is not None
+        assert hit["name"] == "Vulkan He’stan"
+
+
 @pytest.mark.asyncio
 async def test_warhammer_search_yuko_is_not_yukong() -> None:
     datasheets = (
