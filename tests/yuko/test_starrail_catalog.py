@@ -305,7 +305,9 @@ def test_starrail_index_does_not_treat_yuko_as_yukong() -> None:
     yukong = _best_index_match("Yukong", index)
     assert yukong is not None
     assert yukong["name"] == "Yukong"
+    assert _best_index_match("Yukong's", index)["name"] == "Yukong"
     assert _best_index_match("Kafka", index)["name"] == "Kafka"
+    assert _best_index_match("Yuko's", index) is None
 
 
 def test_ua_starrail_aliases_and_genitive() -> None:
@@ -677,13 +679,19 @@ async def test_starrail_search_yuko_is_not_yukong() -> None:
         for query in ("юко", "Юко", "Yuko", "Аналіз юко", "Аналіз Юко"):
             assert await client.search(query) is None
         yukong = await client.search("Yukong")
+        possessive = await client.search("Yukong's")
         ua = await client.search("юйкун")
+        ua_comma = await client.search("Юйкун,")
         short = await client.search("юкун")
         kafka = await client.search("Kafka")
+        kafka_possessive = await client.search("Kafka's")
     assert yukong is not None and yukong.name == "Yukong"
+    assert possessive is not None and possessive.name == "Yukong"
     assert ua is not None and ua.name == "Yukong"
+    assert ua_comma is not None and ua_comma.name == "Yukong"
     assert short is not None and short.name == "Yukong"
     assert kafka is not None and kafka.name == "Kafka"
+    assert kafka_possessive is not None and kafka_possessive.name == "Kafka"
 
 
 @pytest.mark.asyncio

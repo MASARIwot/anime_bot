@@ -100,6 +100,7 @@ def test_bot_name_is_not_a_yukong_alias() -> None:
         assert "yukong" not in forms
     assert resolver.alias("юйкун") == "Yukong"
     assert resolver.alias("юкун") == "Yukong"
+    assert resolver.alias("Юйкун,") == "Yukong"
     assert resolver.candidates("Yukong")[0] == "Yukong"
 
 
@@ -113,6 +114,9 @@ def test_precise_catalog_index_rejects_bot_name_substring() -> None:
     assert best_precise_catalog_index("yukong", "yukong", names, compact) == 0
     assert best_precise_catalog_index("raiden", "raiden", names, compact) == 2
     assert best_precise_catalog_index("please yukong now", "pleaseyukongnow", names, compact) == 0
+    assert best_precise_catalog_index("yukong's", "yukongs", names, compact) == 0
+    assert best_precise_catalog_index("yukong,", "yukong", names, compact) == 0
+    assert best_precise_catalog_index("yuko's", "yukos", names, compact) is None
 
 
 def test_cafe_display_names_for_captions() -> None:

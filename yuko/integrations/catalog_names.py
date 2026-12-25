@@ -24,6 +24,8 @@ _CYR_CONSONANTS = frozenset("бвгґджзйклмнпрстфхцчшщ")
 _UK_MARKERS = frozenset("іїєґ")
 _RU_MARKERS = frozenset("ыэёъ")
 _NAME_SPLIT_RE = re.compile(r"[•·:—–\-_\/&]+")
+_MATCH_TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
+_QUERY_PUNCT_RE = re.compile(r"[^\w\s\-]+", re.UNICODE)
 
 # Informal UA/RU → Latin for game names (х→h so «Ху»≈Hu; г→g so «геншин»≈genshin).
 _CYRILLIC_LATIN: Final[dict[str, str]] = {
@@ -102,6 +104,16 @@ def name_tokens(value: str) -> tuple[str, ...]:
     return tuple(part for part in cleaned.split() if part)
 
 
+def catalog_match_tokens(value: str) -> tuple[str, ...]:
+    """Whole-word tokens for catalog index match; punctuation is a boundary."""
+    return tuple(part.casefold() for part in _MATCH_TOKEN_RE.findall(value or ""))
+
+
+def strip_catalog_query_punct(value: str) -> str:
+    """Drop punctuation so ``Yukong's`` / ``Юйкун,`` still resolve as whole names."""
+    return " ".join(_QUERY_PUNCT_RE.sub(" ", value or "").split())
+
+
 def _contains_token_span(haystack: Sequence[str], needle: Sequence[str]) -> bool:
     span = len(needle)
     if span == 0 or span > len(haystack):
@@ -153,11 +165,12 @@ def best_precise_catalog_index(
             return picked
 
     compact_of = compact_token or (lambda value: _NON_ALNUM_RE.sub("", (value or "").lower()))
-    needle_tokens = name_tokens(needle) if needle else ()
+    needle_tokens = catalog_match_tokens(needle) if needle else ()
+    needle_token = needle_tokens[0] if len(needle_tokens) == 1 else ""
     token_hits: list[int] = []
     for i, name in enumerate(folded_names):
-        tokens = name_tokens(name)
-        if needle and needle in tokens:
+        tokens = catalog_match_tokens(name)
+        if needle_token and needle_token in tokens:
             token_hits.append(i)
             continue
         if compact_query and any(compact_of(part) == compact_query for part in tokens):
@@ -362,15 +375,16 @@ class CatalogNameResolver:
         return best
 
     def alias(self, query: str) -> str | None:
-        key = normalize_name_key(query)
+        raw = strip_catalog_query_punct(query) or (query or "").strip()
+        key = normalize_name_key(raw)
         if not key:
             return None
         hit = self._aliases.get(key)
         if hit:
             return hit
-        if not has_cyrillic(query):
+        if not has_cyrillic(raw):
             return None
-        for guess in uk_nominative_guesses(query):
+        for guess in uk_nominative_guesses(raw):
             hit = self._aliases.get(normalize_name_key(guess))
             if hit:
                 return hit
@@ -378,7 +392,7 @@ class CatalogNameResolver:
 
     def candidates(self, query: str) -> tuple[str, ...]:
         """Deduped search forms: alias → case-lemma → translit → original → Latin variants."""
-        raw = (query or "").strip()
+        raw = strip_catalog_query_punct(query) or (query or "").strip()
         if not raw:
             return ()
 
