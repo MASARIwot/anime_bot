@@ -227,9 +227,16 @@ async def send_confirmations(
                 if sent is not None:
                     delivered_chat = result.user_id
                     private_prompt = True
+                    await memory.relocate_prompt(prompt, result.user_id)
                 elif memory.claim_group_confirmation_notice(result.user_id):
                     notice = memory.group_confirmation_notice(prompt.language or result.language)
-                    sent = await send_screen(message, notice, bot_username=bot_username)
+                    try:
+                        sent = await send_screen(message, notice, bot_username=bot_username)
+                    except Exception:
+                        logger.info("Group memory notice failed for chat %s", message.chat.id)
+                        sent = None
+                    if sent is None:
+                        memory.release_group_confirmation_notice(result.user_id)
         else:
             screen = memory.confirmation_screen(prompt)
             sent = await send_screen(message, screen, bot_username=bot_username)

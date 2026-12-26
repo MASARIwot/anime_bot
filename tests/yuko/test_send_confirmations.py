@@ -82,6 +82,8 @@ def _memory(*, language: str = "en") -> MagicMock:
         deep_link_label=uk.MEMORY_OPEN_DM if language == "uk" else en.MEMORY_OPEN_DM,
     )
     memory.claim_group_confirmation_notice.return_value = True
+    memory.release_group_confirmation_notice = MagicMock()
+    memory.relocate_prompt = AsyncMock()
     memory.bind_prompt = AsyncMock()
     memory._pending = MagicMock()
     memory._pending.set_prompt_message_id = AsyncMock()
@@ -184,6 +186,7 @@ async def test_group_confirmation_falls_back_to_dm_not_the_group(
     assert bot.dms == [(7, "Зберегти це?\nfavorite: Mushishi")]
     memory.group_confirmation_notice.assert_not_called()
     memory.claim_group_confirmation_notice.assert_not_called()
+    memory.relocate_prompt.assert_awaited_once()
     memory.bind_prompt.assert_awaited_once()
 
 
@@ -252,3 +255,34 @@ async def test_second_group_confirmation_same_day_stays_silent(
     assert sink.answers == [uk.MEMORY_GROUP_NOTICE]
     assert memory.claim_group_confirmation_notice.call_count == 2
     memory.bind_prompt.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_failed_group_notice_releases_the_daily_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sink = _Sink(_message(chat=Chat(id=-100, type="supergroup", title="Café")))
+    memory = _memory(language="uk")
+    bot = _Bot(dm_ok=False)
+
+    async def no_ephemeral(*_args, **_kwargs):
+        return None
+
+    async def fail_notice(*_args, **_kwargs):
+        raise RuntimeError("group send failed")
+
+    monkeypatch.setattr("yuko.telegram.presenters.send.try_ephemeral", no_ephemeral)
+    monkeypatch.setattr("yuko.telegram.presenters.send.send_screen", fail_notice)
+
+    await send_confirmations(
+        bot=bot,  # type: ignore[arg-type]
+        message=sink,  # type: ignore[arg-type]
+        result=_group_result(language="uk"),
+        memory=memory,
+        privacy=None,
+        bot_username="mvsyukobot",
+    )
+
+    memory.claim_group_confirmation_notice.assert_called_once_with(7)
+    memory.release_group_confirmation_notice.assert_called_once_with(7)
+    assert sink.answers == []

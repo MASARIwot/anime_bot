@@ -32,6 +32,19 @@ def escape(value: str) -> str:
     return html.escape(value or "", quote=False)
 
 
+def screen_action_ids(screen: Screen) -> list[str]:
+    ids: list[str] = []
+    for row in screen.rows:
+        for button in row:
+            data = button.callback_data or ""
+            if not data.startswith("cb:") or ":" not in data[3:]:
+                continue
+            token, _verb = data[3:].rsplit(":", 1)
+            if token:
+                ids.append(token)
+    return ids
+
+
 class MemoryService:
     def __init__(
         self,
@@ -198,6 +211,18 @@ class MemoryService:
             return False
         self._group_confirmation_notices[user_id] = current
         return True
+
+    def release_group_confirmation_notice(self, user_id: int) -> None:
+        """Undo a claim when the public notice never landed."""
+        self._group_confirmation_notices.pop(user_id, None)
+
+    async def relocate_prompt(self, prompt: ConfirmationPrompt, chat_id: int) -> None:
+        await self._pending.relocate([prompt.save_action_id, prompt.skip_action_id], chat_id, 0)
+
+    async def relocate_screen(self, screen: Screen, chat_id: int) -> None:
+        ids = screen_action_ids(screen)
+        if ids:
+            await self._pending.relocate(ids, chat_id, 0)
 
     async def bind_prompt(self, prompt: ConfirmationPrompt, message_id: int) -> None:
         await self._pending.set_prompt_message_id(prompt.save_action_id, message_id)

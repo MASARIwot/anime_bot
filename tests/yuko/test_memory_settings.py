@@ -596,3 +596,73 @@ async def test_group_confirmation_notice_is_once_per_user_per_day(sessions) -> N
     assert memory.claim_group_confirmation_notice(8) is True
     stamps[0] = datetime(2026, 12, 27, 10, 0, tzinfo=timezone.utc)
     assert memory.claim_group_confirmation_notice(7) is True
+    memory.release_group_confirmation_notice(7)
+    assert memory.claim_group_confirmation_notice(7) is True
+
+
+@pytest.mark.asyncio
+async def test_dm_save_works_after_group_confirmation_is_relocated(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    memory = _memory(sessions)
+    prompts = await memory.apply(
+        user_id=7,
+        chat_id=-100,
+        thread_id=0,
+        candidates=(RememberCandidate(key="health_note", value="алергія", sensitivity="sensitive"),),
+        deps=_deps(),
+    )
+    prompt = prompts[0]
+    blocked = await _callbacks(sessions).handle(callback_data(prompt.save_action_id, "save"), 7, chat_id=7)
+    assert blocked.changed is False
+    await memory.relocate_prompt(prompt, 7)
+    saved = await _callbacks(sessions).handle(callback_data(prompt.save_action_id, "save"), 7, chat_id=7)
+    assert saved.changed is True
+    stored = await PostgresFactRepository(sessions).get(7, -100, "health_note")
+    assert stored is not None and stored.confirmed is True
+
+
+@pytest.mark.asyncio
+async def test_pending_group_confirmation_relocates_for_direct_memory(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    memory = _memory(sessions)
+    await memory.apply(
+        user_id=7,
+        chat_id=-100,
+        thread_id=0,
+        candidates=(RememberCandidate(key="health_note", value="алергія", sensitivity="sensitive"),),
+        deps=_deps(),
+    )
+    screens = await memory.pending_confirmation_screens(7, "uk")
+    assert screens
+    assert "алергія" in screens[0].text
+    await memory.relocate_screen(screens[0], 7)
+    save_id = await _save_action(sessions, 7, "health_note")
+    saved = await _callbacks(sessions).handle(callback_data(save_id, "save"), 7, chat_id=7)
+    assert saved.changed is True
+
+
+@pytest.mark.asyncio
+async def test_group_memory_buttons_work_in_dm_after_relocate(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    facts = PostgresFactRepository(sessions)
+    await facts.upsert(
+        user_id=7,
+        origin_chat_id=-100,
+        key="usual_drink",
+        value="матча",
+        sensitivity="ordinary",
+        confirmed=True,
+    )
+    memory = _memory(sessions)
+    screen = await memory.memory_screen(user_id=7, chat_id=-100, language="uk")
+    delete = screen.rows[0][0].callback_data
+    assert delete is not None
+    blocked = await _callbacks(sessions).handle(delete, 7, chat_id=7)
+    assert blocked.changed is False
+    await memory.relocate_screen(screen, 7)
+    deleted = await _callbacks(sessions).handle(delete, 7, chat_id=7)
+    assert deleted.changed is True
+    assert await facts.get(7, -100, "usual_drink") is None

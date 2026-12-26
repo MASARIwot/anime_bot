@@ -56,6 +56,12 @@ class _Memory:
             deep_link_label=uk.MEMORY_OPEN_DM,
         )
 
+    async def pending_confirmation_screens(self, *_args, **_kwargs):
+        return []
+
+    async def relocate_screen(self, *_args, **_kwargs) -> None:
+        return None
+
 
 class _Bot:
     def __init__(self, *, dm_ok: bool = True) -> None:
@@ -83,6 +89,21 @@ async def test_memory_bare_and_live_mention_reply() -> None:
         await cmd_memory(message, _Commands(), bot, None, memory, None)  # type: ignore[arg-type]
         assert memory.opened == 1
         assert message.answers == ["Пам'ять у цьому чаті: матча"]
+
+
+@pytest.mark.asyncio
+async def test_private_memory_shows_queued_ukrainian_confirmation() -> None:
+    bot = BotIdentity(id=99, username="mvsyukobot")
+    memory = _Memory()
+
+    async def pending(*_args, **_kwargs):
+        return [Screen(text="Зберегти це?\nhealth_note: алергія")]
+
+    memory.pending_confirmation_screens = pending  # type: ignore[method-assign]
+    message = _ReplyMessage(text="/memory")
+    await cmd_memory(message, _Commands(), bot, None, memory, None)  # type: ignore[arg-type]
+    assert message.answers[0] == "Зберегти це?\nhealth_note: алергія"
+    assert message.answers[1] == "Пам'ять у цьому чаті: матча"
 
 
 @pytest.mark.asyncio

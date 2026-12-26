@@ -81,6 +81,7 @@ async def _send_personal(
     kind: str,
     fallback: Screen | None = None,
     try_dm: bool = False,
+    memory: MemoryService | None = None,
 ) -> None:
     group = str(message.chat.type) in {"group", "supergroup"}
     delivered_chat = message.chat.id
@@ -105,6 +106,8 @@ async def _send_personal(
             )
             if sent is not None:
                 delivered_chat = user_id
+                if memory is not None:
+                    await memory.relocate_screen(screen, user_id)
         if sent is None:
             # Personal facts stay out of the shared timeline.
             notice = fallback if fallback is not None else screen
@@ -153,10 +156,12 @@ async def _open_memory(
             kind="memory",
             fallback=notice,
             try_dm=True,
+            memory=memory,
         )
         return
     if include_pending:
         for pending in await memory.pending_confirmation_screens(message.from_user.id, language):
+            await memory.relocate_screen(pending, message.chat.id)
             await _send_personal(
                 message,
                 bot,
@@ -396,7 +401,15 @@ async def cmd_memory(
 ) -> None:
     if _aimed_elsewhere(message, bot_identity) or message.from_user is None:
         return
-    await _open_memory(message, bot, memory, privacy, commands, bot_identity)
+    await _open_memory(
+        message,
+        bot,
+        memory,
+        privacy,
+        commands,
+        bot_identity,
+        include_pending=str(message.chat.type) == "private",
+    )
 
 
 @router.message(Command("settings"))
