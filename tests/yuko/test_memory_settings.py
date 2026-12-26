@@ -557,6 +557,13 @@ async def test_group_confirmation_notice_omits_the_fact(sessions) -> None:
     notice = memory.group_confirmation_notice("en")
     assert "health" not in notice.text
     assert notice.deep_link_payload == "memory"
+    uk_notice = memory.group_confirmation_notice("uk")
+    assert uk_notice.text == "Є що запам'ятати. Відкрий особистий чат, щоб підтвердити."
+    assert "health" not in uk_notice.text
+    listing = memory.group_memory_notice("uk")
+    assert listing.text == "Факти з цього чату доступні в особистому чаті."
+    assert listing.text != uk_notice.text
+    assert "запам'ятати" not in listing.text
     screen = memory.confirmation_screen(
         ConfirmationPrompt(
             key="health_note",
@@ -569,3 +576,23 @@ async def test_group_confirmation_notice_omits_the_fact(sessions) -> None:
     )
     assert "secret" in screen.text
     assert screen.rows[0][0].callback_data == "cb:saveTok:save"
+
+
+@pytest.mark.asyncio
+async def test_group_confirmation_notice_is_once_per_user_per_day(sessions) -> None:
+    stamps = [datetime(2026, 12, 26, 10, 0, tzinfo=timezone.utc)]
+
+    def now() -> datetime:
+        return stamps[0]
+
+    memory = MemoryService(
+        PostgresFactRepository(sessions),
+        PostgresPendingActionRepository(sessions),
+        chats=PostgresChatRepository(sessions),
+        now=now,
+    )
+    assert memory.claim_group_confirmation_notice(7) is True
+    assert memory.claim_group_confirmation_notice(7) is False
+    assert memory.claim_group_confirmation_notice(8) is True
+    stamps[0] = datetime(2026, 12, 27, 10, 0, tzinfo=timezone.utc)
+    assert memory.claim_group_confirmation_notice(7) is True

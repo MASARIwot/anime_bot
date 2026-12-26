@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 from yuko.agents.deps import AgentDeps
@@ -17,6 +18,7 @@ from yuko.repositories.pending_actions import PendingActionRepository
 
 PAGE_SIZE = 5
 ACTION_TTL = timedelta(days=1)
+GROUP_CONFIRMATION_NOTICE_WINDOW = timedelta(days=1)
 
 
 def callback_data(action_id: str, verb: str) -> str:
@@ -37,11 +39,14 @@ class MemoryService:
         pending: PendingActionRepository,
         sensitivity: SensitivityChecker | None = None,
         chats: ChatRepository | None = None,
+        now: Callable[[], datetime] | None = None,
     ) -> None:
         self._facts = facts
         self._pending = pending
         self._sensitivity = sensitivity
         self._chats = chats
+        self._now = now or (lambda: datetime.now(timezone.utc))
+        self._group_confirmation_notices: dict[int, datetime] = {}
 
     async def apply(
         self,
@@ -175,6 +180,24 @@ class MemoryService:
             deep_link_payload="memory",
             deep_link_label=strings.MEMORY_OPEN_DM,
         )
+
+    def group_memory_notice(self, language: str) -> Screen:
+        """Public group pointer for /memory. Never reuses the confirmation line."""
+        strings = catalog(language)
+        return Screen(
+            text=strings.MEMORY_LIST_GROUP_NOTICE,
+            deep_link_payload="memory",
+            deep_link_label=strings.MEMORY_OPEN_DM,
+        )
+
+    def claim_group_confirmation_notice(self, user_id: int) -> bool:
+        """Allow one public confirmation deep-link per person per day."""
+        current = self._now()
+        last = self._group_confirmation_notices.get(user_id)
+        if last is not None and current - last < GROUP_CONFIRMATION_NOTICE_WINDOW:
+            return False
+        self._group_confirmation_notices[user_id] = current
+        return True
 
     async def bind_prompt(self, prompt: ConfirmationPrompt, message_id: int) -> None:
         await self._pending.set_prompt_message_id(prompt.save_action_id, message_id)

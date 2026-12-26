@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
-from aiogram.types import Chat, User
+from aiogram.types import Chat, Message, User
 
 from yuko.domain.view import Screen
+from yuko.i18n import uk
 from yuko.telegram.context import BotIdentity
 from yuko.telegram.handlers.commands import cmd_memory
 
@@ -17,10 +20,18 @@ class _ReplyMessage:
         self.text = text
         self.answers: list[str] = []
         self.bot = None
+        self.is_topic_message = False
+        self.message_thread_id = None
+        self.message_id = 10
 
     async def answer(self, text: str, **_kwargs):
         self.answers.append(text)
-        return self
+        return Message(
+            message_id=42,
+            date=datetime(2026, 12, 26, 12, 0, 0),
+            chat=self.chat,
+            text=text,
+        )
 
 
 class _Commands:
@@ -34,7 +45,33 @@ class _Memory:
 
     async def memory_screen(self, **_kwargs) -> Screen:
         self.opened += 1
-        return Screen(text="Пам'ять у цьому чаті")
+        return Screen(text="Пам'ять у цьому чаті: матча")
+
+    def group_memory_notice(self, language: str) -> Screen:
+        assert language == "uk"
+        return Screen(
+            text=uk.MEMORY_LIST_GROUP_NOTICE,
+            html=False,
+            deep_link_payload="memory",
+            deep_link_label=uk.MEMORY_OPEN_DM,
+        )
+
+
+class _Bot:
+    def __init__(self, *, dm_ok: bool = True) -> None:
+        self.dm_ok = dm_ok
+        self.dms: list[tuple[int, str]] = []
+
+    async def send_message(self, chat_id: int, text: str, **_kwargs):
+        if not self.dm_ok:
+            raise RuntimeError("bot can't initiate conversation")
+        self.dms.append((chat_id, text))
+        return Message(
+            message_id=77,
+            date=datetime(2026, 12, 26, 12, 0, 0),
+            chat=Chat(id=chat_id, type="private", first_name="Оля"),
+            text=text,
+        )
 
 
 @pytest.mark.asyncio
@@ -45,7 +82,7 @@ async def test_memory_bare_and_live_mention_reply() -> None:
         message = _ReplyMessage(text=text)
         await cmd_memory(message, _Commands(), bot, None, memory, None)  # type: ignore[arg-type]
         assert memory.opened == 1
-        assert message.answers == ["Пам'ять у цьому чаті"]
+        assert message.answers == ["Пам'ять у цьому чаті: матча"]
 
 
 @pytest.mark.asyncio
@@ -56,3 +93,46 @@ async def test_memory_aimed_at_former_username_stays_silent() -> None:
     await cmd_memory(message, _Commands(), bot, None, memory, None)  # type: ignore[arg-type]
     assert memory.opened == 0
     assert message.answers == []
+
+
+@pytest.mark.asyncio
+async def test_group_memory_falls_back_to_dm_without_public_facts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    identity = BotIdentity(id=99, username="mvsyukobot")
+    memory = _Memory()
+    telegram = _Bot()
+    message = _ReplyMessage(text="/memory", chat_type="supergroup")
+
+    async def no_ephemeral(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr("yuko.telegram.handlers.commands.try_ephemeral", no_ephemeral)
+
+    await cmd_memory(message, _Commands(), identity, telegram, memory, None)  # type: ignore[arg-type]
+    assert memory.opened == 1
+    assert telegram.dms == [(7, "Пам'ять у цьому чаті: матча")]
+    assert message.answers == []
+    assert uk.MEMORY_GROUP_NOTICE not in "".join(message.answers)
+
+
+@pytest.mark.asyncio
+async def test_group_memory_lists_in_dm_notice_not_confirmation_copy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    identity = BotIdentity(id=99, username="mvsyukobot")
+    memory = _Memory()
+    telegram = _Bot(dm_ok=False)
+    message = _ReplyMessage(text="/memory", chat_type="supergroup")
+
+    async def no_ephemeral(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr("yuko.telegram.handlers.commands.try_ephemeral", no_ephemeral)
+
+    await cmd_memory(message, _Commands(), identity, telegram, memory, None)  # type: ignore[arg-type]
+    assert memory.opened == 1
+    assert telegram.dms == []
+    assert message.answers == [uk.MEMORY_LIST_GROUP_NOTICE]
+    assert uk.MEMORY_GROUP_NOTICE not in message.answers
+    assert "матча" not in message.answers[0]

@@ -27,7 +27,7 @@ from yuko.telegram.context import (
     turn_request_from_message,
 )
 from yuko.telegram.handlers.staff import post_staff_case
-from yuko.telegram.presenters.send import send_screen, send_turn_result, try_ephemeral
+from yuko.telegram.presenters.send import send_dm_screen, send_screen, send_turn_result, try_ephemeral
 from yuko.telegram.presenters.keyboards import markup_for
 from yuko.telegram.presenters.escaping import prepared_text
 
@@ -80,8 +80,11 @@ async def _send_personal(
     user_id: int,
     kind: str,
     fallback: Screen | None = None,
+    try_dm: bool = False,
 ) -> None:
     group = str(message.chat.type) in {"group", "supergroup"}
+    delivered_chat = message.chat.id
+    sent: Message | None = None
     if group:
         thread = thread_id_of(message) or None
         sent = await try_ephemeral(
@@ -93,15 +96,25 @@ async def _send_personal(
             thread_id=thread,
             document=screen.rich,
         )
+        if sent is None and try_dm:
+            sent = await send_dm_screen(
+                bot,
+                user_id=user_id,
+                screen=screen,
+                bot_username=bot_identity.username,
+            )
+            if sent is not None:
+                delivered_chat = user_id
         if sent is None:
             # Personal facts stay out of the shared timeline.
             notice = fallback if fallback is not None else screen
             sent = await send_screen(message, notice, bot_username=bot_identity.username)
+            delivered_chat = message.chat.id
     else:
         sent = await send_screen(message, screen, bot_username=bot_identity.username)
     if sent is not None and privacy is not None:
         await privacy.record_copy(
-            chat_id=message.chat.id,
+            chat_id=delivered_chat,
             message_id=sent.ephemeral_message_id or sent.message_id,
             user_id=user_id,
             kind=kind,
@@ -124,15 +137,7 @@ async def _open_memory(
     language = await _language(commands, message)
     group = str(message.chat.type) in {"group", "supergroup"}
     if group:
-        from yuko.domain.view import Screen as ViewScreen
-        from yuko.i18n import catalog
-
-        strings = catalog(language)
-        notice = ViewScreen(
-            text=strings.MEMORY_GROUP_NOTICE,
-            deep_link_payload="memory",
-            deep_link_label=strings.MEMORY_OPEN_DM,
-        )
+        notice = memory.group_memory_notice(language)
         screen = await memory.memory_screen(
             user_id=message.from_user.id,
             chat_id=message.chat.id,
@@ -147,6 +152,7 @@ async def _open_memory(
             user_id=message.from_user.id,
             kind="memory",
             fallback=notice,
+            try_dm=True,
         )
         return
     if include_pending:

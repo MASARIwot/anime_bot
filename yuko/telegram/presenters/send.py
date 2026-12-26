@@ -88,6 +88,26 @@ async def try_ephemeral(
         return None
 
 
+async def send_dm_screen(
+    bot: Bot,
+    *,
+    user_id: int,
+    screen: Screen,
+    bot_username: str = "",
+) -> Message | None:
+    """Deliver a personal screen to the direct chat. A closed DM stays closed."""
+    body = prepared_text(screen.text, already_html=screen.html)
+    markup = markup_for(screen, bot_username=bot_username)
+    kwargs: dict = {"reply_markup": markup, "parse_mode": ParseMode.HTML}
+    if screen.disable_preview:
+        kwargs["disable_web_page_preview"] = True
+    try:
+        return await bot.send_message(user_id, body, **kwargs)
+    except Exception:
+        logger.info("Direct-chat send failed for user %s", user_id)
+        return None
+
+
 async def show_draft(bot: Bot, chat_id: int, draft_id: int, text: str = "", thread_id: int | None = None) -> None:
     """Private draft preview. Empty text shows the thinking placeholder."""
     if draft_id == 0:
@@ -181,6 +201,8 @@ async def send_confirmations(
     thread_id = result.thread_id or None
     group = result.chat_type in {"group", "supergroup"}
     for prompt in result.confirmations:
+        delivered_chat = message.chat.id
+        private_prompt = False
         if group:
             screen = memory.confirmation_screen(prompt)
             markup = markup_for(screen, bot_username=bot_username)
@@ -193,23 +215,37 @@ async def send_confirmations(
                 thread_id=thread_id,
                 document=screen.rich,
             )
-            if sent is None:
-                notice = memory.group_confirmation_notice(prompt.language or result.language)
-                sent = await send_screen(message, notice, bot_username=bot_username)
+            if sent is not None:
+                private_prompt = True
+            else:
+                sent = await send_dm_screen(
+                    bot,
+                    user_id=result.user_id,
+                    screen=screen,
+                    bot_username=bot_username,
+                )
+                if sent is not None:
+                    delivered_chat = result.user_id
+                    private_prompt = True
+                elif memory.claim_group_confirmation_notice(result.user_id):
+                    notice = memory.group_confirmation_notice(prompt.language or result.language)
+                    sent = await send_screen(message, notice, bot_username=bot_username)
         else:
             screen = memory.confirmation_screen(prompt)
             sent = await send_screen(message, screen, bot_username=bot_username)
+            private_prompt = sent is not None
         if sent is None:
             continue
-        await memory.bind_prompt(prompt, stored_message_id(sent))
+        if private_prompt:
+            await memory.bind_prompt(prompt, stored_message_id(sent))
+            await memory._pending.set_prompt_message_id(prompt.save_action_id, stored_message_id(sent))
         if privacy is not None:
             await privacy.record_copy(
-                chat_id=message.chat.id,
+                chat_id=delivered_chat,
                 message_id=stored_message_id(sent),
                 user_id=result.user_id,
                 kind="confirmation",
             )
-        await memory._pending.set_prompt_message_id(prompt.save_action_id, stored_message_id(sent))
 
 
 async def _send_prompt_message(
