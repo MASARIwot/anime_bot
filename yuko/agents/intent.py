@@ -64,6 +64,8 @@ Ukrainian examples:
 "розклади карти таро" → none (tarot spread, not a poll)
 "tarot spread" → none (tarot spread, not a poll)
 "меню персонажів геншин" → none (catalog menu, not a poll)
+"Аналіз юко" → none (ordinary chat about Yuko)
+"Аналіз Юко" → none (ordinary chat about Yuko; the tarot analysis button is a callback)
 """
 
 

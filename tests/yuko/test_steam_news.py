@@ -271,6 +271,10 @@ def test_steam_news_ask_parsing() -> None:
     assert not looks_like_steam_news("новини")
     assert not looks_like_steam_news("новини аніме")
     assert not looks_like_steam_news("що зараз виходить")
+    assert not looks_like_steam_news("Аналіз юко")
+    assert not looks_like_steam_news("Аналіз Юко")
+    assert parse_steam_news_ask("Аналіз юко") is None
+    assert parse_steam_news_ask("Аналіз Юко") is None
     unnamed = parse_steam_news_ask("Юко, новини Steam")
     assert unnamed == SteamNewsAsk(named=False, query=None, steam_cued=True)
     named = parse_steam_news_ask("новини Відьмак 3")

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from pydantic_ai import Agent, BinaryContent, RunContext
+from pydantic_ai.tools import ToolDefinition
 
 from yuko.agents.deps import AgentDeps
 from yuko.agents.outputs import ReplyOutput
@@ -15,7 +16,8 @@ _STEAM_NEWS_GUIDE = (
     "If the user asks for Steam news, what is new in games, or news about a named Steam game, "
     "call the steam_news tool. Pass the game name when they named one; omit it for the general board. "
     "Use only the headlines the tool returns. If the feed is empty, missing, or English-only, say so. "
-    "Do not invent posts."
+    "Do not invent posts. A line about Yuko herself, including «Аналіз юко», stays ordinary "
+    "conversation and leaves the unnamed Steam board unfetched."
 )
 _STOCK_GUIDE = (
     "If the user asks for an anime or game stock price, a ticker, the MVS-Index, or the daily stock digest, "
@@ -37,6 +39,15 @@ class ReplyGenerator(Protocol):
         images: tuple[bytes, ...] = (),
         image_mime: str = "image/jpeg",
     ) -> ReplyDraft: ...
+
+
+def _offer_steam_news_tool(
+    ctx: RunContext[AgentDeps], tool_def: ToolDefinition
+) -> ToolDefinition | None:
+    """Hide steam_news unless this turn actually offered the tool."""
+    if ctx.deps.steam_news is None:
+        return None
+    return tool_def
 
 
 def _draft(output: ReplyOutput) -> ReplyDraft:
@@ -63,7 +74,7 @@ class PydanticReplyAgent:
         self._register_stock_tool()
 
     def _register_steam_news_tool(self) -> None:
-        @self._agent.tool
+        @self._agent.tool(prepare=_offer_steam_news_tool)
         async def steam_news(ctx: RunContext[AgentDeps], game: str | None = None) -> str:
             """Official Steam store news. Pass a game name, or omit it for what is new in games."""
             tool = ctx.deps.steam_news
@@ -71,12 +82,12 @@ class PydanticReplyAgent:
             if tool is None:
                 if language == "en":
                     return (
-                        "Steam news is unavailable right now. "
-                        "Say you could not fetch official posts. Do not invent headlines."
+                        "This turn is ordinary chat. Do not mention Steam news. "
+                        "Answer the user's line."
                     )
                 return (
-                    "Новини Steam зараз недоступні. "
-                    "Скажи, що офіційні пости не вдалося отримати. Не вигадуй заголовки."
+                    "Цей хід — звичайна розмова. Не згадуй новини Steam. "
+                    "Відповідай на рядок людини."
                 )
             return await tool.as_text(query=game, language=language)
 
@@ -108,6 +119,24 @@ class PydanticReplyAgent:
         if isinstance(tools, dict):
             return tuple(tools)
         return ("steam_news", "stock")
+
+    async def offered_tool_names(self, deps: AgentDeps) -> tuple[str, ...]:
+        """Tools the reply model can see for this turn."""
+        from pydantic_ai.models.test import TestModel
+        from pydantic_ai.usage import RunUsage
+
+        ctx = RunContext(
+            deps=deps,
+            model=TestModel(),
+            usage=RunUsage(),
+            prompt="",
+            messages=[],
+        )
+        toolset = getattr(self._agent, "_function_toolset", None)
+        if toolset is None:
+            return self.registered_tool_names()
+        tools = await toolset.get_tools(ctx)
+        return tuple(tools)
 
     async def generate(
         self,

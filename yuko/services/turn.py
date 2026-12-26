@@ -97,6 +97,7 @@ from yuko.services.steam_news import (
     SteamNewsCaller,
     SteamNewsPickerService,
     format_steam_news_context,
+    reply_may_fetch_steam_news,
     steam_news_ask_from_text,
 )
 from yuko.services.stock import StockCaller, format_stock_context
@@ -1334,7 +1335,11 @@ class TurnService:
                         f"{poster_note}"
                     )
                     state.anime_context = state.tool_context
-            elif state.intent == "steam_news" and self._steam_news_tool is not None:
+            elif (
+                state.intent == "steam_news"
+                and self._steam_news_tool is not None
+                and reply_may_fetch_steam_news(state.text)
+            ):
                 query = (state.query or "").strip() or None
                 feed = await timed(
                     self._metrics,
@@ -1425,6 +1430,7 @@ class TurnService:
             name_ping=state.name_ping and " ".join(state.text.lower().split()) in NAME_ONLY,
             previous_reply=previous_reply,
             reply_length=reply_length,
+            steam_news=reply_may_fetch_steam_news(state.text),
         )
         state.dealt_spread = await self._replied_spread(state)
         spread_cue = (
@@ -2144,7 +2150,8 @@ class TurnService:
         if self._steam_news is None:
             return None
         ask = steam_news_ask_from_text(state.text)
-        if ask is None and state.intent == "steam_news":
+        # A classifier steam_news label still needs a Steam / game news phrase.
+        if ask is None and state.intent == "steam_news" and reply_may_fetch_steam_news(state.text):
             needle = (state.query or "").strip() or None
             ask = SteamNewsAsk(named=bool(needle), query=needle, steam_cued=True)
         if ask is None:
@@ -2261,7 +2268,9 @@ class TurnService:
             language=state.language,
             recalled_context=state.recalled_block,
             media=media,
-            steam_news=self._steam_news_tool,
+            steam_news=(
+                self._steam_news_tool if reply_may_fetch_steam_news(state.text) else None
+            ),
             stock=self._stock_tool,
         )
 

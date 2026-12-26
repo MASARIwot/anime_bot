@@ -18,7 +18,11 @@ from yuko.domain.steam import (
 from yuko.domain.view import Button, CallbackOutcome, RichDocument, RichSection, Screen
 from yuko.i18n import catalog
 from yuko.integrations.steam import SteamLookup
-from yuko.integrations.steam_news import SteamNewsSource, parse_steam_news_ask
+from yuko.integrations.steam_news import (
+    SteamNewsSource,
+    looks_like_steam_news,
+    parse_steam_news_ask,
+)
 from yuko.repositories.messages import MessageRepository
 from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.services.gap_notes import GapNoteService
@@ -469,3 +473,11 @@ class SteamNewsPickerService:
 
 def steam_news_ask_from_text(text: str) -> SteamNewsAsk | None:
     return parse_steam_news_ask(text)
+
+
+def reply_may_fetch_steam_news(text: str) -> bool:
+    """The reply model may fetch Steam news only for a Steam / game news ask.
+
+    Ordinary chat, including a line about Yuko herself, stays conversation.
+    """
+    return looks_like_steam_news(text)
