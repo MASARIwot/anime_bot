@@ -58,7 +58,7 @@ _BROADER_FIND_RE = re.compile(
     r"\bсхож\w*|\bsimilar\b|\blike\b|"
     r"\bрекоменд\w*|\brecommend\w*|\bпорадь\b|"
     r"\bна\s+(?:вечір|вихідн\w*|сьогодні|завтра|тижн\w*)|"
-    r"\btonight\b|\bfor\s+(?:tonight|today|the\s+weekend)\b|"
+    r"\bвихідн\w*|\bсьогодні\b|\btonight\b|\bweekend\b|\btoday\b|"
     r"\bопитуван\w*|\bpoll\b|\bголосуван\w*|"
     r"\bстеж\w*|\bслідк\w*|\bfollow\b|"
     r"\bжанр\w*|\bgenre\b|"
@@ -68,12 +68,6 @@ _BROADER_FIND_RE = re.compile(
     re.IGNORECASE,
 )
 _TITLE_ARTICLE_RE = re.compile(r"\b(?:the|a|an)\b", re.IGNORECASE)
-# English “online” after the anime word is a where-to-watch cue.
-# “Sword Art Online anime” keeps Online inside the title.
-_ONLINE_AFTER_ANIME_RE = re.compile(
-    r"\b(?:аніме|anime)\b.*\bonline\b",
-    re.IGNORECASE,
-)
 _DEDICATED_FIND_INTENTS = frozenset(
     {"watch_create", "poll_create", "steam_news", "stock", "anime_airing"}
 )
@@ -119,6 +113,15 @@ def extract_anime_title_find_query(text: str) -> str:
     return " ".join(cleaned.split()).strip()[:_MAX_QUERY_CHARS]
 
 
+def _trailing_online_is_watch_request(leftover: str) -> bool:
+    """True when leftover is a one-word title plus a trailing where-to-watch online.
+
+    Multi-word titles such as Sword Art Online keep Online as part of the name.
+    """
+    parts = leftover.split()
+    return len(parts) == 2 and parts[-1].lower() == "online"
+
+
 def looks_like_anime_title_find(text: str) -> bool:
     """True for a clear anime-title find such as «знайди Фрірен Аніме».
 
@@ -136,7 +139,7 @@ def looks_like_anime_title_find(text: str) -> bool:
     leftover = extract_anime_title_find_query(raw)
     if len(leftover) < 2:
         return False
-    if _ONLINE_AFTER_ANIME_RE.search(raw):
+    if _trailing_online_is_watch_request(leftover):
         return False
     return _BROADER_FIND_RE.search(raw) is None
 

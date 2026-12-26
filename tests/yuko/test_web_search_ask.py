@@ -46,6 +46,8 @@ def test_search_ask_helpers_ukrainian_follow_up() -> None:
     assert looks_like_anime_title_find("знайди аніме Сага про Вінланд")
     assert looks_like_anime_title_find("знайди аніме Форма голосу")
     assert looks_like_anime_title_find("find Sword Art Online anime")
+    assert looks_like_anime_title_find("find anime Sword Art Online")
+    assert looks_like_anime_title_find("знайди аніме Sword Art Online")
     assert extract_anime_title_find_query("Юко знайди Фрірен Аніме") == "Фрірен"
     assert extract_anime_title_find_query("find the Frieren anime") == "Frieren"
     assert (
@@ -74,6 +76,9 @@ def test_search_ask_helpers_ukrainian_follow_up() -> None:
     assert not looks_like_anime_title_find("знайди аніме на вихідні")
     assert not looks_like_anime_title_find("знайди аніме на сьогодні")
     assert not looks_like_anime_title_find("find anime for the weekend")
+    assert not looks_like_anime_title_find("find anime this weekend")
+    assert not looks_like_anime_title_find("знайди аніме на цих вихідних")
+    assert not looks_like_anime_title_find("find anime Frieren online")
     assert contentful_search_query("Погугли") == ""
     assert contentful_search_query("Юко, погугли пружини під пірамідами") == "пружини під пірамідами"
     assert looks_like_current_info_ask("останні відкриття про піраміди")
@@ -470,6 +475,8 @@ async def test_steam_find_ask_still_uses_steam_lookup(sessions) -> None:
         "where to find Frieren anime",
         "знайди дивитись аніме Фрірен",
         "знайди аніме на вихідні",
+        "find anime this weekend",
+        "find anime Frieren online",
     ],
 )
 async def test_broader_anime_find_asks_stay_on_web_search(sessions, text: str) -> None:
@@ -499,6 +506,7 @@ async def test_broader_anime_find_asks_stay_on_web_search(sessions, text: str) -
         ("Юко, знайди аніме Сага про Вінланд", "Сага про Вінланд"),
         ("Юко, знайди аніме Форма голосу", "Форма голосу"),
         ("find Sword Art Online anime", "Sword Art Online"),
+        ("find anime Sword Art Online", "Sword Art Online"),
     ],
 )
 async def test_title_words_that_look_like_requests_still_use_lookup(
