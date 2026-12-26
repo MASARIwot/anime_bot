@@ -68,6 +68,8 @@ def test_unnamed_character_menu_is_not_cafe_catalog_or_poll() -> None:
         "дай меню з персонажами, якщо не важко",
         "якщо не важко, дай меню з персонажами",
         "меню з персонажами, не напої",
+        "меню з персонажами, не треба напої",
+        "меню з персонажами не треба напоїв",
     ):
         assert looks_like_unnamed_character_menu_ask(phrase), phrase
         assert parse_catalog_browse_ask(phrase) is None, phrase
@@ -89,6 +91,8 @@ def test_unnamed_character_menu_is_not_cafe_catalog_or_poll() -> None:
         "don't want character menu",
         "меню з персонажами не треба",
         "character menu is not needed",
+        "menu characteristics",
+        "menu with all the characteristics",
     ):
         assert not looks_like_unnamed_character_menu_ask(phrase), phrase
 

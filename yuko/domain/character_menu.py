@@ -17,13 +17,13 @@ _BOT_NOISE = re.compile(
 # «menu with all the characters».
 _CHARACTER_MENU_ASK = re.compile(
     r"(?:"
-    r"(?:меню|menu)\s+"
+    r"\b(?:меню|menu)\s+"
     r"(?:(?:з|із|зі|для|of|with)\s+)?"
     r"(?:(?:the|всіх|усіх|всіма|усіма|all)\s+)?"
     r"(?:the\s+)?"
-    r"(?:персонаж\w*|characters?)|"
-    r"(?:персонаж\w*|characters?)\s+(?:меню|menu)|"
-    r"character\s+menu"
+    r"(?:персонаж\w*|characters?)\b|"
+    r"\b(?:персонаж\w*|characters?)\s+(?:меню|menu)\b|"
+    r"\bcharacter\s+menu\b"
     r")",
     re.IGNORECASE,
 )
@@ -61,13 +61,17 @@ _NEGATION = re.compile(
     re.IGNORECASE,
 )
 # Refusal after the phrase: «меню з персонажами не треба».
-# A later contrast such as «не напої» stays an ask.
+# A later contrast such as «не треба напої» stays an ask.
 _REFUSAL_AFTER_ASK = re.compile(
     r"^\s*[,:]?\s*(?:"
     r"не\s+(?:треба|потрібно|хочу|давай|давайте)|"
     r"(?:is\s+)?not\s+needed|"
-    r"don'?t\s+want|do\s+not\s+want|no\s+need"
-    r")",
+    r"don'?t\s+want(?:\s+(?:it|this|that))?|"
+    r"do\s+not\s+want(?:\s+(?:it|this|that))?|"
+    r"no\s+need"
+    r")"
+    r"(?:\s+(?:будь\s+ласка|please))?"
+    r"\s*[.!?…]*\s*$",
     re.IGNORECASE,
 )
 _LORE_OR_CHAT = re.compile(
