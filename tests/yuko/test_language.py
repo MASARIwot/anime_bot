@@ -75,6 +75,13 @@ def test_memory_callback_language_keeps_screen_unless_saved_choice() -> None:
     assert memory_callback_language(preferred=None, payload_language=None) == "uk"
 
 
+def test_help_mentions_asking_what_is_on_a_photo() -> None:
+    assert "що на цьому фото?" in uk.HELP_PRIVATE
+    assert "що на цьому фото?" in uk.HELP_GROUP
+    assert "what is in this photo?" in en.HELP_PRIVATE
+    assert "what is in this photo?" in en.HELP_GROUP
+
+
 def test_help_says_memory_buttons_keep_the_screen_language() -> None:
     assert "лишають мову екрана" in uk.HELP_PRIVATE
     assert "Кнопки пам'яті лишають мову екрана" in uk.HELP_GROUP

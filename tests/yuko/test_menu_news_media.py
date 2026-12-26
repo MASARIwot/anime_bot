@@ -332,6 +332,70 @@ async def test_photo_bytes_reach_the_reply_model(sessions) -> None:
 
 
 @pytest.mark.asyncio
+async def test_photo_question_without_media_does_not_claim_a_failed_load(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    reply = FakeReply(ReplyDraft(text="На цьому ході я картинки не бачу.", language="uk"))
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        reply=reply,
+        intent=FakeIntent(intent="vision"),
+    )
+    result = await turns.handle(
+        turn(chat_type="private", chat_id=7, text="Юко, що на цьому фото?")
+    )
+    assert result.kind == "reply"
+    assert reply.last_images == ()
+    assert "picture was unavailable" not in reply.last_user_text
+    assert "Analyze the image" not in reply.last_user_text
+    assert "No image is attached to this turn" in reply.last_user_text
+    assert "invent what a picture shows" in reply.last_system
+
+
+@pytest.mark.asyncio
+async def test_failed_photo_load_still_says_the_picture_was_unavailable(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    reply = FakeReply(ReplyDraft(text="Картинку зараз не видно.", language="uk"))
+    turns, reply, intent, _vibe = await build_turns(sessions, reply=reply)
+    result = await turns.handle(
+        turn(
+            chat_type="private",
+            chat_id=7,
+            text="що на фото?",
+            media_kind="photo",
+            media_marker="[photo]",
+        )
+    )
+    assert result.kind == "reply"
+    assert intent.calls == 0
+    assert reply.last_images == ()
+    assert "picture was unavailable" in reply.last_user_text
+    assert "No image is attached to this turn" not in reply.last_user_text
+
+
+@pytest.mark.asyncio
+async def test_failed_photo_without_a_vision_caption_still_says_unavailable(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    reply = FakeReply(ReplyDraft(text="Картинку зараз не видно.", language="uk"))
+    turns, reply, _intent, _vibe = await build_turns(sessions, reply=reply)
+    result = await turns.handle(
+        turn(
+            chat_type="private",
+            chat_id=7,
+            text="Юко, привіт",
+            media_kind="photo",
+            media_marker="[photo]",
+        )
+    )
+    assert result.kind == "reply"
+    assert reply.last_images == ()
+    assert "picture was unavailable" in reply.last_user_text
+    assert "No image is attached to this turn" not in reply.last_user_text
+
+
+@pytest.mark.asyncio
 async def test_video_keyframes_reach_the_reply_model(sessions) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")
@@ -572,6 +636,10 @@ def test_identity_only_lines_do_not_reload_nearby_media() -> None:
     assert wants_nearby_media("Yuko, is this you, photographer?") is False
     assert wants_nearby_media("Юко, що церемонія?") is False
     assert wants_nearby_media("what is in this photoshoot?") is False
+    assert wants_nearby_media("Юко, як справи?") is False
+    assert wants_nearby_media("Юко, що нового?") is False
+    assert wants_nearby_media("що на столі фото немає") is False
+    assert wants_nearby_media("опиши церемонію фото пізніше") is False
 
 
 def test_explicit_media_asks_still_reload_nearby_media() -> None:
@@ -586,6 +654,20 @@ def test_explicit_media_asks_still_reload_nearby_media() -> None:
     assert wants_nearby_media("Yuko, is this you in the photo?") is True
     assert wants_nearby_media("Yuko, is this you in these photos?") is True
     assert wants_nearby_media("what is in this photo") is True
+    assert wants_nearby_media("Юко, що на цьому фото?") is True
+    assert wants_nearby_media("що на цьому фотографії?") is True
+    assert wants_nearby_media("що на цій картинці?") is True
+    assert wants_nearby_media("опиши це фото") is True
+    assert wants_nearby_media("що на оцьому фото?") is True
+    assert wants_nearby_media("що на ці фото?") is True
+    assert wants_nearby_media("опиши цю фотографію") is True
+    assert wants_nearby_media("що на оцю фотографію?") is True
+    assert wants_nearby_media("що на отому фото?") is True
+    assert wants_nearby_media("що на цім фото?") is True
+    assert wants_nearby_media("що на тім фото?") is True
+    assert wants_nearby_media("що на оцім фото?") is True
+    assert wants_nearby_media("що на отім фото?") is True
+    assert wants_nearby_media("what is in this photo?") is True
 
 
 @pytest.mark.asyncio
