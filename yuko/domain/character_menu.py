@@ -61,14 +61,15 @@ _NEGATION = re.compile(
     re.IGNORECASE,
 )
 # Refusal after the phrase: «меню з персонажами не треба».
-# Fillers such as thanks or a pronoun still refuse. A named contrast
+# Punctuation, thanks, or a pronoun still refuse. A named contrast
 # such as «не треба напої» stays an ask.
+_REFUSAL_PUNCT = r"[,:; .!?…—–-]"
 _REFUSAL_FILLER = (
-    r"(?:[,:]|будь\s+ласка|please|дякую|спасибі|thanks|thank\s+you|"
+    rf"(?:{_REFUSAL_PUNCT}|будь\s+ласка|please|дякую|спасибі|thanks|thank\s+you|"
     r"мені|нам|його|її|це|it|this|that|me|us)"
 )
 _REFUSAL_AFTER_ASK = re.compile(
-    r"^\s*[,:]?\s*(?:"
+    rf"^\s*{_REFUSAL_PUNCT}*\s*(?:"
     r"не\s+(?:треба|потрібно|хочу|давай|давайте)|"
     r"(?:is\s+)?not\s+needed|"
     r"don'?t\s+want|"
@@ -76,7 +77,7 @@ _REFUSAL_AFTER_ASK = re.compile(
     r"no\s+need"
     r")"
     rf"(?:\s*{_REFUSAL_FILLER})*"
-    r"\s*[.!?…]*\s*$",
+    r"\s*$",
     re.IGNORECASE,
 )
 _LORE_OR_CHAT = re.compile(
