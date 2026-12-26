@@ -119,9 +119,17 @@ def test_help_says_anime_title_find_is_not_web_search() -> None:
     assert "знайди Фрірен Аніме" in uk.HELP_PRIVATE
     assert "показує картку аніме" in uk.HELP_PRIVATE
     assert "показує картку аніме" in uk.HELP_GROUP
+    assert "знайди хороше аніме" in uk.HELP_PRIVATE
+    assert "знайди хороше аніме" in uk.HELP_GROUP
+    assert "шукаю в інтернеті" in uk.HELP_PRIVATE
+    assert "шукаю в інтернеті" in uk.HELP_GROUP
     assert "find Frieren anime" in en.HELP_PRIVATE
     assert "anime card" in en.HELP_PRIVATE
     assert "anime card" in en.HELP_GROUP
+    assert "find a good anime" in en.HELP_PRIVATE
+    assert "find a good anime" in en.HELP_GROUP
+    assert "search the web" in en.HELP_PRIVATE
+    assert "search the web" in en.HELP_GROUP
 
 
 def test_ingest_markers_are_not_conversation_language() -> None:
