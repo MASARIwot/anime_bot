@@ -66,9 +66,13 @@ def test_live_potter_ask_is_a_failure_yes_no() -> None:
     assert yes_no_polarity("чи команда програє матч") is YesNoPolarity.UNFAVORABLE
     assert yes_no_polarity("чи може він програти") is YesNoPolarity.UNFAVORABLE
     assert yes_no_polarity("чи буде програвати") is YesNoPolarity.UNFAVORABLE
+    assert yes_no_polarity("чи він програватиме") is YesNoPolarity.UNFAVORABLE
+    assert yes_no_polarity("чи програватимуть") is YesNoPolarity.UNFAVORABLE
     assert yes_no_polarity("чи матч буде програним") is YesNoPolarity.UNFAVORABLE
     assert yes_no_polarity("чи не буде провалу") is YesNoPolarity.FAVORABLE
     assert yes_no_polarity("чи не матиме успіху") is YesNoPolarity.UNFAVORABLE
+    assert yes_no_polarity("без сумніву чи він провалиться") is YesNoPolarity.UNFAVORABLE
+    assert yes_no_polarity("чи не запізниться і чи провалиться") is YesNoPolarity.UNFAVORABLE
     assert yes_no_polarity("без провалу") is YesNoPolarity.FAVORABLE
     assert yes_no_polarity("уникнути провалу") is YesNoPolarity.FAVORABLE
     assert yes_no_polarity("no failure") is YesNoPolarity.FAVORABLE
@@ -181,6 +185,8 @@ def test_kept_rather_no_is_not_rejected_for_discourse_tak() -> None:
     )
     reversed_yes = "Відповідь: так. Серіал вийде сильним."
     assert contradicts_caption_verdict(reversed_yes, caption)
+    reversed_comma = "Відповідь: так, серіал вийде сильним."
+    assert contradicts_caption_verdict(reversed_comma, caption)
 
 
 def test_maybe_caption_rejects_a_later_hard_yes_or_no() -> None:
@@ -201,3 +207,16 @@ def test_reliability_hedge_keeps_the_caption_verdict() -> None:
     )
     assert not contradicts_caption_verdict(hedged, caption)
     assert contradicts_caption_verdict(LIVE_REFUSAL, caption)
+    english_caption = "Answer to “will it fail”: rather no. The cards show care."
+    assert contradicts_caption_verdict(
+        "The cards cannot give a reliable yes or no.",
+        english_caption,
+    )
+    assert contradicts_caption_verdict(
+        "They can't offer a reliable yes or no.",
+        english_caption,
+    )
+    assert not contradicts_caption_verdict(
+        "Rather no. The cards cannot give a reliable date.",
+        english_caption,
+    )

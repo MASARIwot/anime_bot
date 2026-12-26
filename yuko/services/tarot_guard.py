@@ -100,6 +100,8 @@ _REFUSES_YES_NO = re.compile(
     r"не дають відповіді\s*[«\"']?так[»\"']?\s*чи\s*[«\"']?ні|"
     r"не можна сказати ні так ні ні|"
     r"no reliable yes(?:\s*/\s*|\s+or\s+)no|"
+    r"(?:cannot|can't|can not)\s+(?:give|offer)\s+a\s+reliable\s+"
+    r"yes(?:\s*/\s*|\s+or\s+)no|"
     r"neither yes nor no"
     r")",
     re.IGNORECASE,
@@ -107,7 +109,7 @@ _REFUSES_YES_NO = re.compile(
 _HARD_NO = re.compile(r"(?<![\w])(?:радше ні|rather no)(?![\w])", re.IGNORECASE)
 _YES_VERDICT = re.compile(
     r"(?:"
-    r"(?:відповідь|answer)\s*[:\-—]?\s*(?:так|yes)\b(?!\s*,)|"
+    r"(?:відповідь|answer)\s*[:\-—]?\s*(?:так|yes)\b|"
     r"(?:^|[.!?]\s+)(?:так|yes)\s*[.!:]"
     r")",
     re.IGNORECASE,

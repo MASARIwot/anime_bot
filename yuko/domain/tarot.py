@@ -246,6 +246,7 @@ _UNFAVORABLE_OUTCOME = re.compile(
     r"провал\w*|невдач\w*|невдал\w*|зірв\w*|"
     r"програ(?:ти|ю|єш|є|ємо|єте|ють|в|ла|ло|ли)|"
     r"програва(?:ти|ю|єш|є|ємо|єте|ють|в|ла|ло|ли)|"
+    r"програватим(?:у|еш|е|емо|ете|уть)|"
     r"програш\w*|програн\w*|"
     r"fail(?:s|ed|ure|ing)?|unsuccessful|loss(?:es)?|"
     r"flop(?:s|ped)?|lose|loses|losing|lost"
@@ -261,22 +262,27 @@ _FAVORABLE_OUTCOME = re.compile(
     r")(?![\w'’ʼ])",
     re.IGNORECASE,
 )
-_NEGATION_CUE = re.compile(
+# A cue only flips the outcome it sits next to: «не буде провалу», "won't fail".
+# «без сумніву чи він провалиться» keeps the failure lean.
+_NEGATION_BEFORE_OUTCOME = re.compile(
     r"(?:"
-    r"(?<![\w'’ʼ])(?:не|без|уникн\w*|уника\w*|not|no|without|avoid(?:s|ed|ing)?)"
-    r"(?![\w'’ʼ])"
-    r"|n't"
-    r")",
+    r"(?:(?<![\w'’ʼ])(?:не|без|not|no|without)|n't)\s+"
+    r"(?:(?:буде|будеш|будемо|будете|будуть|матиме|матиму|матимеш|матимемо|"
+    r"матимете|матимуть|be|been|a|an|the|any)\s+){0,3}"
+    r"|"
+    r"(?<![\w'’ʼ])(?:уникн\w*|уника\w*|avoid(?:s|ed|ing)?)\s+"
+    r"(?:(?:a|an|the|any)\s+)?"
+    r")$",
     re.IGNORECASE,
 )
 
 
 def _outcome_hit(pattern: re.Pattern[str], text: str) -> bool | None:
-    """True when the stem is present, False when a negation cue sits before it."""
+    """True when the stem is present, False when a nearby cue negates it."""
     match = pattern.search(text)
     if match is None:
         return None
-    return _NEGATION_CUE.search(text[: match.start()]) is None
+    return _NEGATION_BEFORE_OUTCOME.search(text[: match.start()]) is None
 
 
 def yes_no_polarity(text: str) -> YesNoPolarity:
