@@ -191,11 +191,19 @@ NEARBY_MEDIA_HINTS = tuple(
     hint for hint in VISION_HINTS if hint not in VISION_IDENTITY_HINTS
 )
 
-_NEARBY_MEDIA_ASK = _whole_phrase_pattern(NEARBY_MEDIA_HINTS)
 _VISION_IDENTITY = _whole_phrase_pattern(VISION_IDENTITY_HINTS)
 _MEDIA_NOUN = re.compile(
-    r"(?<!\w)(?:фото\w*|фотк\w*|фотц\w*|фоті|картинк\w*|відео|кліп\w*|"
-    r"photo|image|video|picture|clip)(?!\w)",
+    r"(?<!\w)(?:"
+    r"фото|фотографі(?:я|ї|ю|єю|й|ям|ями|ях)|"
+    r"фотк(?:а|и|у|ою|ами|ах)?|фоток|фотці|фоті|"
+    r"картинк(?:а|и|у|ою|ами|ах)?|картинці|картинок|"
+    r"відео|кліп(?:а|у|ом|и|ів|ами|ах)?|"
+    r"скрін(?:шот)?(?:а|у|ом|и|ів|ами|ах|і|ї)?|"
+    r"зображенн(?:я|ю|ям|і|ями|ях)|"
+    r"анімаці(?:я|ї|ю|єю|й|ями|ях)|гіф(?:ка|ки|ку|ці)?|"
+    r"photos?|photographs?|images?|videos?|pictures?|clips?|"
+    r"screenshots?|gifs?|animations?|pics?"
+    r")(?!\w)",
     re.IGNORECASE,
 )
 
@@ -422,7 +430,9 @@ def wants_nearby_media(text: str) -> bool:
     lower = " ".join((text or "").lower().split())
     if not lower:
         return False
-    if _NEARBY_MEDIA_ASK.search(lower):
+    # Keep the original substring match so inflected asks such as
+    # «ти на фотографії?» still reload nearby media.
+    if any(hint in lower for hint in NEARBY_MEDIA_HINTS):
         return True
     return bool(_VISION_IDENTITY.search(lower) and _MEDIA_NOUN.search(lower))
 
