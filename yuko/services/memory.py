@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 from yuko.agents.deps import AgentDeps
@@ -17,6 +18,7 @@ from yuko.repositories.pending_actions import PendingActionRepository
 
 PAGE_SIZE = 5
 ACTION_TTL = timedelta(days=1)
+GROUP_CONFIRMATION_NOTICE_WINDOW = timedelta(days=1)
 
 
 def callback_data(action_id: str, verb: str) -> str:
@@ -30,6 +32,19 @@ def escape(value: str) -> str:
     return html.escape(value or "", quote=False)
 
 
+def screen_action_ids(screen: Screen) -> list[str]:
+    ids: list[str] = []
+    for row in screen.rows:
+        for button in row:
+            data = button.callback_data or ""
+            if not data.startswith("cb:") or ":" not in data[3:]:
+                continue
+            token, _verb = data[3:].rsplit(":", 1)
+            if token:
+                ids.append(token)
+    return ids
+
+
 class MemoryService:
     def __init__(
         self,
@@ -37,11 +52,14 @@ class MemoryService:
         pending: PendingActionRepository,
         sensitivity: SensitivityChecker | None = None,
         chats: ChatRepository | None = None,
+        now: Callable[[], datetime] | None = None,
     ) -> None:
         self._facts = facts
         self._pending = pending
         self._sensitivity = sensitivity
         self._chats = chats
+        self._now = now or (lambda: datetime.now(timezone.utc))
+        self._group_confirmation_notices: dict[int, datetime] = {}
 
     async def apply(
         self,
@@ -175,6 +193,55 @@ class MemoryService:
             deep_link_payload="memory",
             deep_link_label=strings.MEMORY_OPEN_DM,
         )
+
+    def group_memory_notice(self, language: str) -> Screen:
+        """Public group pointer for /memory. Never reuses the confirmation line."""
+        strings = catalog(language)
+        return Screen(
+            text=strings.MEMORY_LIST_GROUP_NOTICE,
+            deep_link_payload="memory",
+            deep_link_label=strings.MEMORY_OPEN_DM,
+        )
+
+    def claim_group_confirmation_notice(self, user_id: int) -> bool:
+        """Allow one public confirmation deep-link per person per day."""
+        current = self._now()
+        last = self._group_confirmation_notices.get(user_id)
+        if last is not None and current - last < GROUP_CONFIRMATION_NOTICE_WINDOW:
+            return False
+        self._group_confirmation_notices[user_id] = current
+        return True
+
+    def release_group_confirmation_notice(self, user_id: int) -> None:
+        """Undo a claim when the public notice never landed."""
+        self._group_confirmation_notices.pop(user_id, None)
+
+    async def prompt_binding(self, prompt: ConfirmationPrompt) -> tuple[int, int] | None:
+        action = await self._pending.get(prompt.save_action_id)
+        if action is None:
+            return None
+        return action.chat_id, action.thread_id
+
+    async def screen_binding(self, screen: Screen) -> tuple[int, int] | None:
+        ids = screen_action_ids(screen)
+        if not ids:
+            return None
+        action = await self._pending.get(ids[0])
+        if action is None:
+            return None
+        return action.chat_id, action.thread_id
+
+    async def relocate_prompt(
+        self, prompt: ConfirmationPrompt, chat_id: int, thread_id: int = 0
+    ) -> None:
+        await self._pending.relocate(
+            [prompt.save_action_id, prompt.skip_action_id], chat_id, thread_id
+        )
+
+    async def relocate_screen(self, screen: Screen, chat_id: int, thread_id: int = 0) -> None:
+        ids = screen_action_ids(screen)
+        if ids:
+            await self._pending.relocate(ids, chat_id, thread_id)
 
     async def bind_prompt(self, prompt: ConfirmationPrompt, message_id: int) -> None:
         await self._pending.set_prompt_message_id(prompt.save_action_id, message_id)

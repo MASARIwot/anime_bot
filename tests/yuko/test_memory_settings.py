@@ -3,13 +3,15 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from aiogram.types import Chat, Message, User
 from sqlalchemy import text
 
 from tests.yuko.fakes import FakeReply
 from tests.yuko.helpers import build_turns, turn
 from yuko.agents.deps import AgentDeps
-from yuko.domain.turn import RememberCandidate, ReplyDraft
+from yuko.domain.turn import RememberCandidate, ReplyDraft, TurnResult
 from yuko.domain.view import ConfirmationPrompt
+from yuko.i18n import uk
 from yuko.repositories.chats import PostgresChatRepository
 from yuko.repositories.deletable import PostgresDeletableMessageRepository
 from yuko.domain.gap import GapKind
@@ -26,8 +28,12 @@ from yuko.repositories.work_items import PostgresWorkItemRepository
 from yuko.services.callbacks import CallbackService, parse_callback
 from yuko.services.memory import MemoryService, callback_data
 from yuko.services.privacy import PrivacyService
+from yuko.telegram.context import BotIdentity
+from yuko.telegram.handlers.commands import cmd_memory, cmd_start
+from aiogram.filters import CommandObject
 from yuko.telegram.presenters.escaping import escape_html, prepared_text
 from yuko.telegram.presenters.keyboards import markup_for
+from yuko.telegram.presenters.send import send_confirmations
 
 
 def _deps() -> AgentDeps:
@@ -557,6 +563,13 @@ async def test_group_confirmation_notice_omits_the_fact(sessions) -> None:
     notice = memory.group_confirmation_notice("en")
     assert "health" not in notice.text
     assert notice.deep_link_payload == "memory"
+    uk_notice = memory.group_confirmation_notice("uk")
+    assert uk_notice.text == "Є що запам'ятати. Відкрий особистий чат, щоб підтвердити."
+    assert "health" not in uk_notice.text
+    listing = memory.group_memory_notice("uk")
+    assert listing.text == "Факти з цього чату доступні в особистому чаті."
+    assert listing.text != uk_notice.text
+    assert "запам'ятати" not in listing.text
     screen = memory.confirmation_screen(
         ConfirmationPrompt(
             key="health_note",
@@ -569,3 +582,619 @@ async def test_group_confirmation_notice_omits_the_fact(sessions) -> None:
     )
     assert "secret" in screen.text
     assert screen.rows[0][0].callback_data == "cb:saveTok:save"
+
+
+@pytest.mark.asyncio
+async def test_group_confirmation_notice_is_once_per_user_per_day(sessions) -> None:
+    stamps = [datetime(2026, 12, 26, 10, 0, tzinfo=timezone.utc)]
+
+    def now() -> datetime:
+        return stamps[0]
+
+    memory = MemoryService(
+        PostgresFactRepository(sessions),
+        PostgresPendingActionRepository(sessions),
+        chats=PostgresChatRepository(sessions),
+        now=now,
+    )
+    assert memory.claim_group_confirmation_notice(7) is True
+    assert memory.claim_group_confirmation_notice(7) is False
+    assert memory.claim_group_confirmation_notice(8) is True
+    stamps[0] = datetime(2026, 12, 27, 10, 0, tzinfo=timezone.utc)
+    assert memory.claim_group_confirmation_notice(7) is True
+    memory.release_group_confirmation_notice(7)
+    assert memory.claim_group_confirmation_notice(7) is True
+
+
+@pytest.mark.asyncio
+async def test_dm_save_works_after_group_confirmation_is_relocated(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    memory = _memory(sessions)
+    prompts = await memory.apply(
+        user_id=7,
+        chat_id=-100,
+        thread_id=0,
+        candidates=(RememberCandidate(key="health_note", value="алергія", sensitivity="sensitive"),),
+        deps=_deps(),
+    )
+    prompt = prompts[0]
+    blocked = await _callbacks(sessions).handle(callback_data(prompt.save_action_id, "save"), 7, chat_id=7)
+    assert blocked.changed is False
+    await memory.relocate_prompt(prompt, 7)
+    saved = await _callbacks(sessions).handle(callback_data(prompt.save_action_id, "save"), 7, chat_id=7)
+    assert saved.changed is True
+    stored = await PostgresFactRepository(sessions).get(7, -100, "health_note")
+    assert stored is not None and stored.confirmed is True
+
+
+@pytest.mark.asyncio
+async def test_pending_group_confirmation_relocates_for_direct_memory(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    memory = _memory(sessions)
+    await memory.apply(
+        user_id=7,
+        chat_id=-100,
+        thread_id=0,
+        candidates=(RememberCandidate(key="health_note", value="алергія", sensitivity="sensitive"),),
+        deps=_deps(),
+    )
+    screens = await memory.pending_confirmation_screens(7, "uk")
+    assert screens
+    assert "алергія" in screens[0].text
+    await memory.relocate_screen(screens[0], 7)
+    save_id = await _save_action(sessions, 7, "health_note")
+    saved = await _callbacks(sessions).handle(callback_data(save_id, "save"), 7, chat_id=7)
+    assert saved.changed is True
+
+
+@pytest.mark.asyncio
+async def test_group_memory_buttons_work_in_dm_after_relocate(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    facts = PostgresFactRepository(sessions)
+    await facts.upsert(
+        user_id=7,
+        origin_chat_id=-100,
+        key="usual_drink",
+        value="матча",
+        sensitivity="ordinary",
+        confirmed=True,
+    )
+    memory = _memory(sessions)
+    screen = await memory.memory_screen(user_id=7, chat_id=-100, language="uk")
+    delete = screen.rows[0][0].callback_data
+    assert delete is not None
+    blocked = await _callbacks(sessions).handle(delete, 7, chat_id=7)
+    assert blocked.changed is False
+    await memory.relocate_screen(screen, 7)
+    deleted = await _callbacks(sessions).handle(delete, 7, chat_id=7)
+    assert deleted.changed is True
+    assert await facts.get(7, -100, "usual_drink") is None
+
+
+@pytest.mark.asyncio
+async def test_dm_save_then_forget_stays_usable_for_owner_only(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    await users.upsert(user_id=8, first_name="Іра")
+    memory = _memory(sessions)
+    prompts = await memory.apply(
+        user_id=7,
+        chat_id=-100,
+        thread_id=0,
+        candidates=(RememberCandidate(key="health_note", value="алергія", sensitivity="sensitive"),),
+        deps=_deps(),
+    )
+    prompt = prompts[0]
+    await memory.relocate_prompt(prompt, 7)
+    stranger_save = await _callbacks(sessions).handle(
+        callback_data(prompt.save_action_id, "save"), 8, chat_id=7
+    )
+    assert stranger_save.changed is False
+    assert stranger_save.toast == uk.CALLBACK_NOT_YOURS
+    stranger_skip = await _callbacks(sessions).handle(
+        callback_data(prompt.skip_action_id, "skip"), 8, chat_id=7
+    )
+    assert stranger_skip.changed is False
+    assert stranger_skip.toast == uk.CALLBACK_NOT_YOURS
+    saved = await _callbacks(sessions).handle(callback_data(prompt.save_action_id, "save"), 7, chat_id=7)
+    assert saved.changed is True
+    assert saved.edit is not None
+    forget = saved.edit.rows[0][0].callback_data
+    assert forget is not None
+    stranger_forget = await _callbacks(sessions).handle(forget, 8, chat_id=7)
+    assert stranger_forget.changed is False
+    assert stranger_forget.toast == uk.CALLBACK_NOT_YOURS
+    forgotten = await _callbacks(sessions).handle(forget, 7, chat_id=7)
+    assert forgotten.changed is True
+    assert await PostgresFactRepository(sessions).get(7, -100, "health_note") is None
+
+
+@pytest.mark.asyncio
+async def test_dm_skip_works_for_owner_and_rejects_another_member(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    await users.upsert(user_id=8, first_name="Іра")
+    memory = _memory(sessions)
+    prompts = await memory.apply(
+        user_id=7,
+        chat_id=-100,
+        thread_id=0,
+        candidates=(RememberCandidate(key="health_note", value="алергія", sensitivity="sensitive"),),
+        deps=_deps(),
+    )
+    prompt = prompts[0]
+    await memory.relocate_prompt(prompt, 7)
+    stranger = await _callbacks(sessions).handle(callback_data(prompt.skip_action_id, "skip"), 8, chat_id=7)
+    assert stranger.changed is False
+    assert stranger.toast == uk.CALLBACK_NOT_YOURS
+    skipped = await _callbacks(sessions).handle(callback_data(prompt.skip_action_id, "skip"), 7, chat_id=7)
+    assert skipped.changed is True
+    assert await PostgresFactRepository(sessions).get(7, -100, "health_note") is None
+
+
+@pytest.mark.asyncio
+async def test_start_memory_pending_prompt_save_works_in_dm_for_owner_only(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    await users.upsert(user_id=8, first_name="Іра")
+    memory = _memory(sessions)
+    await memory.apply(
+        user_id=7,
+        chat_id=-100,
+        thread_id=0,
+        candidates=(RememberCandidate(key="health_note", value="алергія", sensitivity="sensitive"),),
+        deps=_deps(),
+    )
+    screens = await memory.pending_confirmation_screens(7, "uk")
+    assert screens
+    await memory.relocate_screen(screens[0], 7)
+    save_id = await _save_action(sessions, 7, "health_note")
+    stranger = await _callbacks(sessions).handle(callback_data(save_id, "save"), 8, chat_id=7)
+    assert stranger.changed is False
+    assert stranger.toast == uk.CALLBACK_NOT_YOURS
+    saved = await _callbacks(sessions).handle(callback_data(save_id, "save"), 7, chat_id=7)
+    assert saved.changed is True
+    stored = await PostgresFactRepository(sessions).get(7, -100, "health_note")
+    assert stored is not None and stored.confirmed is True
+
+
+@pytest.mark.asyncio
+async def test_dm_memory_page_and_delete_stay_usable_for_owner_only(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    await users.upsert(user_id=8, first_name="Іра")
+    facts = PostgresFactRepository(sessions)
+    for index in range(6):
+        await facts.upsert(
+            user_id=7,
+            origin_chat_id=-100,
+            key=f"pref_{index}",
+            value=f"value_{index}",
+            sensitivity="ordinary",
+            confirmed=True,
+        )
+    memory = _memory(sessions)
+    screen = await memory.memory_screen(user_id=7, chat_id=-100, language="uk")
+    await memory.relocate_screen(screen, 7)
+    delete = next(
+        button.callback_data
+        for row in screen.rows
+        for button in row
+        if button.callback_data and button.callback_data.endswith(":del")
+    )
+    page = next(
+        button.callback_data
+        for row in screen.rows
+        for button in row
+        if button.callback_data and button.callback_data.endswith(":page")
+    )
+    stranger_delete = await _callbacks(sessions).handle(delete, 8, chat_id=7)
+    assert stranger_delete.changed is False
+    assert stranger_delete.toast == uk.CALLBACK_NOT_YOURS
+    stranger_page = await _callbacks(sessions).handle(page, 8, chat_id=7)
+    assert stranger_page.changed is False
+    assert stranger_page.toast == uk.CALLBACK_NOT_YOURS
+    paged = await _callbacks(sessions).handle(page, 7, chat_id=7)
+    assert paged.changed is True
+    assert paged.edit is not None
+    next_delete = next(
+        button.callback_data
+        for row in paged.edit.rows
+        for button in row
+        if button.callback_data and button.callback_data.endswith(":del")
+    )
+    deleted = await _callbacks(sessions).handle(next_delete, 7, chat_id=7)
+    assert deleted.changed is True
+    remaining = await facts.list_for_chat(7, -100, confirmed_only=True)
+    assert len(remaining) == 5
+
+
+class _MemoryCommands:
+    async def language_for(self, *_args, **_kwargs) -> str:
+        return "uk"
+
+
+class _PrivateMemoryMessage:
+    def __init__(self, *, fail: bool = False, on_answer=None, text: str = "/memory") -> None:
+        self.from_user = User(id=7, is_bot=False, first_name="Оля", language_code="uk")
+        self.chat = Chat(id=7, type="private", first_name="Оля")
+        self.text = text
+        self.answers: list[str] = []
+        self.bot = None
+        self.is_topic_message = False
+        self.message_thread_id = None
+        self.message_id = 10
+        self.fail = fail
+        self.on_answer = on_answer
+
+    async def answer(self, text: str, **_kwargs):
+        if self.on_answer is not None:
+            await self.on_answer(text)
+        if self.fail:
+            return None
+        self.answers.append(text)
+        return Message(
+            message_id=42,
+            date=datetime(2026, 12, 26, 12, 0, 0),
+            chat=self.chat,
+            text=text,
+        )
+
+
+@pytest.mark.asyncio
+async def test_private_memory_binds_pending_prompt_before_delivery(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    await users.upsert(user_id=8, first_name="Іра")
+    memory = _memory(sessions)
+    prompts = await memory.apply(
+        user_id=7,
+        chat_id=-100,
+        thread_id=0,
+        candidates=(RememberCandidate(key="health_note", value="алергія", sensitivity="sensitive"),),
+        deps=_deps(),
+    )
+    prompt = prompts[0]
+    pending = PostgresPendingActionRepository(sessions)
+    before = await pending.get(prompt.save_action_id)
+    assert before is not None and before.chat_id == -100
+
+    async def during_send(text: str) -> None:
+        if "алергія" not in text:
+            return
+        save = await pending.get(prompt.save_action_id)
+        skip = await pending.get(prompt.skip_action_id)
+        assert save is not None and save.chat_id == 7
+        assert skip is not None and skip.chat_id == 7
+        stranger = await _callbacks(sessions).handle(
+            callback_data(prompt.save_action_id, "save"), 8, chat_id=7
+        )
+        assert stranger.changed is False
+        assert stranger.toast == uk.CALLBACK_NOT_YOURS
+
+    message = _PrivateMemoryMessage(on_answer=during_send)
+    await cmd_memory(
+        message,  # type: ignore[arg-type]
+        _MemoryCommands(),  # type: ignore[arg-type]
+        BotIdentity(id=99, username="mvsyukobot"),
+        None,  # type: ignore[arg-type]
+        memory,
+        None,  # type: ignore[arg-type]
+    )
+    after = await pending.get(prompt.save_action_id)
+    assert after is not None and after.chat_id == 7
+    saved = await _callbacks(sessions).handle(callback_data(prompt.save_action_id, "save"), 7, chat_id=7)
+    assert saved.changed is True
+
+
+@pytest.mark.asyncio
+async def test_start_memory_binds_pending_prompt_before_delivery(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    await users.upsert(user_id=8, first_name="Іра")
+    memory = _memory(sessions)
+    prompts = await memory.apply(
+        user_id=7,
+        chat_id=-100,
+        thread_id=0,
+        candidates=(RememberCandidate(key="health_note", value="алергія", sensitivity="sensitive"),),
+        deps=_deps(),
+    )
+    prompt = prompts[0]
+    pending = PostgresPendingActionRepository(sessions)
+
+    async def during_send(text: str) -> None:
+        if "алергія" not in text:
+            return
+        save = await pending.get(prompt.save_action_id)
+        assert save is not None and save.chat_id == 7
+        stranger = await _callbacks(sessions).handle(
+            callback_data(prompt.skip_action_id, "skip"), 8, chat_id=7
+        )
+        assert stranger.changed is False
+        assert stranger.toast == uk.CALLBACK_NOT_YOURS
+
+    message = _PrivateMemoryMessage(on_answer=during_send, text="/start memory")
+    await cmd_start(
+        message,  # type: ignore[arg-type]
+        CommandObject(prefix="/", command="start", args="memory"),
+        _MemoryCommands(),  # type: ignore[arg-type]
+        BotIdentity(id=99, username="mvsyukobot"),
+        None,  # type: ignore[arg-type]
+        memory,
+        None,  # type: ignore[arg-type]
+    )
+    saved = await _callbacks(sessions).handle(callback_data(prompt.save_action_id, "save"), 7, chat_id=7)
+    assert saved.changed is True
+
+
+@pytest.mark.asyncio
+async def test_failed_private_memory_keeps_group_confirmation_binding(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    await users.upsert(user_id=8, first_name="Іра")
+    memory = _memory(sessions)
+    prompts = await memory.apply(
+        user_id=7,
+        chat_id=-100,
+        thread_id=0,
+        candidates=(RememberCandidate(key="health_note", value="алергія", sensitivity="sensitive"),),
+        deps=_deps(),
+    )
+    prompt = prompts[0]
+    message = _PrivateMemoryMessage(fail=True)
+    await cmd_memory(
+        message,  # type: ignore[arg-type]
+        _MemoryCommands(),  # type: ignore[arg-type]
+        BotIdentity(id=99, username="mvsyukobot"),
+        None,  # type: ignore[arg-type]
+        memory,
+        None,  # type: ignore[arg-type]
+    )
+    pending = PostgresPendingActionRepository(sessions)
+    save = await pending.get(prompt.save_action_id)
+    skip = await pending.get(prompt.skip_action_id)
+    assert save is not None and save.chat_id == -100
+    assert skip is not None and skip.chat_id == -100
+    still_group = await _callbacks(sessions).handle(
+        callback_data(prompt.save_action_id, "save"), 7, chat_id=-100
+    )
+    assert still_group.changed is True
+    stranger = await _callbacks(sessions).handle(
+        callback_data(prompt.save_action_id, "save"), 8, chat_id=-100
+    )
+    assert stranger.changed is False
+    assert stranger.toast == uk.CALLBACK_NOT_YOURS
+
+
+class _DmBot:
+    def __init__(self, *, dm_ok: bool = True, on_send=None) -> None:
+        self.dm_ok = dm_ok
+        self.on_send = on_send
+        self.dms: list[tuple[int, str]] = []
+
+    async def send_message(self, chat_id: int, text: str, **kwargs):
+        if self.on_send is not None:
+            await self.on_send(chat_id, text, kwargs)
+        if not self.dm_ok:
+            raise RuntimeError("bot can't initiate conversation")
+        self.dms.append((chat_id, text))
+        return Message(
+            message_id=77,
+            date=datetime(2026, 12, 26, 12, 0, 0),
+            chat=Chat(id=chat_id, type="private", first_name="Оля"),
+            text=text,
+        )
+
+
+class _GroupMemoryMessage:
+    def __init__(self) -> None:
+        self.from_user = User(id=7, is_bot=False, first_name="Оля", language_code="uk")
+        self.chat = Chat(id=-100, type="supergroup", title="Café")
+        self.text = "/memory"
+        self.answers: list[str] = []
+        self.bot = None
+        self.is_topic_message = False
+        self.message_thread_id = None
+        self.message_id = 10
+
+    async def answer(self, text: str, **_kwargs):
+        self.answers.append(text)
+        return Message(
+            message_id=42,
+            date=datetime(2026, 12, 26, 12, 0, 0),
+            chat=self.chat,
+            text=text,
+        )
+
+
+@pytest.mark.asyncio
+async def test_group_confirmation_dm_binds_before_delivery(sessions, monkeypatch: pytest.MonkeyPatch) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    await users.upsert(user_id=8, first_name="Іра")
+    memory = _memory(sessions)
+    prompts = await memory.apply(
+        user_id=7,
+        chat_id=-100,
+        thread_id=0,
+        candidates=(RememberCandidate(key="health_note", value="алергія", sensitivity="sensitive"),),
+        deps=_deps(),
+    )
+    prompt = prompts[0]
+    pending = PostgresPendingActionRepository(sessions)
+
+    async def no_ephemeral(*_args, **_kwargs):
+        return None
+
+    async def during_send(_chat_id: int, text: str, _kwargs) -> None:
+        if "алергія" not in text:
+            return
+        save = await pending.get(prompt.save_action_id)
+        skip = await pending.get(prompt.skip_action_id)
+        assert save is not None and save.chat_id == 7
+        assert skip is not None and skip.chat_id == 7
+        stranger = await _callbacks(sessions).handle(
+            callback_data(prompt.save_action_id, "save"), 8, chat_id=7
+        )
+        assert stranger.changed is False
+        assert stranger.toast == uk.CALLBACK_NOT_YOURS
+
+    monkeypatch.setattr("yuko.telegram.presenters.send.try_ephemeral", no_ephemeral)
+    bot = _DmBot(on_send=during_send)
+    await send_confirmations(
+        bot=bot,  # type: ignore[arg-type]
+        message=_GroupMemoryMessage(),  # type: ignore[arg-type]
+        result=TurnResult(
+            kind="reply",
+            messages=(),
+            chat_id=-100,
+            user_id=7,
+            language="uk",
+            chat_type="supergroup",
+            confirmations=tuple(prompts),
+        ),
+        memory=memory,
+        privacy=None,
+        bot_username="mvsyukobot",
+    )
+    saved = await _callbacks(sessions).handle(callback_data(prompt.save_action_id, "save"), 7, chat_id=7)
+    assert saved.changed is True
+
+
+@pytest.mark.asyncio
+async def test_failed_group_confirmation_dm_keeps_group_binding(
+    sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    memory = _memory(sessions)
+    prompts = await memory.apply(
+        user_id=7,
+        chat_id=-100,
+        thread_id=0,
+        candidates=(RememberCandidate(key="health_note", value="алергія", sensitivity="sensitive"),),
+        deps=_deps(),
+    )
+    prompt = prompts[0]
+
+    async def no_ephemeral(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr("yuko.telegram.presenters.send.try_ephemeral", no_ephemeral)
+    message = _GroupMemoryMessage()
+    await send_confirmations(
+        bot=_DmBot(dm_ok=False),  # type: ignore[arg-type]
+        message=message,  # type: ignore[arg-type]
+        result=TurnResult(
+            kind="reply",
+            messages=(),
+            chat_id=-100,
+            user_id=7,
+            language="uk",
+            chat_type="supergroup",
+            confirmations=tuple(prompts),
+        ),
+        memory=memory,
+        privacy=None,
+        bot_username="mvsyukobot",
+    )
+    pending = PostgresPendingActionRepository(sessions)
+    save = await pending.get(prompt.save_action_id)
+    skip = await pending.get(prompt.skip_action_id)
+    assert save is not None and save.chat_id == -100
+    assert skip is not None and skip.chat_id == -100
+    still_group = await _callbacks(sessions).handle(
+        callback_data(prompt.save_action_id, "save"), 7, chat_id=-100
+    )
+    assert still_group.changed is True
+
+
+@pytest.mark.asyncio
+async def test_group_memory_dm_binds_before_delivery(sessions, monkeypatch: pytest.MonkeyPatch) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    await users.upsert(user_id=8, first_name="Іра")
+    facts = PostgresFactRepository(sessions)
+    await facts.upsert(
+        user_id=7,
+        origin_chat_id=-100,
+        key="usual_drink",
+        value="матча",
+        sensitivity="ordinary",
+        confirmed=True,
+    )
+    memory = _memory(sessions)
+    pending = PostgresPendingActionRepository(sessions)
+    delivered: dict[str, str] = {}
+
+    async def no_ephemeral(*_args, **_kwargs):
+        return None
+
+    async def during_send(_chat_id: int, text: str, kwargs) -> None:
+        if "матча" not in text:
+            return
+        markup = kwargs.get("reply_markup")
+        assert markup is not None
+        delete = markup.inline_keyboard[0][0].callback_data
+        assert delete is not None
+        delivered["delete"] = delete
+        token = delete.split(":")[1]
+        action = await pending.get(token)
+        assert action is not None and action.chat_id == 7
+        stranger = await _callbacks(sessions).handle(delete, 8, chat_id=7)
+        assert stranger.changed is False
+        assert stranger.toast == uk.CALLBACK_NOT_YOURS
+
+    monkeypatch.setattr("yuko.telegram.handlers.commands.try_ephemeral", no_ephemeral)
+    bot = _DmBot(on_send=during_send)
+    await cmd_memory(
+        _GroupMemoryMessage(),  # type: ignore[arg-type]
+        _MemoryCommands(),  # type: ignore[arg-type]
+        BotIdentity(id=99, username="mvsyukobot"),
+        bot,  # type: ignore[arg-type]
+        memory,
+        None,  # type: ignore[arg-type]
+    )
+    delete = delivered["delete"]
+    deleted = await _callbacks(sessions).handle(delete, 7, chat_id=7)
+    assert deleted.changed is True
+    assert await facts.get(7, -100, "usual_drink") is None
+
+
+@pytest.mark.asyncio
+async def test_private_memory_keeps_dm_binding_if_copy_record_fails(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    memory = _memory(sessions)
+    prompts = await memory.apply(
+        user_id=7,
+        chat_id=-100,
+        thread_id=0,
+        candidates=(RememberCandidate(key="health_note", value="алергія", sensitivity="sensitive"),),
+        deps=_deps(),
+    )
+    prompt = prompts[0]
+
+    class _BrokenPrivacy:
+        async def record_copy(self, **_kwargs):
+            raise RuntimeError("copy record failed")
+
+    message = _PrivateMemoryMessage()
+    with pytest.raises(RuntimeError, match="copy record failed"):
+        await cmd_memory(
+            message,  # type: ignore[arg-type]
+            _MemoryCommands(),  # type: ignore[arg-type]
+            BotIdentity(id=99, username="mvsyukobot"),
+            None,  # type: ignore[arg-type]
+            memory,
+            _BrokenPrivacy(),  # type: ignore[arg-type]
+        )
+    pending = PostgresPendingActionRepository(sessions)
+    save = await pending.get(prompt.save_action_id)
+    assert save is not None and save.chat_id == 7
+    saved = await _callbacks(sessions).handle(callback_data(prompt.save_action_id, "save"), 7, chat_id=7)
+    assert saved.changed is True

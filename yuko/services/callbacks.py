@@ -264,12 +264,14 @@ class CallbackService:
             return await self._rerun_failed_turn(payload, language, reload_media=reload_media)
         if consumed.kind == "confirm_fact" and verb == "save":
             screen = await self._memory.save_confirmation(payload, actor_id, language)
+            await self._bind_memory_follow_up(screen, chat_id)
             return CallbackOutcome(edit=screen, changed=True, toast=strings.MEMORY_SAVE)
         if consumed.kind == "confirm_fact" and verb == "skip":
             screen = await self._memory.skip_confirmation(payload, actor_id, language)
             return CallbackOutcome(edit=screen, changed=True, toast=strings.MEMORY_SKIP)
         if consumed.kind == "forget_fact" and verb in {"forget", "del"}:
             screen = await self._memory.forget_fact(payload, actor_id, language)
+            await self._bind_memory_follow_up(screen, chat_id)
             return CallbackOutcome(edit=screen, changed=True)
         if consumed.kind == "memory_page" and verb == "page":
             screen = await self._memory.memory_screen(
@@ -279,6 +281,7 @@ class CallbackService:
                 page=int(payload.get("page") or 0),
                 grouped=bool(payload.get("grouped")),
             )
+            await self._bind_memory_follow_up(screen, chat_id)
             return CallbackOutcome(edit=screen, changed=True)
         if consumed.kind == "settings_action":
             return await self._settings(payload, actor_id, language, verb)
@@ -301,6 +304,12 @@ class CallbackService:
             request = await reload_media(request)
         result = await self._turns.handle(request)
         return CallbackOutcome(turn=result)
+
+    async def _bind_memory_follow_up(self, screen, chat_id: int | None) -> None:
+        """Keep Forget / Delete / page taps on the chat where the person just tapped."""
+        if chat_id is None:
+            return
+        await self._memory.relocate_screen(screen, chat_id)
 
     async def _public(
         self,
