@@ -1724,17 +1724,9 @@ class TurnService:
         return ReplyDraft(
             text=_ALREADY_SAID.get(state.language, _ALREADY_SAID["uk"]),
             sticker=draft.sticker,
-            remember=draft.remember,
+            remember=(),
             anime_image=None,
             language=state.language,
-        )
-
-    def _pending_hold_lines(self) -> frozenset[str]:
-        return frozenset(
-            {
-                catalog("uk").MEMORY_PENDING_GROUP_REPLY,
-                catalog("en").MEMORY_PENDING_GROUP_REPLY,
-            }
         )
 
     async def _last_assistant_text(self, state: _TurnState) -> str:
@@ -1769,8 +1761,9 @@ class TurnService:
         last_text = await self._last_assistant_text(state)
         if not last_text:
             return
-        # A pending-memory hold is not a prior answer to collapse against.
-        if last_text in self._pending_hold_lines():
+        # A new remember candidate must still reach persist, even if the
+        # model reply matches the previous hold line.
+        if draft.remember:
             return
         # Live TEST: the model paraphrases ARIA on «так подивися», so a 0.82
         # near-duplicate check misses. A look-again after a prior answer is enough.

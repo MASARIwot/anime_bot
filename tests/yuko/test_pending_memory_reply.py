@@ -332,6 +332,49 @@ async def test_later_hold_line_still_queues_the_next_confirmation(sessions) -> N
 
 
 @pytest.mark.asyncio
+async def test_look_again_after_hold_does_not_restate_the_pending_fact(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    first = ReplyDraft(
+        text=UA_LEAK,
+        remember=(
+            RememberCandidate(key=UA_KEY, value=UA_VALUE, sensitivity="uncertain"),
+        ),
+        language="uk",
+    )
+    turns, reply, _intent, _vibe = await build_turns(sessions, reply=FakeReply(first))
+    opened = await turns.handle(
+        turn(text="Юко, запам'ятай, будь ласка: можливо, мій паперовий дракончик зветься Бузко.")
+    )
+    assert opened.messages[0].text == uk.MEMORY_PENDING_GROUP_REPLY
+    reply.draft = ReplyDraft(text=UA_LEAK, language="uk")
+    second = await turns.handle(
+        turn(text="так подивися", telegram_message_id=11)
+    )
+    assert second.confirmations == ()
+    assert second.messages[0].text == "Так, як уже казала щойно."
+    assert "Бузко" not in second.messages[0].text
+    assert UA_KEY not in second.messages[0].text
+    assert "dedupe_reply" in second.steps
+
+
+@pytest.mark.asyncio
+async def test_ordinary_alright_still_collapses_on_look_again(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        reply=FakeReply(ReplyDraft(text=uk.MEMORY_PENDING_GROUP_REPLY, language="uk")),
+    )
+    first = await turns.handle(turn(text="Юко, дякую."))
+    assert first.messages[0].text == uk.MEMORY_PENDING_GROUP_REPLY
+    reply.draft = ReplyDraft(text="Кава вже на столі.", language="uk")
+    second = await turns.handle(turn(text="так подивися", telegram_message_id=11))
+    assert second.messages[0].text == "Так, як уже казала щойно."
+    assert "dedupe_reply" in second.steps
+
+
+@pytest.mark.asyncio
 async def test_direct_chat_confirmation_keeps_the_ukrainian_reply(sessions) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")
