@@ -148,6 +148,21 @@ def _whole_phrase_pattern(phrases: tuple[str, ...]) -> re.Pattern[str]:
     return re.compile(rf"(?<!\w)(?:{'|'.join(parts)})(?!\w)", re.IGNORECASE)
 
 
+def _nearby_media_ask_pattern(phrases: tuple[str, ...]) -> re.Pattern[str]:
+    """Match a media ask at a word start, allowing an inflected photo noun."""
+    parts: list[str] = []
+    for phrase in sorted(phrases, key=len, reverse=True):
+        escaped = re.escape(phrase).replace(r"\ ", r"\s+")
+        if phrase.endswith("фото"):
+            # фото → фотографії, but not фотограф / фотошоп.
+            parts.append(escaped + r"(?:графі(?:я|ї|ю|єю|й|ям|ями|ях))?(?!\w)")
+        elif phrase.endswith(("photo", "image")):
+            parts.append(escaped + r"s?(?!\w)")
+        else:
+            parts.append(escaped + r"(?!\w)")
+    return re.compile(rf"(?<!\w)(?:{'|'.join(parts)})", re.IGNORECASE)
+
+
 VISION_HINTS = (
     "що на фото",
     "що на фотці",
@@ -191,13 +206,14 @@ NEARBY_MEDIA_HINTS = tuple(
     hint for hint in VISION_HINTS if hint not in VISION_IDENTITY_HINTS
 )
 
+_NEARBY_MEDIA_ASK = _nearby_media_ask_pattern(NEARBY_MEDIA_HINTS)
 _VISION_IDENTITY = _whole_phrase_pattern(VISION_IDENTITY_HINTS)
 _MEDIA_NOUN = re.compile(
     r"(?<!\w)(?:"
     r"фото|фотографі(?:я|ї|ю|єю|й|ям|ями|ях)|"
     r"фотк(?:а|и|у|ою|ами|ах)?|фоток|фотці|фоті|"
     r"картинк(?:а|и|у|ою|ами|ах)?|картинці|картинок|"
-    r"відео|кліп(?:а|у|ом|и|ів|ами|ах)?|"
+    r"відео|кліп(?:а|у|ом|и|ів|ами|ах|і)?|"
     r"скрін(?:шот)?(?:а|у|ом|и|ів|ами|ах|і|ї)?|"
     r"зображенн(?:я|ю|ям|і|ями|ях)|"
     r"анімаці(?:я|ї|ю|єю|й|ями|ях)|гіф(?:ка|ки|ку|ці)?|"
@@ -430,9 +446,9 @@ def wants_nearby_media(text: str) -> bool:
     lower = " ".join((text or "").lower().split())
     if not lower:
         return False
-    # Keep the original substring match so inflected asks such as
-    # «ти на фотографії?» still reload nearby media.
-    if any(hint in lower for hint in NEARBY_MEDIA_HINTS):
+    # Word-start match keeps inflected asks such as «ти на фотографії?»
+    # without treating «що церемонія» as a «що це» media ask.
+    if _NEARBY_MEDIA_ASK.search(lower):
         return True
     return bool(_VISION_IDENTITY.search(lower) and _MEDIA_NOUN.search(lower))
 

@@ -570,6 +570,8 @@ def test_identity_only_lines_do_not_reload_nearby_media() -> None:
     assert wants_nearby_media("Yuko, is that you?") is False
     assert wants_nearby_media("Юко це ти, ти фотограф?") is False
     assert wants_nearby_media("Yuko, is this you, photographer?") is False
+    assert wants_nearby_media("Юко, що церемонія?") is False
+    assert wants_nearby_media("what is in this photoshoot?") is False
 
 
 def test_explicit_media_asks_still_reload_nearby_media() -> None:
@@ -580,6 +582,7 @@ def test_explicit_media_asks_still_reload_nearby_media() -> None:
     assert wants_nearby_media("що на фотографії?") is True
     assert wants_nearby_media("Юко, це ти на скріншоті?") is True
     assert wants_nearby_media("Юко це ти на цьому зображенні?") is True
+    assert wants_nearby_media("Юко, це ти на кліпі?") is True
     assert wants_nearby_media("Yuko, is this you in the photo?") is True
     assert wants_nearby_media("Yuko, is this you in these photos?") is True
     assert wants_nearby_media("what is in this photo") is True
