@@ -446,6 +446,99 @@ def test_latin_diminutive_root_is_rewritten() -> None:
     assert "drakon" not in fitted.casefold()
 
 
+def test_long_ukrainian_names_match_common_latin_spellings() -> None:
+    cases = (
+        (("name", "Настя"), "Nastya is here."),
+        (("name", "Євген"), "Yevhen is here."),
+        (("name", "Марія"), "Mariya is here."),
+        (("name", "Ольга"), "Olga is here."),
+        (("name", "Софія"), "Sofiya is here."),
+    )
+    for pending, reply in cases:
+        fitted = POLICY.fit(
+            reply,
+            pending=(pending,),
+            chat_type="supergroup",
+            hold=en.MEMORY_PENDING_GROUP_REPLY,
+        )
+        assert fitted == en.MEMORY_PENDING_GROUP_REPLY
+
+
+def test_short_latin_names_match_ukrainian_inflections() -> None:
+    cases = (
+        (("name", "Olya"), "Передай Олі."),
+        (("name", "Ira"), "Зустріла Іру."),
+        (("name", "Ira"), "Передай Ірі."),
+    )
+    for pending, reply in cases:
+        fitted = POLICY.fit(
+            reply,
+            pending=(pending,),
+            chat_type="supergroup",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        assert fitted == uk.MEMORY_PENDING_GROUP_REPLY
+
+
+def test_ukrainian_vocatives_and_iotated_diminutives_are_rewritten() -> None:
+    vocative = POLICY.fit(
+        "Маріє, слухай.",
+        pending=(("name", "Марія"),),
+        chat_type="supergroup",
+        hold=uk.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert vocative == uk.MEMORY_PENDING_GROUP_REPLY
+    assert "Марі" not in vocative
+    oleh = POLICY.fit(
+        "Олеже, слухай.",
+        pending=(("name", "Олег"),),
+        chat_type="group",
+        hold=uk.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert oleh == uk.MEMORY_PENDING_GROUP_REPLY
+    cat = POLICY.fit(
+        "Милий котик.",
+        pending=(("pet", "кіт"),),
+        chat_type="supergroup",
+        hold=uk.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert cat == uk.MEMORY_PENDING_GROUP_REPLY
+    assert "котик" not in cat
+
+
+def test_grouped_digits_are_rewritten() -> None:
+    fitted = POLICY.fit(
+        "Номер 000-111-22-23.",
+        pending=(("note", "0001112223"),),
+        chat_type="supergroup",
+        hold=uk.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert fitted == uk.MEMORY_PENDING_GROUP_REPLY
+    assert "000" not in fitted
+    reverse = POLICY.fit(
+        "Номер 0001112223.",
+        pending=(("note", "000-111-22-23"),),
+        chat_type="group",
+        hold=uk.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert reverse == uk.MEMORY_PENDING_GROUP_REPLY
+
+
+def test_future_and_mid_sentence_save_claims_are_rewritten() -> None:
+    for reply, hold in (
+        ("Збережу.", uk.MEMORY_PENDING_GROUP_REPLY),
+        ("I'll save it.", en.MEMORY_PENDING_GROUP_REPLY),
+        ("Okay, saved.", en.MEMORY_PENDING_GROUP_REPLY),
+    ):
+        fitted = POLICY.fit(
+            reply,
+            pending=_pending_ua() if hold == uk.MEMORY_PENDING_GROUP_REPLY else _pending_en(),
+            chat_type="supergroup",
+            hold=hold,
+        )
+        assert fitted == hold
+
+
 def test_function_words_from_a_pending_fact_do_not_rewrite() -> None:
     reply = "Гаразд, хай поки полежить. Поговоримо про аніме."
     assert (

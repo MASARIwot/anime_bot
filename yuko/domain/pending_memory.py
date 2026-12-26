@@ -11,7 +11,7 @@ import re
 _APOSTROPHES = "'’ʼ"
 _GROUP_CHATS = frozenset({"group", "supergroup"})
 _MIN_TOKEN = 2
-_VOWEL_ENDINGS = frozenset("аяоеьї")
+_VOWEL_ENDINGS = frozenset("аяоеьїє")
 _LATIN_PLURALS = frozenset({"s", "es", "'s"})
 _LATIN_DERIVED = frozenset({"ed", "ing", "ly", "er", "est"})
 _LATIN_MIN_STEM = 4
@@ -43,6 +43,8 @@ _CROSS_BLOCK = frozenset(
 )
 _DIMINUTIVES = ("чик", "щик", "ик", "ок", "ек", "єк")
 _PALATAL = str.maketrans({"з": "г", "ц": "к", "с": "х"})
+_VOCATIVE_PALATAL = str.maketrans({"ж": "г", "ч": "к", "ш": "х"})
+_DIGIT_RUN = re.compile(r"\d+")
 _CYRILLIC_SUFFIXES = frozenset(
     {
         "а",
@@ -237,6 +239,8 @@ _SAVED_CLAIM = re.compile(
     rf"(?<!{_WORD})запам'?ятав(?!{_WORD})|"
     rf"(?<!{_WORD})запам'?ятаю(?!{_WORD})|"
     rf"(?<!{_WORD})запам'?ятаємо(?!{_WORD})|"
+    rf"(?<!{_WORD})збережу(?!{_WORD})|"
+    rf"(?<!{_WORD})збережемо(?!{_WORD})|"
     rf"(?<!{_WORD})зберегла(?!{_WORD})|"
     rf"(?<!{_WORD})зберіг(?!{_WORD})|"
     rf"(?<!{_WORD})збережено(?!{_WORD})|"
@@ -253,8 +257,9 @@ _SAVED_CLAIM = re.compile(
     rf"(?<!{_WORD})saved (?:it|that|this)(?!{_WORD})|"
     rf"(?<!{_WORD})noted (?:it|that|this)(?!{_WORD})|"
     rf"(?<!{_WORD})i(?:'ll| will) remember(?!{_WORD})|"
+    rf"(?<!{_WORD})i(?:'ll| will) save(?!{_WORD})|"
     rf"(?<!{_WORD})got it[,.]?\s+saved(?!{_WORD})|"
-    rf"(?:^|[.!?]\s+)(?:saved|remembered|noted)(?!{_WORD})"
+    rf"(?:^|[,.!?]\s+)(?:saved|remembered|noted)(?!{_WORD})"
     rf")",
     re.IGNORECASE,
 )
@@ -342,8 +347,6 @@ def _latinizations(token: str) -> frozenset[str]:
         options = _UA_LATIN.get(char)
         if not options:
             return frozenset()
-        if len(token) > 4:
-            options = options[:1]
         forms = {prefix + option for prefix in forms for option in options}
         if len(forms) > 32:
             break
@@ -367,6 +370,8 @@ def _cyrillic_stems(token: str) -> frozenset[str]:
         found.add(stem)
         if stem[-1] in "зцс":
             found.add(stem[:-1] + stem[-1].translate(_PALATAL))
+    if token.endswith(("же", "че", "ше")) and len(token) >= 4:
+        found.add(token[:-2] + token[-2].translate(_VOCATIVE_PALATAL))
     for stem in tuple(found):
         if "є" in stem:
             found.add(stem.replace("є", "ї"))
@@ -395,8 +400,16 @@ def _script(token: str) -> str:
     return "other"
 
 
+def _diminutive_stems(token: str) -> frozenset[str]:
+    found = set(_cyrillic_stems(token))
+    for stem in tuple(found):
+        if "і" in stem:
+            found.add(stem.replace("і", "о"))
+    return frozenset(found)
+
+
 def _diminutive_match(fact_token: str, reply_token: str) -> bool:
-    for stem in _cyrillic_stems(fact_token):
+    for stem in _diminutive_stems(fact_token):
         if len(stem) < 3 or not reply_token.startswith(stem):
             continue
         extra = reply_token[len(stem) :]
@@ -408,12 +421,30 @@ def _diminutive_match(fact_token: str, reply_token: str) -> bool:
     return False
 
 
+def _nominative_guesses(token: str) -> frozenset[str]:
+    found: set[str] = set()
+    if len(token) < 3:
+        return frozenset()
+    if token.endswith(("і", "ї")):
+        found.update({token[:-1] + "а", token[:-1] + "я"})
+    elif token.endswith("у"):
+        found.add(token[:-1] + "а")
+    elif token.endswith("ю"):
+        found.add(token[:-1] + "я")
+    elif token.endswith(("ою", "ею", "єю")):
+        found.update({token[:-2] + "а", token[:-2] + "я"})
+    return frozenset(found)
+
+
 def _cyrillic_cross_stems(token: str) -> frozenset[str]:
     found = set(_cyrillic_stems(token))
+    found.update(_nominative_guesses(token))
     for stem in tuple(found):
         for ending in _DIMINUTIVES:
             if stem.endswith(ending) and len(stem) - len(ending) >= _CROSS_MIN:
                 found.add(stem[: -len(ending)])
+        if "і" in stem:
+            found.add(stem.replace("і", "о"))
     return frozenset(found)
 
 
@@ -430,7 +461,7 @@ def _cross_forms(token: str, *, long_only: bool) -> frozenset[str]:
             if not long_only and len(latin) < 2:
                 continue
             found.add(latin)
-            if long_only and latin[-1] in "aeiouy" and len(latin) >= _CROSS_MIN:
+            if latin[-1] in "aeiouy" and len(latin) >= 3:
                 found.add(latin[:-1])
     return frozenset(found)
 
@@ -476,6 +507,10 @@ def _contains_phrase(haystack: str, needle: str) -> bool:
     return bool(pattern and pattern.search(haystack))
 
 
+def _digits(text: str) -> str:
+    return "".join(_DIGIT_RUN.findall(text or ""))
+
+
 class PendingMemoryReplyPolicy:
     """Rewrite a group reply that restates or claims to have saved a pending fact."""
 
@@ -486,9 +521,14 @@ class PendingMemoryReplyPolicy:
         if _SAVED_CLAIM.search(blob):
             return True
         reply_tokens = _tokens(reply)
+        reply_digits = _digits(blob)
         for key, value in pending:
             if _contains_phrase(blob, key) or _contains_phrase(blob, value):
                 return True
+            for field in (key, value):
+                digits = _digits(field)
+                if len(digits) >= 7 and digits in reply_digits:
+                    return True
             for fact_token in _tokens(key) + _tokens(value):
                 if any(_token_matches(fact_token, reply_token) for reply_token in reply_tokens):
                     return True
