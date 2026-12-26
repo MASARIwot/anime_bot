@@ -270,16 +270,34 @@ _NEGATION_WORD = re.compile(
     r"^(?:не|not|no|cannot|уникн\w*|уника\w*|avoid(?:s|ed|ing)?)$",
     re.IGNORECASE,
 )
-# «без провалу» / "without her failing" negate the outcome. A finite auxiliary
-# between the cue and the outcome, as in «без нього буде провал», is a circumstance.
+# «без провалу» / "without her failing" negate the outcome. A circumstance such as
+# «без нього провалиться» or «без нього може провалитися» does not.
 _ABSENCE_CUE = re.compile(r"^(?:без|without)$", re.IGNORECASE)
 _FINITE_AUX = re.compile(
     r"^(?:"
     r"буде|будеш|будемо|будете|будуть|буду|"
     r"матиме|матиму|матимеш|матимемо|матимете|матимуть|"
-    r"був|була|було|були|"
+    r"був|була|було|були|може|можуть|"
     r"will|would|do|does|did|is|are|am|was|were|"
     r"can|could|should|have|has|had"
+    r")$",
+    re.IGNORECASE,
+)
+_ABSENCE_PRONOUN = re.compile(
+    r"^(?:"
+    r"він|вона|воно|вони|я|ти|ми|ви|мене|мені|тебе|тобі|"
+    r"нього|неї|них|нас|вас|нам|вам|його|її|їх|"
+    r"he|she|it|they|we|you|i|him|her|them|me|us|"
+    r"his|hers|their|our|your|my"
+    r")$",
+    re.IGNORECASE,
+)
+_OUTCOME_COMPLEMENT = re.compile(
+    r"^(?:"
+    r".+ing|"
+    r"провал(?:у|ом|і|а|ів|ам|ами|ах)?|"
+    r"невдач\w*|невдал\w*|програш\w*|програн\w*|"
+    r"failure|loss(?:es)?|success(?:ful)?|unsuccessful"
     r")$",
     re.IGNORECASE,
 )
@@ -309,20 +327,27 @@ def _is_negation_cue(word: str) -> bool:
     )
 
 
-def _negated_nearby(prefix: str) -> bool:
+def _negated_nearby(prefix: str, outcome: str) -> bool:
     clause = _CLAUSE_BREAK.split(prefix)[-1]
     words = re.findall(r"[\w'’ʼ]+", clause)
     skipped = 0
     skipped_finite = False
+    skipped_pronoun = False
     for word in reversed(words):
         if _ABSENCE_CUE.fullmatch(word):
-            return not skipped_finite
+            if skipped_finite:
+                return False
+            if skipped_pronoun and _OUTCOME_COMPLEMENT.fullmatch(outcome) is None:
+                return False
+            return True
         if _is_negation_cue(word):
             return True
         if skipped >= _NEGATION_FILLER_LIMIT or _NEGATION_FILLER.fullmatch(word) is None:
             return False
         if _FINITE_AUX.fullmatch(word):
             skipped_finite = True
+        if _ABSENCE_PRONOUN.fullmatch(word):
+            skipped_pronoun = True
         skipped += 1
     return False
 
@@ -332,7 +357,7 @@ def _outcome_hit(pattern: re.Pattern[str], text: str) -> bool | None:
     match = pattern.search(text)
     if match is None:
         return None
-    return not _negated_nearby(text[: match.start()])
+    return not _negated_nearby(text[: match.start()], match.group(0))
 
 
 def yes_no_polarity(text: str) -> YesNoPolarity:
