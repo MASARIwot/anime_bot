@@ -239,41 +239,52 @@ _PERSONAL = re.compile(
 
 
 # A yes/no ask about a bad result: failure, a loss, a flop.
+# Lose-forms only: «програє», «програш», «програла», «програвати».
+# Not «програма», «програміст», or «програмування».
 _UNFAVORABLE_OUTCOME = re.compile(
     r"(?<![\w'’ʼ])(?:"
-    r"провал\w*|невдач\w*|програ\w*|зірв\w*|"
-    r"fail(?:s|ed|ure|ing)?|flop(?:s|ped)?|lose|loses|losing|lost"
+    r"провал\w*|невдач\w*|невдал\w*|зірв\w*|"
+    r"програ(?:ти|ю|єш|є|ємо|єте|ють|в|ла|ло|ли)|"
+    r"програва(?:ти|ю|єш|є|ємо|єте|ють|в|ла|ло|ли)|"
+    r"програш\w*|програн\w*|"
+    r"fail(?:s|ed|ure|ing)?|unsuccessful|loss(?:es)?|"
+    r"flop(?:s|ped)?|lose|loses|losing|lost"
     r")(?![\w'’ʼ])",
     re.IGNORECASE,
 )
 # A yes/no ask about a good result: success, passing, working out.
 _FAVORABLE_OUTCOME = re.compile(
     r"(?<![\w'’ʼ])(?:"
-    r"успіх\w*|вдаст\w*|вдал\w*|зда(?:м|си|сть|мо|сте|дуть)|"
+    r"успіх\w*|успішн\w*|вдаст\w*|вдал\w*|зда(?:м|си|сть|мо|сте|дуть)|"
     r"вийд\w*|вигра\w*|пройд\w*|"
     r"succeed(?:s|ed|ing)?|success(?:ful)?|pass(?:es|ed|ing)?|win(?:s|ning)?"
     r")(?![\w'’ʼ])",
     re.IGNORECASE,
 )
-_NEGATION_BEFORE = re.compile(
-    r"(?<![\w'’ʼ])(?:не|not|n't)(?![\w'’ʼ])\s*$",
+_NEGATION_CUE = re.compile(
+    r"(?:"
+    r"(?<![\w'’ʼ])(?:не|без|уникн\w*|уника\w*|not|no|without|avoid(?:s|ed|ing)?)"
+    r"(?![\w'’ʼ])"
+    r"|n't"
+    r")",
     re.IGNORECASE,
 )
 
 
 def _outcome_hit(pattern: re.Pattern[str], text: str) -> bool | None:
-    """True when the stem is present, False when it is negated, None when absent."""
+    """True when the stem is present, False when a negation cue sits before it."""
     match = pattern.search(text)
     if match is None:
         return None
-    return _NEGATION_BEFORE.search(text[: match.start()]) is None
+    return _NEGATION_CUE.search(text[: match.start()]) is None
 
 
 def yes_no_polarity(text: str) -> YesNoPolarity:
     """Read whether a yes/no question asks about a good result or a bad one.
 
     «чи він провалиться чи ні» is unfavorable; «чи він матиме успіх» and
-    «чи здам я іспит» are favorable. «чи не провалиться» flips to favorable.
+    «чи здам я іспит» are favorable. «чи не провалиться» and «чи не буде провалу»
+    flip to favorable. «чи запуститься програма» stays neutral.
     A question with both or neither stays neutral.
     """
     cleaned = text or ""
