@@ -22,6 +22,7 @@ from yuko.i18n import catalog as strings
 from yuko.services.memory import MemoryService
 from yuko.services.privacy import PrivacyService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
+from yuko.services.poster_ask import claims_official_art, honest_art_reply_text
 from yuko.services.turn import TurnService
 from yuko.telegram.presenters.escaping import prepared_text
 from yuko.domain.poll import PollPrompt
@@ -35,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 DRAFT_MIN_CHARS = 280
 _POSTER_CLAIM = re.compile(
-    r"(?im)^(?:here'?s|here is|ось)\s+(?:the\s+)?(?:poster|постер)\b.*$",
+    r"(?im)^(?:here'?s|here is|ось)\s+(?:the\s+)?(?:офіційн\w*\s+|official\s+)?(?:poster|постер|арт|art)\b.*$",
 )
 
 
@@ -575,6 +576,11 @@ async def send_turn_result(
             text = outgoing.text
             if poster_expected and not poster_sent:
                 text = honest_poster_text(text, language=result.language)
+            elif not poster_sent and claims_official_art(text):
+                text = honest_art_reply_text(
+                    text,
+                    unavailable=strings(result.language).POSTER_UNAVAILABLE,
+                )
             photo_path = outgoing.photo_path
             has_photo = bool(photo_path and Path(photo_path).is_file())
             parts = reply_parts(text, html=outgoing.html, private=private, caption=has_photo)
