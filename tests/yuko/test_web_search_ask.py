@@ -48,7 +48,11 @@ def test_search_ask_helpers_ukrainian_follow_up() -> None:
     assert looks_like_anime_title_find("find Sword Art Online anime")
     assert looks_like_anime_title_find("find anime Sword Art Online")
     assert looks_like_anime_title_find("знайди аніме Sword Art Online")
+    assert looks_like_anime_title_find("find Frieren anime today")
+    assert looks_like_anime_title_find("знайди аніме Фрірен сьогодні")
+    assert looks_like_anime_title_find("find anime Today's Menu")
     assert extract_anime_title_find_query("Юко знайди Фрірен Аніме") == "Фрірен"
+    assert extract_anime_title_find_query("find Frieren anime today") == "Frieren"
     assert extract_anime_title_find_query("find the Frieren anime") == "Frieren"
     assert (
         extract_anime_title_find_query("[Forwarded from Olya] Юко знайди Фрірен Аніме")
@@ -79,6 +83,13 @@ def test_search_ask_helpers_ukrainian_follow_up() -> None:
     assert not looks_like_anime_title_find("find anime this weekend")
     assert not looks_like_anime_title_find("знайди аніме на цих вихідних")
     assert not looks_like_anime_title_find("find anime Frieren online")
+    assert not looks_like_anime_title_find("find Attack on Titan anime online")
+    assert not looks_like_anime_title_find("find anime Attack on Titan online")
+    assert not looks_like_anime_title_find("find anime online")
+    assert not looks_like_anime_title_find("find Frieren anime online now")
+    assert not looks_like_anime_title_find("find Sword Art Online anime online")
+    assert not looks_like_anime_title_find("find anime today")
+    assert not looks_like_anime_title_find("знайди аніме сьогодні")
     assert contentful_search_query("Погугли") == ""
     assert contentful_search_query("Юко, погугли пружини під пірамідами") == "пружини під пірамідами"
     assert looks_like_current_info_ask("останні відкриття про піраміди")
@@ -477,6 +488,9 @@ async def test_steam_find_ask_still_uses_steam_lookup(sessions) -> None:
         "знайди аніме на вихідні",
         "find anime this weekend",
         "find anime Frieren online",
+        "find Attack on Titan anime online",
+        "find anime online",
+        "find Sword Art Online anime online",
     ],
 )
 async def test_broader_anime_find_asks_stay_on_web_search(sessions, text: str) -> None:
@@ -507,6 +521,8 @@ async def test_broader_anime_find_asks_stay_on_web_search(sessions, text: str) -
         ("Юко, знайди аніме Форма голосу", "Форма голосу"),
         ("find Sword Art Online anime", "Sword Art Online"),
         ("find anime Sword Art Online", "Sword Art Online"),
+        ("find Frieren anime today", "Frieren"),
+        ("find anime Today's Menu", "Today s Menu"),
     ],
 )
 async def test_title_words_that_look_like_requests_still_use_lookup(
