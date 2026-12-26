@@ -1,8 +1,9 @@
 """Split Telegraph node lists so each published page stays under 64 KiB.
 
-Telegraph rejects a page whose content JSON is 64 KiB or larger. `/docs` and
-`/capabilities` keep the full source Markdown and publish as many linked pages
-as the converted nodes need.
+Telegraph accepts content JSON up to 65,536 UTF-8 bytes and rejects 65,537.
+`/docs` and `/capabilities` keep the full source Markdown and publish as many
+linked pages as the converted nodes need. Size is the UTF-8 JSON string the
+Telegraph client sends, not the `\\uXXXX` escaped form.
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ _COPY: dict[str, dict[str, str]] = {
 
 
 def telegraph_payload_size(nodes: list[TelegraphNode]) -> int:
-    """UTF-8 size of the content JSON Telegraph stores for one page."""
+    """UTF-8 size of the content JSON string Telegraph counts for one page."""
     return len(json.dumps(nodes, ensure_ascii=False).encode("utf-8"))
 
 

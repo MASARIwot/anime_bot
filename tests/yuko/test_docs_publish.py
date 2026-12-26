@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from pathlib import Path
 
@@ -69,6 +70,9 @@ def test_ukrainian_capabilities_page_reads_ukrainian() -> None:
     pages = _linked_pages(nodes, language="uk")
     assert title.startswith("Що вміє Юко")
     assert pages
+    assert telegraph_payload_size(nodes) < TELEGRAPH_CONTENT_LIMIT
+    assert len(json.dumps(nodes, ensure_ascii=True).encode("utf-8")) >= TELEGRAPH_CONTENT_LIMIT
+    assert len(pages) == 1
     for page in pages:
         assert telegraph_payload_size(page) < TELEGRAPH_CONTENT_LIMIT
     assert detect_language(markdown) == "uk"
@@ -272,6 +276,26 @@ def test_architecture_source_can_grow_past_one_telegraph_page() -> None:
     assert "Accurate architecture sentence." in str(pages[-1])
     assert "Next page" in str(pages[0])
     assert "Previous page" in str(pages[1])
+
+
+@pytest.mark.asyncio
+async def test_publish_current_ukrainian_capabilities_as_one_utf8_page(
+    settings: ConfigLoader, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    source = (REPO_ROOT / "docs" / "capabilities.uk.md").read_text(encoding="utf-8")
+    (tmp_path / "docs" / "capabilities.uk.md").write_text(source, encoding="utf-8")
+    client = FakeTelegraph()
+    docs = DocsPublishService(settings, client, repo_root=tmp_path, diagrams=_NoDiagrams())
+
+    result = await docs.publish("capabilities")
+
+    assert result.language == "uk"
+    assert result.url.startswith("https://telegra.ph/")
+    assert len(client.created) == 1
+    published = client.created[0]["content"]
+    assert telegraph_payload_size(published) < TELEGRAPH_CONTENT_LIMIT
+    assert "Що вміє Юко" in str(published) or "Юко" in str(published)
 
 
 def test_ukrainian_capabilities_source_can_grow_past_one_telegraph_page() -> None:
