@@ -376,6 +376,76 @@ def test_diminutive_stems_do_not_rewrite_unrelated_replies() -> None:
     )
 
 
+def test_two_letter_function_words_do_not_rewrite() -> None:
+    reply = "Гаразд, та хай ця серія полежить."
+    assert (
+        POLICY.fit(
+            reply,
+            pending=(("note", "та ця кава"),),
+            chat_type="supergroup",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == reply
+    )
+    english = "I am ready to go."
+    assert (
+        POLICY.fit(
+            english,
+            pending=(("note", "am go"),),
+            chat_type="group",
+            hold=en.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == english
+    )
+
+
+def test_cross_script_collisions_and_blocked_plurals_stay() -> None:
+    cases = (
+        (("place", "море"), "Tell me more."),
+        (("note", "біг"), "A big ending."),
+        (("place", "хата"), "The hat is ready."),
+        (("food", "сир"), "Yes, sir."),
+        (("note", "оригінал"), "The original ending."),
+        (("pet", "кіт"), "Two kits."),
+        (("place", "порт"), "Two ports."),
+        (("note", "сон"), "Her sons arrived."),
+    )
+    for pending, reply in cases:
+        assert (
+            POLICY.fit(
+                reply,
+                pending=(pending,),
+                chat_type="supergroup",
+                hold=en.MEMORY_PENDING_GROUP_REPLY,
+            )
+            == reply
+        )
+
+
+def test_third_person_remember_claim_stays() -> None:
+    reply = "Вона запамʼятає цю серію."
+    assert (
+        POLICY.fit(
+            reply,
+            pending=_pending_ua(),
+            chat_type="supergroup",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == reply
+    )
+
+
+def test_latin_diminutive_root_is_rewritten() -> None:
+    fitted = POLICY.fit(
+        "Maybe named drakon.",
+        pending=(("toy", "дракончик"),),
+        chat_type="supergroup",
+        hold=en.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert fitted == en.MEMORY_PENDING_GROUP_REPLY
+    assert "drakon" not in fitted.casefold()
+
+
 def test_function_words_from_a_pending_fact_do_not_rewrite() -> None:
     reply = "Гаразд, хай поки полежить. Поговоримо про аніме."
     assert (

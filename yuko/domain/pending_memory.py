@@ -19,7 +19,27 @@ _LATIN_PLURAL_MIN = 3
 _CROSS_MIN = 5
 _PLURAL_BLOCK = frozenset({"news", "series", "species"})
 _CROSS_BLOCK = frozenset(
-    {"kit", "son", "sad", "port", "bank", "plan", "park", "tom", "pan", "rot", "list"}
+    {
+        "big",
+        "drug",
+        "hat",
+        "kit",
+        "list",
+        "more",
+        "original",
+        "pan",
+        "park",
+        "plan",
+        "port",
+        "rich",
+        "rot",
+        "sad",
+        "sir",
+        "son",
+        "tip",
+        "tom",
+        "bank",
+    }
 )
 _DIMINUTIVES = ("чик", "щик", "ик", "ок", "ек", "єк")
 _PALATAL = str.maketrans({"з": "г", "ц": "к", "с": "х"})
@@ -175,7 +195,21 @@ _STOPWORDS = frozenset(
         "up",
         "us",
         "we",
+        "am",
+        "go",
         "аж",
+        "де",
+        "зі",
+        "із",
+        "їй",
+        "їм",
+        "їх",
+        "та",
+        "те",
+        "ти",
+        "ті",
+        "ці",
+        "ця",
         "би",
         "бо",
         "ви",
@@ -190,11 +224,9 @@ _STOPWORDS = frozenset(
         "ну",
         "під",
         "по",
-        "ти",
         "то",
         "це",
         "цю",
-        "чи",
     }
 )
 
@@ -204,9 +236,7 @@ _SAVED_CLAIM = re.compile(
     rf"(?<!{_WORD})запам'?ятала(?!{_WORD})|"
     rf"(?<!{_WORD})запам'?ятав(?!{_WORD})|"
     rf"(?<!{_WORD})запам'?ятаю(?!{_WORD})|"
-    rf"(?<!{_WORD})запам'?ятає(?!{_WORD})|"
     rf"(?<!{_WORD})запам'?ятаємо(?!{_WORD})|"
-    rf"(?<!{_WORD})запам'?ятають(?!{_WORD})|"
     rf"(?<!{_WORD})зберегла(?!{_WORD})|"
     rf"(?<!{_WORD})зберіг(?!{_WORD})|"
     rf"(?<!{_WORD})збережено(?!{_WORD})|"
@@ -312,6 +342,8 @@ def _latinizations(token: str) -> frozenset[str]:
         options = _UA_LATIN.get(char)
         if not options:
             return frozenset()
+        if len(token) > 4:
+            options = options[:1]
         forms = {prefix + option for prefix in forms for option in options}
         if len(forms) > 32:
             break
@@ -376,9 +408,21 @@ def _diminutive_match(fact_token: str, reply_token: str) -> bool:
     return False
 
 
+def _cyrillic_cross_stems(token: str) -> frozenset[str]:
+    found = set(_cyrillic_stems(token))
+    for stem in tuple(found):
+        for ending in _DIMINUTIVES:
+            if stem.endswith(ending) and len(stem) - len(ending) >= _CROSS_MIN:
+                found.add(stem[: -len(ending)])
+    return frozenset(found)
+
+
 def _cross_forms(token: str, *, long_only: bool) -> frozenset[str]:
     found: set[str] = set()
-    stems = _cyrillic_stems(token) if _script(token) == "cyrillic" else _latin_stems(token)
+    if _script(token) == "cyrillic":
+        stems = _cyrillic_cross_stems(token)
+    else:
+        stems = _latin_stems(token)
     for stem in stems:
         for latin in _latinizations(stem):
             if long_only and len(latin) < 4:
@@ -386,14 +430,18 @@ def _cross_forms(token: str, *, long_only: bool) -> frozenset[str]:
             if not long_only and len(latin) < 2:
                 continue
             found.add(latin)
-            if latin[-1] in "aeiouy" and len(latin) >= 3:
+            if long_only and latin[-1] in "aeiouy" and len(latin) >= _CROSS_MIN:
                 found.add(latin[:-1])
     return frozenset(found)
 
 
+def _cross_blocked(latin: str) -> bool:
+    return bool(_latin_stems(latin) & _CROSS_BLOCK) or latin in _CROSS_BLOCK
+
+
 def _cross_match(fact_token: str, reply_token: str) -> bool:
     latin = fact_token if _script(fact_token) == "latin" else reply_token
-    if latin in _CROSS_BLOCK:
+    if _cross_blocked(latin):
         return False
     long_only = len(latin) >= _CROSS_MIN
     if not long_only and len(latin) < 3:
