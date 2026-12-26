@@ -18,6 +18,7 @@ GROUP_TYPES = frozenset({"group", "supergroup"})
 TITLE_MAX = 200
 NOTE_MAX = 280
 DUE_ZONE = ZoneInfo("Europe/Kyiv")
+DUE_REMINDER_CLOCK = time(9, 0)
 
 _ITEM = r"#?(\d+)"
 _SPACE = re.compile(r"\s+")
@@ -95,6 +96,7 @@ class WorkItem:
     closed_at: datetime | None
     due_at: datetime | None = None
     due_has_time: bool = False
+    due_reminded_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,6 +208,31 @@ def parse_due_text(raw: str | None, now: datetime) -> DueMoment | str | None:
         return DueMoment(at=local.astimezone(timezone.utc), has_time=False)
     local = datetime.combine(day, clock, tzinfo=DUE_ZONE)
     return DueMoment(at=local.astimezone(timezone.utc), has_time=True)
+
+
+def due_reminder_at(item: WorkItem) -> datetime | None:
+    """When the one due reminder may fire. Date-only items wait until 09:00 Kyiv."""
+    if item.due_at is None:
+        return None
+    due_at = item.due_at
+    if due_at.tzinfo is None:
+        due_at = due_at.replace(tzinfo=timezone.utc)
+    if item.due_has_time:
+        return due_at.astimezone(timezone.utc)
+    local_due = due_at.astimezone(DUE_ZONE)
+    local = datetime.combine(local_due.date(), DUE_REMINDER_CLOCK, tzinfo=DUE_ZONE)
+    return local.astimezone(timezone.utc)
+
+
+def due_reminder_is_ready(item: WorkItem, now: datetime) -> bool:
+    if item.status not in OPEN_STATUSES or item.due_reminded_at is not None:
+        return False
+    moment = due_reminder_at(item)
+    if moment is None:
+        return False
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return now >= moment
 
 
 def due_is_overdue(item: WorkItem, now: datetime) -> bool:

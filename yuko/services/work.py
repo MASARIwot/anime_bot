@@ -235,16 +235,25 @@ class WorkService:
         strings = catalog(context.language)
         now = self._clock()
         if ask.clear_due:
-            updated = await self._items.save(replace(item, due_at=None, due_has_time=False))
+            updated = await self._items.save(
+                replace(item, due_at=None, due_has_time=False, due_reminded_at=None)
+            )
             return Screen(text=await self._detail(updated, context))
         parsed = parse_due_text(ask.due_text, now)
         if parsed == "clear":
-            updated = await self._items.save(replace(item, due_at=None, due_has_time=False))
+            updated = await self._items.save(
+                replace(item, due_at=None, due_has_time=False, due_reminded_at=None)
+            )
             return Screen(text=await self._detail(updated, context))
         if not isinstance(parsed, DueMoment):
             return Screen(text=strings.TODO_DUE_HINT)
         updated = await self._items.save(
-            replace(item, due_at=parsed.at, due_has_time=parsed.has_time)
+            replace(
+                item,
+                due_at=parsed.at,
+                due_has_time=parsed.has_time,
+                due_reminded_at=None,
+            )
         )
         return Screen(text=await self._detail(updated, context))
 

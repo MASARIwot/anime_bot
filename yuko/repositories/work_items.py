@@ -36,6 +36,18 @@ class WorkItemRepository(Protocol):
 
     async def dependents_of(self, item_id: int) -> list[WorkItem]: ...
 
+    async def list_pending_reminders(self) -> list[WorkItem]: ...
+
+    async def claim_due_reminder(
+        self,
+        item_id: int,
+        *,
+        due_at: datetime | None,
+        due_has_time: bool,
+    ) -> WorkItem | None: ...
+
+    async def release_due_reminder(self, item_id: int) -> None: ...
+
     async def delete_private_for_user(self, user_id: int) -> int: ...
 
     async def unassign_user(self, user_id: int) -> int: ...
@@ -60,6 +72,7 @@ def _item(row: object) -> WorkItem:
         closed_at=data["closed_at"],
         due_at=data["due_at"],
         due_has_time=bool(data["due_has_time"]),
+        due_reminded_at=data["due_reminded_at"],
     )
 
 
@@ -165,6 +178,12 @@ class PostgresWorkItemRepository(SessionOwner):
                             depends_on_id = :depends_on_id,
                             due_at = :due_at,
                             due_has_time = :due_has_time,
+                            due_reminded_at = CASE
+                                WHEN due_at IS DISTINCT FROM :due_at
+                                  OR due_has_time IS DISTINCT FROM :due_has_time
+                                THEN NULL
+                                ELSE due_reminded_at
+                            END,
                             closed_at = :closed_at,
                             updated_at = now()
                         WHERE id = :id
@@ -203,6 +222,69 @@ class PostgresWorkItemRepository(SessionOwner):
                 )
             ).all()
             return [_item(row) for row in rows]
+
+    async def list_pending_reminders(self) -> list[WorkItem]:
+        async with self.session_scope() as session:
+            rows = (
+                await session.execute(
+                    text(
+                        """
+                        SELECT * FROM work_items
+                        WHERE due_at IS NOT NULL
+                          AND due_reminded_at IS NULL
+                          AND status IN ('open', 'doing', 'blocked')
+                        ORDER BY due_at, id
+                        """
+                    )
+                )
+            ).all()
+            return [_item(row) for row in rows]
+
+    async def claim_due_reminder(
+        self,
+        item_id: int,
+        *,
+        due_at: datetime | None,
+        due_has_time: bool,
+    ) -> WorkItem | None:
+        if due_at is None:
+            return None
+        async with self.session_scope() as session:
+            row = (
+                await session.execute(
+                    text(
+                        """
+                        UPDATE work_items
+                        SET due_reminded_at = now(), updated_at = now()
+                        WHERE id = :id
+                          AND due_reminded_at IS NULL
+                          AND due_at = :due_at
+                          AND due_has_time = :due_has_time
+                          AND status IN ('open', 'doing', 'blocked')
+                        RETURNING *
+                        """
+                    ),
+                    {
+                        "id": item_id,
+                        "due_at": due_at,
+                        "due_has_time": due_has_time,
+                    },
+                )
+            ).first()
+            return _item(row) if row else None
+
+    async def release_due_reminder(self, item_id: int) -> None:
+        async with self.session_scope() as session:
+            await session.execute(
+                text(
+                    """
+                    UPDATE work_items
+                    SET due_reminded_at = NULL, updated_at = now()
+                    WHERE id = :id
+                    """
+                ),
+                {"id": item_id},
+            )
 
     async def delete_private_for_user(self, user_id: int) -> int:
         async with self.session_scope() as session:
