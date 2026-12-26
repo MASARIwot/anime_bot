@@ -116,7 +116,11 @@ _ONLINE_TITLE_NAMES = frozenset(
         "sword art online",
         "gun gale online",
         "sword art online alternative gun gale online",
+        "phantasy star online",
     }
+)
+_ONLINE_WATCH_QUALIFIERS = frozenset(
+    {"free", "hd", "sub", "dub", "eng", "english", "raw", "now"}
 )
 _DEDICATED_FIND_INTENTS = frozenset(
     {"watch_create", "poll_create", "steam_news", "stock", "anime_airing"}
@@ -194,16 +198,22 @@ def _leftover_is_online_title(leftover: str) -> bool:
 def _english_online_is_watch_request(_raw: str, leftover: str) -> bool:
     """True when English online is a where-to-watch cue, not part of the title.
 
-    Sword Art Online stays a title, including sequels such as Alicization.
-    A trailing online after another title, a bare «find anime online»,
-    «Frieren online free», and «Sword Art Online online» are watch asks.
+    Sword Art Online and Phantasy Star Online 2 stay titles. A trailing
+    online after another title, a bare «find anime online», «Frieren online
+    free», and «Sword Art Online online» are watch asks.
     """
     parts = leftover.split()
     if not parts:
         return False
     if _leftover_is_online_title(leftover):
         return False
-    return any(part.casefold() == "online" for part in parts)
+    online_at = [i for i, part in enumerate(parts) if part.casefold() == "online"]
+    if not online_at:
+        return False
+    after = [part.casefold() for part in parts[online_at[-1] + 1 :]]
+    if after and not all(part in _ONLINE_WATCH_QUALIFIERS for part in after):
+        return False
+    return True
 
 
 def looks_like_anime_title_find(text: str) -> bool:

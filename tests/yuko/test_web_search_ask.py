@@ -52,6 +52,8 @@ def test_search_ask_helpers_ukrainian_follow_up() -> None:
     assert looks_like_anime_title_find("знайди аніме Фрірен сьогодні")
     assert looks_like_anime_title_find("find anime Today's Menu")
     assert looks_like_anime_title_find("find anime Sword Art Online Alicization")
+    assert looks_like_anime_title_find("знайди аніме Phantasy Star Online 2")
+    assert looks_like_anime_title_find("find anime Phantasy Star Online")
     assert looks_like_anime_title_find("find today Frieren anime")
     assert looks_like_anime_title_find("знайди сьогодні аніме Фрірен")
     assert extract_anime_title_find_query("Юко знайди Фрірен Аніме") == "Фрірен"
@@ -537,6 +539,8 @@ async def test_broader_anime_find_asks_stay_on_web_search(sessions, text: str) -
         ("find Frieren anime today", "Frieren"),
         ("find anime Today's Menu", "Today s Menu"),
         ("find anime Sword Art Online Alicization", "Sword Art Online Alicization"),
+        ("знайди аніме Phantasy Star Online 2", "Phantasy Star Online 2"),
+        ("find anime Phantasy Star Online", "Phantasy Star Online"),
         ("find today Frieren anime", "Frieren"),
     ],
 )
