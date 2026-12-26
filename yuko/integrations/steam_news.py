@@ -409,7 +409,8 @@ def _is_request_word(word: str) -> bool:
     if lower in _TITLE_FOLLOW_UP:
         return True
     return (
-        _BREVITY_NOISE.fullmatch(word) is not None
+        _STEAM_CUE.fullmatch(word) is not None
+        or _BREVITY_NOISE.fullmatch(word) is not None
         or _BOT_NOISE.fullmatch(word) is not None
     )
 
