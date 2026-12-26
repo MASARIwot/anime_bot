@@ -272,7 +272,7 @@ async def build_runtime(
         users=users,
         ops=ops_service,
     )
-    work_service = WorkService(work_items, users, chats)
+    work_service = WorkService(work_items, users, chats, pending=pending)
     work_reminder_service = WorkReminderService(work_items, users, chats)
     reports = ReportService(
         moderation=moderation,
@@ -361,6 +361,7 @@ async def build_runtime(
         tarot_spread=tarot_spread,
         tarot_analysis=tarot_analysis,
         turns=turns,
+        work=work_service,
     )
     summary_service = SummaryService(
         messages_repo,
