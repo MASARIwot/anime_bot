@@ -203,7 +203,7 @@ Wired in the composition root: `MetricsRecorder`, `MetricsRetentionService`, `St
 | `services/docs_pages.py` | Split converted nodes so each Telegraph page stays under 64 KiB; previous/next links |
 | `services/docs_publish.py` | Disk read + diagram URLs + edit-or-create for `DOC_CATALOG` (`architecture`: `en`; `capabilities`: `uk` default, `en`). Unknown language falls back to the doc's first variant. Splits onto linked pages when one page would exceed 64 KiB |
 
-Wired as `DocsPublishService` on the shared outbound session. Re-reads catalog files from disk on each `/docs` or `/capabilities`. The Docker image must include `docs/`; Compose bind-mounts only `./data`. Each catalog id and language keeps its own first Telegraph path. Continuation pages are created when needed and remembered in-process; `/docs` and `/capabilities` still reply with the first page URL.
+Wired as `DocsPublishService` on the shared outbound session. Re-reads catalog files from disk on each `/docs` or `/capabilities`. The Docker image must include `docs/`; Compose bind-mounts only `./data`. Each catalog id and language keeps its own first Telegraph path. Continuation pages are created when needed and remembered in-process; `/docs` and `/capabilities` still reply with the first page URL. One in-process lock serializes publishes so overlapping calls cannot mix continuation pages. A split republish writes continuation pages first and the stable first page last.
 
 ## Config surface (rewrite)
 

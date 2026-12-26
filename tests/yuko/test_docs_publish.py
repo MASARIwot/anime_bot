@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from pathlib import Path
 
@@ -97,6 +98,8 @@ class FakeTelegraph:
         self.created: list[dict] = []
         self.edited: list[dict] = []
         self.fail_edit = False
+        self.fail_edit_paths: set[str] = set()
+        self.fail_create = False
         self.token = "tok-test"
 
     async def create_account(self, *, short_name: str, author_name: str = "", author_url: str = ""):
@@ -117,6 +120,8 @@ class FakeTelegraph:
         author_name: str = "",
         author_url: str = "",
     ):
+        if self.fail_create:
+            raise TelegraphError("CREATE_FAILED")
         path = f"Doc-{len(self.created) + 1}"
         page = TelegraphPage(
             path=path,
@@ -144,7 +149,7 @@ class FakeTelegraph:
         author_name: str = "",
         author_url: str = "",
     ):
-        if self.fail_edit:
+        if self.fail_edit or path in self.fail_edit_paths:
             raise TelegraphError("PAGE_NOT_FOUND")
         self.edited.append(
             {
@@ -525,22 +530,21 @@ async def test_publish_splits_oversized_architecture_across_linked_pages(
     result = await docs.publish("architecture")
 
     assert result.url.startswith("https://telegra.ph/")
-    assert result.path == client.created[0]["path"]
+    assert result.path in {item["path"] for item in client.created}
     assert len(client.created) >= 2
     first_linked = next(
         item for item in reversed(client.edited) if item["path"] == result.path
     )
     assert telegraph_payload_size(first_linked["content"]) < TELEGRAPH_CONTENT_LIMIT
     assert "Next page" in str(first_linked["content"])
-    second = client.created[1]
+    continuation = next(item for item in client.created if item["path"] != result.path)
     second_linked = next(
-        item for item in reversed(client.edited) if item["path"] == second["path"]
+        item for item in reversed(client.edited) if item["path"] == continuation["path"]
     )
     assert telegraph_payload_size(second_linked["content"]) < TELEGRAPH_CONTENT_LIMIT
     assert "Previous page" in str(second_linked["content"])
-    assert "living map keeps this accurate sentence" in str(client.created[0]["content"]) + str(
-        client.created[1]["content"]
-    )
+    published = "".join(str(item["content"]) for item in client.created)
+    assert "living map keeps this accurate sentence" in published
 
     again = await docs.publish("architecture")
     assert again.mode == "edit"
@@ -574,3 +578,105 @@ async def test_publish_splits_oversized_ukrainian_capabilities(
     )
     assert "Наступна сторінка" in str(first_linked["content"])
     assert telegraph_payload_size(first_linked["content"]) < TELEGRAPH_CONTENT_LIMIT
+
+
+@pytest.mark.asyncio
+async def test_failed_split_republish_keeps_the_stable_first_page(
+    monkeypatch: pytest.MonkeyPatch, settings: ConfigLoader, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("TELEGRAPH_ACCESS_TOKEN", "configured-token")
+    monkeypatch.setenv("TELEGRAPH_DOCS_PATH", "Stable-Arch-Path")
+    configured = ConfigLoader.from_environment(_env_file=None)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    client = FakeTelegraph()
+    docs = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams()
+    )
+
+    first = await docs.publish("architecture")
+    assert first.path == "Stable-Arch-Path"
+    continuation = next(item["path"] for item in client.created)
+    stable_before = next(
+        item for item in reversed(client.edited) if item["path"] == "Stable-Arch-Path"
+    )
+    assert "Next page" in str(stable_before["content"])
+
+    client.fail_edit_paths.add(continuation)
+    client.fail_create = True
+    with pytest.raises(TelegraphError):
+        await docs.publish("architecture")
+
+    stable_after = next(
+        item for item in reversed(client.edited) if item["path"] == "Stable-Arch-Path"
+    )
+    assert stable_after["content"] == stable_before["content"]
+    assert "Next page" in str(stable_after["content"])
+
+
+@pytest.mark.asyncio
+async def test_replaced_continuation_page_relinks_navigation(
+    settings: ConfigLoader, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    client = FakeTelegraph()
+    docs = DocsPublishService(settings, client, repo_root=tmp_path, diagrams=_NoDiagrams())
+
+    first = await docs.publish("architecture")
+    continuation = next(item["path"] for item in client.created if item["path"] != first.path)
+    client.fail_edit_paths.add(continuation)
+
+    again = await docs.publish("architecture")
+    replacement = next(
+        item["path"]
+        for item in client.created
+        if item["path"] not in {first.path, continuation}
+    )
+    first_linked = next(
+        item for item in reversed(client.edited) if item["path"] == again.path
+    )
+    assert f"https://telegra.ph/{replacement}" in str(first_linked["content"])
+    assert f"https://telegra.ph/{continuation}" not in str(first_linked["content"])
+
+
+@pytest.mark.asyncio
+async def test_overlapping_publishes_share_one_continuation_page(
+    settings: ConfigLoader, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    client = FakeTelegraph()
+    docs = DocsPublishService(settings, client, repo_root=tmp_path, diagrams=_NoDiagrams())
+
+    first, second = await asyncio.gather(
+        docs.publish("architecture"),
+        docs.publish("architecture"),
+    )
+
+    assert first.path == second.path
+    continuation_paths = {
+        item["path"] for item in client.created if item["path"] != first.path
+    }
+    assert len(continuation_paths) == 1
