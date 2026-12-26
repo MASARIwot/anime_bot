@@ -13,7 +13,8 @@ from tests.yuko.fakes import FakeIntent, FakeReply
 from tests.yuko.helpers import build_turns, turn
 from yuko.agents.deps import AgentDeps
 from yuko.agents.reply import PydanticReplyAgent
-from yuko.domain.stock import parse_stock_payload, resolve_stock_ask
+from yuko.domain.stock import looks_like_stock, parse_stock_payload, resolve_stock_ask
+from yuko.services.stock import reply_may_fetch_stock
 from yuko.domain.turn import ReplyDraft
 from yuko.integrations.models import ModelClient
 from yuko.integrations.stock import StockApiClient
@@ -165,6 +166,23 @@ class FakeStockReader:
     async def digest(self):
         self.calls.append(("digest", None))
         return self.snapshots["digest"]
+
+
+def test_looks_like_stock_keeps_real_asks_and_skips_analiz_yuko() -> None:
+    assert looks_like_stock("яка ціна Netflix")
+    assert looks_like_stock("Юко, яка ціна Netflix")
+    assert looks_like_stock("скільки коштує акція Sony")
+    assert looks_like_stock("який зараз індекс")
+    assert looks_like_stock("дайджест акцій")
+    assert looks_like_stock("stock digest")
+    assert looks_like_stock("MVS-Index")
+    assert looks_like_stock("NFLX")
+    assert not looks_like_stock("Аналіз юко")
+    assert not looks_like_stock("Аналіз Юко")
+    assert not looks_like_stock("Юко, хто така Юйкун")
+    assert not looks_like_stock("скільки коштує Elden Ring в Steam?")
+    assert reply_may_fetch_stock("дайджест акцій")
+    assert not reply_may_fetch_stock("Аналіз юко")
 
 
 def test_resolve_stock_ask_prices_index_digest() -> None:

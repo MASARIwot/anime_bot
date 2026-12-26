@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -31,6 +32,40 @@ _PRICE_WORDS = frozenset(
         "tickers",
     }
 )
+_INDEX_ASK_MARKERS = (
+    "mvs-index",
+    "mvs index",
+    "індекс",
+    "індексу",
+)
+_DIGEST_ASK_MARKERS = (
+    "дайджест",
+    "дайджесту",
+    "digest",
+)
+_STOCK_ASK_MARKERS = (
+    "акці",
+    "stock",
+    "stocks",
+    "ticker",
+    "tickers",
+    "тікер",
+)
+_PRICE_ASK_MARKERS = (
+    "ціна",
+    "ціни",
+    "ціну",
+    "price",
+    "prices",
+)
+_STEAM_ASK_MARKERS = ("steam", "стім", "стим")
+_INDEX_WORD = re.compile(r"\bindex\b")
+_TICKER_TOKEN = re.compile(r"\b(?:[A-Z]{2,5}(?:\.[A-Z])?|\d{4}\.T)\b")
+_ASK_NOISE = re.compile(
+    r"\b(?:юко|yuko|youko|яка|який|які|скільки|what(?:'s| is)?|the|of|for|"
+    r"ціна|ціни|ціну|price|prices|please|будь ласка|зараз|now)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +92,40 @@ class StockSnapshot:
     text: BilingualText = BilingualText(uk="", en="")
     disclaimer: str = DEMO_DISCLAIMER_EN
     symbol: str | None = None
+
+
+def looks_like_stock(text: str) -> bool:
+    """True for prices, a ticker, the MVS-Index, or the daily digest.
+
+    Ordinary chat, including a line about Yuko herself, stays conversation.
+    """
+    raw = text or ""
+    lower = " ".join(raw.lower().split())
+    if not lower:
+        return False
+    if any(marker in lower for marker in _INDEX_ASK_MARKERS) or _INDEX_WORD.search(lower):
+        return True
+    if any(marker in lower for marker in _DIGEST_ASK_MARKERS):
+        return True
+    if any(marker in lower for marker in _STOCK_ASK_MARKERS):
+        return True
+    if _TICKER_TOKEN.search(raw):
+        return True
+    if not any(marker in lower for marker in _PRICE_ASK_MARKERS):
+        return False
+    if any(marker in lower for marker in _STEAM_ASK_MARKERS):
+        return False
+    leftover = _price_ask_leftover(raw)
+    return leftover is not None
+
+
+def _price_ask_leftover(text: str) -> str | None:
+    cleaned = _ASK_NOISE.sub(" ", text or "")
+    cleaned = re.sub(r"[?!.,:;\"'`]+", " ", cleaned)
+    cleaned = " ".join(cleaned.split()).strip()
+    if len(cleaned) < 2:
+        return None
+    return cleaned
 
 
 def resolve_stock_ask(

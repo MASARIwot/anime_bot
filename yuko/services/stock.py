@@ -9,6 +9,7 @@ from yuko.domain.stock import (
     DEMO_DISCLAIMER_UK,
     StockKind,
     StockSnapshot,
+    looks_like_stock,
     resolve_stock_ask,
 )
 from yuko.integrations.stock import StockReader
@@ -65,6 +66,14 @@ class StockTool:
     ) -> str:
         snapshot = await self.call(kind=kind, symbol=symbol, query=query)
         return format_stock_context(snapshot, language=language)
+
+
+def reply_may_fetch_stock(text: str) -> bool:
+    """The reply model may fetch MVS-Index only for a prices, ticker, index, or digest ask.
+
+    Ordinary chat, including a line about Yuko herself, stays conversation.
+    """
+    return looks_like_stock(text)
 
 
 def format_stock_context(snapshot: StockSnapshot, *, language: str) -> str:
