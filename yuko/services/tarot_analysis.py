@@ -24,7 +24,7 @@ from yuko.i18n import catalog
 from yuko.repositories.messages import MessageRepository
 from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.services.tarot import TarotSpreadService
-from yuko.services.tarot_guard import TarotCardMentions
+from yuko.services.tarot_guard import TarotCardMentions, contradicts_caption_verdict
 
 logger = logging.getLogger(__name__)
 
@@ -119,9 +119,12 @@ class TarotAnalysisGuard:
         return trimmed if self.accepts(trimmed, reading) else None
 
     def accepts(self, text: str, reading: TarotAnalysisInput) -> bool:
-        """Every dealt card named, no other card, no invented odds, and short enough to send."""
+        """Every dealt card named, no other card, no invented odds, the caption
+        yes/no kept, and short enough to send."""
         body = (text or "").strip()
         if not body or len(body) > ANALYSIS_MAX_CHARS or gives_percentages(body):
+            return False
+        if contradicts_caption_verdict(body, reading.answer):
             return False
         keys = self._keys(reading)
         if self._mentions.missing(body, keys, language=reading.language):

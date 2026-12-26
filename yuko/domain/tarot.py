@@ -8,6 +8,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
+from enum import StrEnum
 
 from yuko.domain.forecast import asks_for_odds
 
@@ -189,6 +190,14 @@ class TarotSpreadAsk:
         return " ".join(re.findall(r"\w+", self.raw_text.casefold()))
 
 
+class YesNoPolarity(StrEnum):
+    """What a yes/no question is asking the cards to support."""
+
+    FAVORABLE = "favorable"
+    UNFAVORABLE = "unfavorable"
+    NEUTRAL = "neutral"
+
+
 @dataclass(frozen=True, slots=True)
 class TarotQuestion:
     """What the asker wants answered, quoted back next to the reading."""
@@ -199,6 +208,11 @@ class TarotQuestion:
     @property
     def collective(self) -> bool:
         return is_collective_question(self.text)
+
+    @property
+    def polarity(self) -> YesNoPolarity:
+        """Whether a yes/no ask names a good outcome, a bad one, or neither."""
+        return yes_no_polarity(self.text)
 
 
 # «в Україні», «у Львові», "in Ukraine": a capitalized place after a preposition.
@@ -222,6 +236,181 @@ _PERSONAL = re.compile(
     r")(?![\w'’ʼ])",
     re.IGNORECASE,
 )
+
+
+# A yes/no ask about a bad result: failure, a loss, a flop.
+# Lose-forms only: «програє», «програш», «програла», «програвати».
+# Not «програма», «програміст», or «програмування».
+_UNFAVORABLE_OUTCOME = re.compile(
+    r"(?<![\w'’ʼ])(?:"
+    r"провал\w*|невдач\w*|невдал\w*|зірв\w*|"
+    r"програ(?:ти|ю|єш|є|ємо|єте|ють|в|ла|ло|ли)|"
+    r"програва(?:ти|ю|єш|є|ємо|єте|ють|в|ла|ло|ли)|"
+    r"програватим(?:у|еш|е|емо|ете|уть)|"
+    r"програш\w*|програн\w*|"
+    r"fail(?:s|ed|ure|ing)?|unsuccessful|loss(?:es)?|"
+    r"flop(?:s|ped)?|lose|loses|losing|lost"
+    r")(?![\w'’ʼ])",
+    re.IGNORECASE,
+)
+# A yes/no ask about a good result: success, passing, working out.
+_FAVORABLE_OUTCOME = re.compile(
+    r"(?<![\w'’ʼ])(?:"
+    r"успіх\w*|успішн\w*|вдаст\w*|вдал\w*|зда(?:м|си|сть|мо|сте|дуть)|"
+    r"вийд\w*|вигра\w*|пройд\w*|"
+    r"succeed(?:s|ed|ing)?|success(?:ful)?|pass(?:es|ed|ing)?|win(?:s|ning)?"
+    r")(?![\w'’ʼ])",
+    re.IGNORECASE,
+)
+# A cue flips the outcome across ordinary subjects and auxiliaries:
+# «не він провалиться», «не буде в нього провалу», "won't he fail".
+# A cue in an earlier clause, or behind a content word, does not.
+_CLAUSE_BREAK = re.compile(r"[,;:.!?…]|\b(?:і|й|та|and|or)\b", re.IGNORECASE)
+_NEGATION_WORD = re.compile(
+    r"^(?:не|not|no|cannot|уникн\w*|уника\w*|avoid(?:s|ed|ing)?)$",
+    re.IGNORECASE,
+)
+# «без провалу» / "without her failing" negate the outcome. A circumstance such as
+# «без нього провалиться» or «без нього може провалитися» does not.
+_ABSENCE_CUE = re.compile(r"^(?:без|without)$", re.IGNORECASE)
+_FINITE_AUX = re.compile(
+    r"^(?:"
+    r"буде|будеш|будемо|будете|будуть|буду|"
+    r"матиме|матиму|матимеш|матимемо|матимете|матимуть|"
+    r"був|була|було|були|може|можуть|"
+    r"will|would|do|does|did|is|are|am|was|were|"
+    r"can|could|should|have|has|had"
+    r")$",
+    re.IGNORECASE,
+)
+_ABSENCE_PRONOUN = re.compile(
+    r"^(?:"
+    r"він|вона|воно|вони|я|ти|ми|ви|мене|мені|тебе|тобі|"
+    r"нього|неї|них|нас|вас|нам|вам|його|її|їх|"
+    r"he|she|it|they|we|you|i|him|her|them|me|us|"
+    r"his|hers|their|our|your|my"
+    r")$",
+    re.IGNORECASE,
+)
+_ABSENCE_SUBJECT = re.compile(
+    r"^(?:він|вона|воно|вони|я|ти|ми|ви|he|she|it|they|we|you|i)$",
+    re.IGNORECASE,
+)
+# Nouns, adjectives, and gerunds after a pronoun are complements:
+# «без її успіху», «без її провального», "without her win".
+# Any other matched outcome is a verb circumstance: «без нього виграватиме».
+_OUTCOME_COMPLEMENT = re.compile(
+    r"^(?:"
+    r".+ing|"
+    r"провал(?:у|ом|і|а|ів|ам|ами|ах)?|провальн\w*|"
+    r"невдач\w*|невдал\w*|програш\w*|програн\w*|"
+    r"успіх\w*|успішн\w*|виграш\w*|вдал\w*|"
+    r"failure|loss(?:es)?|success(?:ful)?|unsuccessful|"
+    r"win|wins|flop|flops|pass|passes"
+    r")$",
+    re.IGNORECASE,
+)
+_VDAL_VERB = re.compile(
+    r"^вдал(?:ося|ось|ась|ася|ися|ись|и)$",
+    re.IGNORECASE,
+)
+_AMBIGUOUS_OUTCOME = re.compile(
+    r"^(?:win|wins|flop|flops|pass|passes)$",
+    re.IGNORECASE,
+)
+
+
+def _is_outcome_complement(outcome: str) -> bool:
+    if _VDAL_VERB.fullmatch(outcome):
+        return False
+    return _OUTCOME_COMPLEMENT.fullmatch(outcome) is not None
+
+
+_NEGATION_FILLER = re.compile(
+    r"^(?:"
+    r"він|вона|воно|вони|я|ти|ми|ви|мене|мені|мною|тебе|тобі|"
+    r"нього|неї|них|нас|вас|нам|вам|"
+    r"його|її|їх|мій|моя|моє|мої|твій|наш|ваш|"
+    r"в|у|на|до|з|із|зі|для|про|"
+    r"буде|будеш|будемо|будете|будуть|буду|"
+    r"матиме|матиму|матимеш|матимемо|матимете|матимуть|"
+    r"може|можуть|"
+    r"he|she|it|they|we|you|i|him|her|them|me|us|"
+    r"his|hers|their|our|your|my|"
+    r"a|an|the|any|be|been|being|will|would|do|does|did|"
+    r"have|has|had|is|are|am|can|could|should|there"
+    r")$",
+    re.IGNORECASE,
+)
+_NEGATION_FILLER_LIMIT = 6
+
+
+def _is_negation_cue(word: str) -> bool:
+    folded = word.casefold()
+    return bool(
+        _NEGATION_WORD.fullmatch(folded) or folded.endswith(("n't", "n’t", "nʼt"))
+    )
+
+
+def _negated_nearby(prefix: str, outcome: str) -> bool:
+    clause = _CLAUSE_BREAK.split(prefix)[-1]
+    words = re.findall(r"[\w'’ʼ]+", clause)
+    skipped = 0
+    skipped_finite = False
+    skipped_pronoun = False
+    skipped_subject = False
+    for word in reversed(words):
+        if _ABSENCE_CUE.fullmatch(word):
+            if skipped_finite:
+                return False
+            if skipped_pronoun:
+                if not _is_outcome_complement(outcome):
+                    return False
+                if skipped_subject and _AMBIGUOUS_OUTCOME.fullmatch(outcome):
+                    return False
+            return True
+        if _is_negation_cue(word):
+            return True
+        if skipped >= _NEGATION_FILLER_LIMIT or _NEGATION_FILLER.fullmatch(word) is None:
+            return False
+        if _FINITE_AUX.fullmatch(word):
+            skipped_finite = True
+        if _ABSENCE_PRONOUN.fullmatch(word):
+            skipped_pronoun = True
+        if _ABSENCE_SUBJECT.fullmatch(word):
+            skipped_subject = True
+        skipped += 1
+    return False
+
+
+def _outcome_hit(pattern: re.Pattern[str], text: str) -> bool | None:
+    """True when the stem is present, False when a nearby cue negates it."""
+    match = pattern.search(text)
+    if match is None:
+        return None
+    return not _negated_nearby(text[: match.start()], match.group(0))
+
+
+def yes_no_polarity(text: str) -> YesNoPolarity:
+    """Read whether a yes/no question asks about a good result or a bad one.
+
+    «чи він провалиться чи ні» is unfavorable; «чи він матиме успіх» and
+    «чи здам я іспит» are favorable. «чи не провалиться» and «чи не буде провалу»
+    flip to favorable. «чи запуститься програма» stays neutral.
+    A question with both or neither stays neutral.
+    """
+    cleaned = text or ""
+    unfavorable = _outcome_hit(_UNFAVORABLE_OUTCOME, cleaned)
+    favorable = _outcome_hit(_FAVORABLE_OUTCOME, cleaned)
+    if unfavorable is True and favorable is not True:
+        return YesNoPolarity.UNFAVORABLE
+    if favorable is True and unfavorable is not True:
+        return YesNoPolarity.FAVORABLE
+    if unfavorable is False and favorable is not True:
+        return YesNoPolarity.FAVORABLE
+    if favorable is False and unfavorable is not True:
+        return YesNoPolarity.UNFAVORABLE
+    return YesNoPolarity.NEUTRAL
 
 
 def is_collective_question(text: str) -> bool:

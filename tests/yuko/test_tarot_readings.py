@@ -168,17 +168,19 @@ def test_plain_deal_has_no_answer_line(text: str) -> None:
 def test_yes_no_answer_follows_the_cards() -> None:
     service = TarotSpreadService()
     question = TarotQuestion(text="чи здам я іспит", yes_no=True)
-    upright = tuple(DealtCard(key=key, reversed=False) for key in ("19", "17", "21"))
-    flipped = tuple(DealtCard(key=key, reversed=True) for key in ("19", "17", "21"))
+    hopeful = tuple(DealtCard(key=key, reversed=False) for key in ("19", "17", "21"))
+    dimmed = tuple(DealtCard(key=key, reversed=True) for key in ("19", "17", "21"))
     mixed = (
         DealtCard(key="19", reversed=True),
         DealtCard(key="17", reversed=True),
         DealtCard(key="21", reversed=False),
     )
-    assert ": так. " in service.answer_for(upright, question, language="uk")
-    assert ": радше ні. " in service.answer_for(flipped, question, language="uk")
+    fog = tuple(DealtCard(key=key, reversed=False) for key in ("18", "swords-08", "swords-09"))
+    assert ": так. " in service.answer_for(hopeful, question, language="uk")
+    assert ": можливо, але не одразу. " in service.answer_for(dimmed, question, language="uk")
     assert ": можливо, але не одразу. " in service.answer_for(mixed, question, language="uk")
-    assert ": yes. " in service.answer_for(upright, question, language="en")
+    assert ": радше ні. " in service.answer_for(fog, question, language="uk")
+    assert ": yes. " in service.answer_for(hopeful, question, language="en")
 
 
 def test_reply_spread_answers_the_replied_question() -> None:

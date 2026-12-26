@@ -10,8 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from yuko.domain.tarot import DealtSpread
-from yuko.services.tarot_guard import TarotCardMentions
-from yuko.services.tarot_reader import TarotReader
+from yuko.services.tarot_guard import TarotCardMentions, contradicts_caption_verdict
+from yuko.services.tarot_reader import TarotReader, plain_text
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,10 +20,11 @@ class SpreadCoverage:
 
     missing: tuple[str, ...] = ()
     other_cards: bool = False
+    contradicts_verdict: bool = False
 
     @property
     def complete(self) -> bool:
-        return not self.missing and not self.other_cards
+        return not self.missing and not self.other_cards and not self.contradicts_verdict
 
 
 class TarotFollowUpCover:
@@ -35,9 +36,15 @@ class TarotFollowUpCover:
         keys = spread.keys
         missing = set(self._mentions.missing(text, keys))
         labels = self._reader.labels(spread)
+        answer = ""
+        if spread.question is not None:
+            answer = plain_text(
+                self._reader.answer(spread.cards, spread.question, language=spread.language)
+            )
         return SpreadCoverage(
             missing=tuple(label for key, label in zip(keys, labels) if key in missing),
             other_cards=self._mentions.names_other_card(text, keys),
+            contradicts_verdict=contradicts_caption_verdict(text, answer),
         )
 
     def instruction(self, spread: DealtSpread) -> str:
@@ -45,7 +52,9 @@ class TarotFollowUpCover:
         return (
             "[This reply is about the dealt spread above, so it may run longer than a usual group reply. "
             f"Read every card by its exact title, with its position and side: {self._cards(spread)}. "
-            f"Then answer {self._question(spread)}. Name no other tarot card.]"
+            f"Then answer {self._question(spread)}. Name no other tarot card. "
+            "If the spread already gave a yes/no verdict, keep that verdict; "
+            "do not say the cards give no reliable yes or no.]"
         )
 
     def retry_note(self, spread: DealtSpread, coverage: SpreadCoverage) -> str:
@@ -55,10 +64,13 @@ class TarotFollowUpCover:
             problems.append(f"it left out {'; '.join(coverage.missing)}")
         if coverage.other_cards:
             problems.append("it named a card that was not dealt")
+        if coverage.contradicts_verdict:
+            problems.append("it contradicted the spread's yes/no answer")
         return (
             f"[A draft of this reply was rejected: {' and '.join(problems)}. "
             f"Write it again. Name every dealt card by its exact title, with its position and side: "
-            f"{self._cards(spread)}. Then answer {self._question(spread)}. Name no other tarot card.]"
+            f"{self._cards(spread)}. Then answer {self._question(spread)}. Name no other tarot card. "
+            "If the spread already gave a yes/no verdict, keep that verdict.]"
         )
 
     def recap(self, spread: DealtSpread) -> str:

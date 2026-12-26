@@ -86,3 +86,76 @@ class TarotCardMentions:
 
 def _normalized(text: str) -> str:
     return (text or "").translate(_APOSTROPHES).strip()
+
+
+_CAPTION_VERDICT = re.compile(
+    r"(?:Відповідь|Answer)\s+(?:на|to)\s+[«“\"](.+?)[»”\"]\s*:\s*"
+    r"(так|радше ні|можливо, але не одразу|yes|rather no|maybe, but not right away)\b",
+    re.IGNORECASE | re.DOTALL,
+)
+_REFUSES_YES_NO = re.compile(
+    r"(?:"
+    r"не дають надійної відповіді\s*[«\"']?так[»\"']?\s*чи\s*[«\"']?ні|"
+    r"немає надійної відповіді\s*[«\"']?так[»\"']?\s*чи\s*[«\"']?ні|"
+    r"не дають відповіді\s*[«\"']?так[»\"']?\s*чи\s*[«\"']?ні|"
+    r"не можна сказати ні так ні ні|"
+    r"no reliable\s+[«\"'“”]?yes[»\"'“”]?(?:\s*/\s*|\s+or\s+)[«\"'“”]?no[»\"'“”]?|"
+    r"(?:cannot|can['’ʼ]?t|can not)\s+(?:give|offer)\s+a\s+reliable\s+"
+    r"[«\"'“”]?yes[»\"'“”]?(?:\s*/\s*|\s+or\s+)[«\"'“”]?no[»\"'“”]?|"
+    r"neither\s+[«\"'“”]?yes[»\"'“”]?\s+nor\s+[«\"'“”]?no[»\"'“”]?"
+    r")",
+    re.IGNORECASE,
+)
+_HARD_NO = re.compile(r"(?<![\w])(?:радше ні|rather no)(?![\w])", re.IGNORECASE)
+_MAYBE_VERDICT = re.compile(
+    r"можливо, але не одразу|maybe, but not right away",
+    re.IGNORECASE,
+)
+_YES_VERDICT = re.compile(
+    r"(?:"
+    r"(?:відповідь|answer)\s*[:\-—]?\s*(?:так|yes)\b|"
+    r"(?:^|[.!?]\s+)(?:так|yes)\s*[.!:]"
+    r")",
+    re.IGNORECASE,
+)
+_NEGATED_YES = re.compile(
+    r"(?<![\w])(?:не|not)\s+(?:так|yes)\b",
+    re.IGNORECASE,
+)
+
+
+def caption_yes_no_verdict(answer: str) -> str | None:
+    """The yes/no lean printed on the spread caption, if the answer line has one."""
+    match = _CAPTION_VERDICT.search(answer or "")
+    return None if match is None else match.group(2).casefold()
+
+
+def _states_yes_verdict(text: str) -> bool:
+    """A hard yes lean, not discourse «Так,» and not «відповідь не так»."""
+    if _NEGATED_YES.search(text):
+        stripped = _NEGATED_YES.sub(" ", text)
+        return _YES_VERDICT.search(stripped) is not None
+    return _YES_VERDICT.search(text) is not None
+
+
+def contradicts_caption_verdict(text: str, caption_answer: str) -> bool:
+    """True when a later reading refuses or reverses the caption's yes/no."""
+    body = _normalized(text)
+    caption = _normalized(caption_answer)
+    verdict = caption_yes_no_verdict(caption)
+    if verdict is None:
+        return False
+    if _REFUSES_YES_NO.search(body):
+        return True
+    hard_no = _HARD_NO.search(body) is not None
+    hard_yes = _states_yes_verdict(body)
+    keeps_maybe = _MAYBE_VERDICT.search(body) is not None
+    if verdict in {"так", "yes"}:
+        return hard_no
+    if verdict in {"радше ні", "rather no"}:
+        return hard_yes
+    if verdict in {"можливо, але не одразу", "maybe, but not right away"}:
+        if keeps_maybe and not hard_no:
+            return False
+        return hard_no or hard_yes
+    return False

@@ -152,8 +152,8 @@ def test_live_knight_upright_is_a_hold_step() -> None:
 def test_yes_no_keeps_its_verdict() -> None:
     service = TarotSpreadService()
     question = TarotQuestion(text="чи здам я іспит", yes_no=True)
-    upright = tuple(DealtCard(key=key, reversed=False) for key in ("19", "17", "21"))
-    assert ": так. " in service.answer_for(upright, question, language="uk")
+    hopeful = tuple(DealtCard(key=key, reversed=False) for key in ("19", "17", "21"))
+    assert ": так. " in service.answer_for(hopeful, question, language="uk")
 
 
 # --- A. «Разом» reads sides, not only motifs -----------------------------------------
