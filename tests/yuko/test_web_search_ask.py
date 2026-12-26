@@ -4,12 +4,23 @@ from __future__ import annotations
 
 import pytest
 
-from tests.yuko.fakes import FakeAnime, FakeIntent, FakeReply, FakeSteam, FakeWeb
+from tests.yuko.fakes import (
+    FakeAnime,
+    FakeIntent,
+    FakePollClient,
+    FakePollDrafter,
+    FakeReply,
+    FakeSteam,
+    FakeWeb,
+)
 from tests.yuko.helpers import build_turns, turn
 from yuko.domain.turn import ReplyDraft
 from yuko.repositories.messages import PostgresMessageRepository
+from yuko.repositories.moderation import PostgresModerationRepository
+from yuko.repositories.pending_actions import PostgresPendingActionRepository
 from yuko.repositories.users import PostgresUserRepository
 from yuko.services.gate import decide
+from yuko.services.polls import PollService
 from yuko.services.web_ask import (
     contentful_search_query,
     extract_anime_title_find_query,
@@ -36,6 +47,11 @@ def test_search_ask_helpers_ukrainian_follow_up() -> None:
     assert not looks_like_anime_title_find("пошукай Фрірен Аніме")
     assert not looks_like_anime_title_find("знайди аніме")
     assert not looks_like_anime_title_find("розкажи про Фрірен")
+    assert not looks_like_anime_title_find("Юко, знайди новини про аніме Фрірен")
+    assert not looks_like_anime_title_find("знайди де подивитися аніме Фрірен онлайн")
+    assert not looks_like_anime_title_find("знайди аніме схожі на Фрірен")
+    assert not looks_like_anime_title_find("знайди інформацію про аніме Фрірен")
+    assert not looks_like_anime_title_find("знайди аніме на вечір")
     assert contentful_search_query("Погугли") == ""
     assert contentful_search_query("Юко, погугли пружини під пірамідами") == "пружини під пірамідами"
     assert looks_like_current_info_ask("останні відкриття про піраміди")
@@ -345,3 +361,83 @@ async def test_steam_find_ask_still_uses_steam_lookup(sessions) -> None:
     assert anime.search_calls == []
     assert web.context_calls == []
     assert "Живі дані Steam" in reply.last_user_text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Юко, знайди новини про аніме Фрірен",
+        "Юко, знайди де подивитися аніме Фрірен онлайн",
+        "Юко, знайди аніме схожі на Фрірен",
+    ],
+)
+async def test_broader_anime_find_asks_stay_on_web_search(sessions, text: str) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    anime = FakeAnime()
+    web = FakeWeb()
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="web_search", query="Frieren"),
+        reply=FakeReply(ReplyDraft(text="Шукаю джерела.", language="uk")),
+        anime=anime,
+        web=web,
+    )
+    result = await turns.handle(turn(chat_type="private", chat_id=7, text=text))
+    assert result.kind == "reply"
+    assert web.context_calls
+    assert anime.search_calls == []
+    assert "Live web results" in reply.last_user_text
+    assert "Live anime data" not in reply.last_user_text
+
+
+@pytest.mark.asyncio
+async def test_watch_intent_is_not_overridden_by_anime_title_find(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    anime = FakeAnime()
+    web = FakeWeb()
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="watch_create", query="Frieren"),
+        reply=FakeReply(ReplyDraft(text="Картка не потрібна.", language="uk")),
+        anime=anime,
+        web=web,
+    )
+    result = await turns.handle(
+        turn(chat_type="private", chat_id=7, text="Юко, знайди аніме Фрірен")
+    )
+    assert result.kind == "reply"
+    assert reply.calls == 0
+    assert anime.search_calls == []
+    assert web.context_calls == []
+    assert "present" not in result.steps
+
+
+@pytest.mark.asyncio
+async def test_poll_ask_is_not_overridden_by_anime_title_find(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    pending = PostgresPendingActionRepository(sessions)
+    messages = PostgresMessageRepository(sessions)
+    moderation = PostgresModerationRepository(sessions)
+    await moderation.seed_defaults_if_empty()
+    polls = PollService(pending, messages, FakePollDrafter(), client=FakePollClient())
+    anime = FakeAnime()
+    web = FakeWeb()
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="poll_create", query="Frieren"),
+        reply=FakeReply(ReplyDraft(text="Ось картка.", language="uk")),
+        anime=anime,
+        web=web,
+    )
+    turns._polls = polls
+    result = await turns.handle(
+        turn(chat_type="private", chat_id=7, text="Юко, знайди аніме Фрірен")
+    )
+    assert result.kind == "poll"
+    assert anime.search_calls == []
+    assert web.context_calls == []
+    assert reply.calls == 0

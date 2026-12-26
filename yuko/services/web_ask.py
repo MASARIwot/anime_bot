@@ -45,6 +45,26 @@ _ANIME_FIND_NOISE = re.compile(
     re.IGNORECASE,
 )
 _FIND_PUNCT_RE = re.compile(r"[^\w\s]+", re.UNICODE)
+# Leftover words that mean the ask is broader than one title card.
+_BROADER_FIND_RE = re.compile(
+    r"(?:"
+    r"\bновин\w*|\bnews\b|"
+    r"\bінформац\w*|\binformation\b|\binfo\b|"
+    r"\bде\b|\bwhere\b|"
+    r"\bподивит\w*|\bдивит\w*|\bwatch\b|"
+    r"\bонлайн\b|\bonline\b|\bстрім\w*|\bstream\w*|"
+    r"\bсхож\w*|\bsimilar\b|\blike\b|"
+    r"\bрекоменд\w*|\brecommend\w*|\bпорадь\b|"
+    r"\bвечір\b|\btonight\b|"
+    r"\bопитуван\w*|\bpoll\b|\bголос\w*|"
+    r"\bстеж\w*|\bслідк\w*|\bfollow\b|"
+    r"\bпро\b|\babout\b|\bна\b"
+    r")",
+    re.IGNORECASE,
+)
+_DEDICATED_FIND_INTENTS = frozenset(
+    {"watch_create", "poll_create", "steam_news", "stock", "anime_airing"}
+)
 
 # Current-events phrasing that should hit live search even without «погугли».
 _CURRENT_INFO_RE = re.compile(
@@ -90,14 +110,24 @@ def looks_like_anime_title_find(text: str) -> bool:
 
     «погугли Фрірен Аніме» stays web search. «знайди інформацію про каву»
     has no anime word, so it is not a title find. «знайди аніме» with no
-    leftover title is not enough. English “find Frieren anime” counts too.
+    leftover title is not enough. News, where to watch, similar titles, and
+    other leftover request words are not a title card. English “find Frieren
+    anime” counts too.
     """
     raw = text or ""
     if looks_like_explicit_web_search(raw):
         return False
     if not _FIND_VERB_RE.search(raw) or not _ANIME_WORD_RE.search(raw):
         return False
-    return len(extract_anime_title_find_query(raw)) >= 2
+    leftover = extract_anime_title_find_query(raw)
+    if len(leftover) < 2:
+        return False
+    return _BROADER_FIND_RE.search(leftover) is None
+
+
+def keeps_dedicated_find_intent(intent: str) -> bool:
+    """True when a find line already belongs to poll, watch, news, or stock."""
+    return intent in _DEDICATED_FIND_INTENTS
 
 
 def looks_like_current_info_ask(text: str) -> bool:

@@ -22,7 +22,7 @@ intent is one of:
 - steam_news: asking for Steam news, what is new in games, or news about a named Steam game; query is the game name, or empty for the general Steam news board
 - stock: asking for an anime or game stock price, a ticker close, the MVS-Index, or the daily stock digest; query is the ticker, "index", "digest", or empty for the mixed price list
 - entity_lookup: asking “tell me about X” / “розкажи про X” / “хто такий X” when it is unclear whether X is a game character, anime title, Steam game, or something else; query is the subject name
-- web_search: asking to search, find news, or get current info not about one anime title or game entity. A follow-up «Погугли» / “google it” is web_search; query is the recent topic, not the word погугли. «погугли» stays web_search even for an anime title. «знайди» plus a named anime title and «аніме» / anime is anime_search, not web_search.
+- web_search: asking to search, find news, or get current info not about one anime title or game entity. A follow-up «Погугли» / “google it” is web_search; query is the recent topic, not the word погугли. «погугли» stays web_search even for an anime title. «знайди» plus a named anime title and «аніме» / anime is anime_search, not web_search. News, where to watch, similar titles, and other broader «знайди» asks stay web_search.
 - watch_create: asking to watch, follow, or periodically check a subject later
 - poll_create: asking to make a poll, vote, or опитування; query is empty unless they named the topic
 - none: casual chat, coffee, opinions, named catalog menus (tarot cards, Genshin, Primarchs), and tarot spreads / card deals

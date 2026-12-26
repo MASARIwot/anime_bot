@@ -122,8 +122,10 @@ from yuko.services.web_ask import (
     WEB_SEARCH_UNAVAILABLE,
     contentful_search_query,
     extract_anime_title_find_query,
+    keeps_dedicated_find_intent,
     looks_like_anime_title_find,
     looks_like_current_info_ask,
+    looks_like_explicit_web_search,
     looks_like_search_ask,
     looks_like_verify_ask,
     topic_for_verify_ask,
@@ -1375,6 +1377,12 @@ class TurnService:
             if state.intent == "web_search":
                 state.intent = "none"
                 state.query = None
+            return
+        # Polls, watch tasks, Steam news, stock, and airing keep their path
+        # unless the person explicitly asked to google / search the web.
+        if keeps_dedicated_find_intent(state.intent) and not looks_like_explicit_web_search(
+            state.text
+        ):
             return
         # «знайди Фрірен Аніме» is a catalog title, not a web dump.
         # «погугли» and a general «знайди інформацію про каву» stay on search.
