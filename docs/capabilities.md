@@ -82,7 +82,7 @@ Ask in plain language. A photo or poster ask attaches catalog or anime art when 
 - **Steam games** — store name, public price, platforms, short description, header image. Ukrainian titles such as Відьмак 3 resolve.
 - **Unclear names** — «розкажи про X» tries franchise catalog, then Steam, then anime, then the web.
 - **Web search** — `/search`, «погугли», current-info asks, and a lore or canon check such as «Ну перевіряй» or «Юко, ну перевіряй». `/search` puts one short Yuko sentence on top, drawn only from the returned snippets; if that line cannot be grounded, the source list still shows. Phrase search stays on the returned sources. A lore check uses the replied lore, the Genshin catalog topic, or the web, not Steam store search.
-- **MVS-Index** — «яка ціна Netflix», «який зараз індекс», «дайджест акцій». She reads stored closes, the index, or the daily digest from the public API and shows `as_of`, the session date, currency, and whether the read is stale. A mixed ticker list can have no single currency. The wording stays demo, not a buy signal. If the service is silent, she briefly says the data is unavailable. Ordinary chat, including «Аналіз юко» and «Аналіз Юко», does not fetch that digest.
+- **MVS-Index** — «яка ціна Netflix», «який зараз індекс», «дайджест акцій», «щоденний дайджест», or a ticker such as NFLX. She reads stored closes, the index, or the daily digest from the public API and shows `as_of`, the session date, currency, and whether the read is stale. A mixed ticker list can have no single currency. The wording stays demo, not a buy signal. If the service is silent, she briefly says the data is unavailable. Ordinary chat, including «Аналіз юко» and «Аналіз Юко», does not fetch that digest.
 
 ## News
 

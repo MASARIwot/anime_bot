@@ -124,9 +124,11 @@ def test_analiz_yuko_is_not_a_stock_ask() -> None:
     assert not reply_may_fetch_stock("Аналіз юко")
     assert not reply_may_fetch_stock("Аналіз Юко")
     assert looks_like_stock("дайджест акцій")
+    assert looks_like_stock("щоденний дайджест")
     assert looks_like_stock("яка ціна Netflix")
     assert looks_like_stock("який зараз індекс")
     assert looks_like_stock("NFLX")
+    assert looks_like_stock("скільки коштує NFLX")
     assert reply_may_fetch_stock("дайджест акцій")
     assert reply_may_fetch_stock("яка ціна Netflix")
 
