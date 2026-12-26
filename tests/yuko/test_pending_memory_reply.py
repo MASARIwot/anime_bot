@@ -571,6 +571,35 @@ def test_grouped_digits_are_rewritten() -> None:
         )
         == unrelated_digits
     )
+    for reply in (
+        "Номер 000,111,22,23.",
+        "Номер 000/111/22/23.",
+        "Номер 000_111_22_23.",
+        "Номер 000-111-22-23 2026.",
+    ):
+        fitted = POLICY.fit(
+            reply,
+            pending=(("note", "0001112223"),),
+            chat_type="supergroup",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        assert fitted == uk.MEMORY_PENDING_GROUP_REPLY
+
+
+def test_vocative_matches_inflected_and_latin_names() -> None:
+    cases = (
+        (("name", "Олега"), "Олеже, слухай."),
+        (("name", "Oleg"), "Олеже, слухай."),
+        (("name", "друга"), "Друже, тихо."),
+    )
+    for pending, reply in cases:
+        fitted = POLICY.fit(
+            reply,
+            pending=(pending,),
+            chat_type="supergroup",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        assert fitted == uk.MEMORY_PENDING_GROUP_REPLY
 
 
 def test_vocative_and_cross_script_false_positives_stay() -> None:
