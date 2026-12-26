@@ -1482,3 +1482,19 @@ async def test_settings_language_buttons_still_switch_the_screen(sessions) -> No
     assert "Налаштування" in back.edit.text
     user = await users.get(7)
     assert user is not None and user.preferred_language == "uk"
+
+
+@pytest.mark.asyncio
+async def test_rejected_english_settings_tap_keeps_ukrainian_screen_language(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="en")
+    await users.upsert(user_id=8, first_name="Іра", language_code="en")
+    screen = await _privacy(sessions).settings_screen(7, "uk", 7)
+    stranger = await _callbacks(sessions).handle(
+        _settings_button(screen, suffix=":en"), 8, language_code="en"
+    )
+    assert stranger.changed is False
+    assert stranger.toast == uk.CALLBACK_NOT_YOURS
+    assert stranger.toast != en.CALLBACK_NOT_YOURS
+    owner = await users.get(7)
+    assert owner is not None and owner.preferred_language is None

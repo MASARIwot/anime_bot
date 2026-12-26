@@ -90,14 +90,14 @@ class PrivacyService:
                 chat_id=chat_id,
                 owner_user_id=user_id,
                 expires_at=expires,
-                payload={"action": "language", "language": "uk", "chat_id": chat_id},
+                payload={"action": "language", "language": language, "chat_id": chat_id},
             )
             lang_en = await self._pending.add(
                 kind="settings_action",
                 chat_id=chat_id,
                 owner_user_id=user_id,
                 expires_at=expires,
-                payload={"action": "language", "language": "en", "chat_id": chat_id},
+                payload={"action": "language", "language": language, "chat_id": chat_id},
             )
             delete_ask = await self._pending.add(
                 kind="settings_action",
