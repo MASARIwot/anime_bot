@@ -117,13 +117,44 @@ _SENTENCE_ABBREV = frozenset(
 )
 _ACRONYM_DOT = re.compile(r"([^\W\d_])\.(?=[^\W\d_])", re.UNICODE)
 _STEAM_CUE = re.compile(
-    r"\b(?:steam|стім|стим|стімі|стиме|стіму)\b",
+    r"\b(?:steam|стім|стим|стімі|стимі|стиме|стіму|стиму)\b",
     re.IGNORECASE,
+)
+_SENTENCE_START = frozenset(
+    {
+        "це",
+        "ця",
+        "цей",
+        "ці",
+        "я",
+        "ти",
+        "ми",
+        "ви",
+        "він",
+        "вона",
+        "вони",
+        "розкажи",
+        "покажи",
+        "скажи",
+        "дякую",
+        "будь",
+        "але",
+        "то",
+        "ну",
+        "а",
+        "this",
+        "that",
+        "it",
+        "please",
+        "thanks",
+        "tell",
+        "show",
+    }
 )
 _ASK_NOISE = re.compile(
     r"\b("
     r"yuko|юко|yoko|youko|"
-    r"steam|стім|стим|стімі|стиме|стіму|"
+    r"steam|стім|стим|стімі|стимі|стиме|стіму|стиму|"
     r"news|новини|новина|новинах|"
     r"what(?:'s| is| are)?|whats|new|latest|"
     r"що|нового|нове|які|яка|"
@@ -283,6 +314,13 @@ def _normalized_ask(text: str) -> str:
     return " ".join((text or "").lower().split())
 
 
+def _next_word(text: str, index: int) -> str:
+    end = index
+    while end < len(text) and (text[end].isalnum() or text[end] in "'’"):
+        end += 1
+    return text[index:end]
+
+
 def _token_before(text: str, index: int) -> str:
     end = index
     while end > 0 and text[end - 1].isspace():
@@ -307,7 +345,9 @@ def _period_ends_sentence(text: str, index: int) -> bool:
         cursor = nxt
         while cursor < len(text) and text[cursor].isspace():
             cursor += 1
-        return cursor < len(text) and text[cursor].isalpha()
+        if cursor >= len(text) or not text[cursor].isalpha():
+            return False
+        return _next_word(text, cursor).lower() in _SENTENCE_START
     if token.lower() in _SENTENCE_ABBREV:
         return False
     if nxt >= len(text) or text[nxt].isspace():

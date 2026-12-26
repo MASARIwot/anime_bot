@@ -318,6 +318,9 @@ def test_steam_news_ask_parsing() -> None:
         ("новини Steam про S.T.A.L.K.E.R.", "STALKER"),
         ("новини S.T.A.L.K.E.R. Це нова гра", "STALKER"),
         ("новини F.E.A.R. Розкажи далі", "FEAR"),
+        ("новини S.T.A.L.K.E.R. 2", "STALKER 2"),
+        ("новини S.T.A.L.K.E.R. Clear Sky", "STALKER Clear Sky"),
+        ("новини F.E.A.R. Extraction Point", "FEAR Extraction Point"),
     ):
         ask = parse_steam_news_ask(dotted)
         assert ask is not None and ask.named and ask.query == query, dotted
@@ -336,6 +339,15 @@ def test_steam_news_ask_parsing() -> None:
     later_cue = parse_steam_news_ask("новини Hades. Це в Steam")
     assert later_cue is not None and later_cue.named and later_cue.query == "Hades"
     assert later_cue.steam_cued
+    for locative in (
+        "новини НевідомаГраXYZ123. у стимі",
+        "новини Hades. стиму",
+        "новини Відьмак 3 у стимі",
+    ):
+        ask = parse_steam_news_ask(locative)
+        assert ask is not None and ask.named and ask.steam_cued, locative
+    witcher_locative = parse_steam_news_ask("новини Відьмак 3 у стимі")
+    assert witcher_locative is not None and witcher_locative.query == "Відьмак 3"
     for false_cue in (
         "новини НевідомаГраXYZ123. Це стимул",
         "новини Hades. містимо далі",
@@ -528,6 +540,12 @@ async def test_honest_miss_menu_does_not_invent_posts(sessions) -> None:
     later_screen = await picker.screen_for_ask(later, language="uk", chat_id=-100)
     assert later_screen is not None
     assert "не знайшла" in later_screen.text
+
+    locative = parse_steam_news_ask("новини НевідомаГраXYZ123. у стимі")
+    assert locative is not None and locative.steam_cued
+    locative_screen = await picker.screen_for_ask(locative, language="uk", chat_id=-100)
+    assert locative_screen is not None
+    assert "не знайшла" in locative_screen.text
 
     false_cue = parse_steam_news_ask("новини НевідомаГраXYZ123. Це стимул")
     assert false_cue is not None and not false_cue.steam_cued
