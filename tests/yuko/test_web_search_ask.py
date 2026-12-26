@@ -99,6 +99,9 @@ def test_search_ask_helpers_ukrainian_follow_up() -> None:
     assert not looks_like_anime_title_find("find anime weekend evening")
     assert not looks_like_anime_title_find("знайди аніме сьогодні ввечері")
     assert not looks_like_anime_title_find("find anime now")
+    assert not looks_like_anime_title_find("find Frieren anime online free")
+    assert not looks_like_anime_title_find("find Attack on Titan anime online free")
+    assert not looks_like_anime_title_find("find anime Sword Art Online online free")
     assert contentful_search_query("Погугли") == ""
     assert contentful_search_query("Юко, погугли пружини під пірамідами") == "пружини під пірамідами"
     assert looks_like_current_info_ask("останні відкриття про піраміди")
@@ -500,6 +503,7 @@ async def test_steam_find_ask_still_uses_steam_lookup(sessions) -> None:
         "find Attack on Titan anime online",
         "find anime online",
         "find Sword Art Online anime online",
+        "find Frieren anime online free",
     ],
 )
 async def test_broader_anime_find_asks_stay_on_web_search(sessions, text: str) -> None:

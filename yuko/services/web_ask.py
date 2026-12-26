@@ -178,21 +178,32 @@ def _leftover_is_recommendation_only(leftover: str) -> bool:
     )
 
 
+def _leftover_is_online_title(leftover: str) -> bool:
+    """True when leftover is a known Online title, including a sequel suffix."""
+    lowered = leftover.casefold()
+    for name in sorted(_ONLINE_TITLE_NAMES, key=len, reverse=True):
+        if lowered == name:
+            return True
+        prefix = name + " "
+        if lowered.startswith(prefix):
+            rest = lowered[len(prefix) :].split()
+            return "online" not in rest
+    return False
+
+
 def _english_online_is_watch_request(_raw: str, leftover: str) -> bool:
     """True when English online is a where-to-watch cue, not part of the title.
 
     Sword Art Online stays a title, including sequels such as Alicization.
-    A trailing online after another title, a bare «find anime online», and
-    «Sword Art Online online» are watch asks.
+    A trailing online after another title, a bare «find anime online»,
+    «Frieren online free», and «Sword Art Online online» are watch asks.
     """
     parts = leftover.split()
     if not parts:
         return False
-    if leftover.casefold() in _ONLINE_TITLE_NAMES:
+    if _leftover_is_online_title(leftover):
         return False
-    if parts[0].casefold() == "online" or parts[-1].casefold() == "online":
-        return True
-    return False
+    return any(part.casefold() == "online" for part in parts)
 
 
 def looks_like_anime_title_find(text: str) -> bool:
