@@ -390,6 +390,36 @@ async def test_named_anime_title_find_stays_on_web_when_classifier_says_web(sess
 
 
 @pytest.mark.asyncio
+async def test_english_title_find_without_classifier_query_falls_back_to_web(
+    sessions,
+) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Olya")
+    anime = FakeAnime()
+    web = FakeWeb()
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="anime_search", query=None),
+        reply=FakeReply(ReplyDraft(text="Looking up Frieren.", language="en")),
+        anime=anime,
+        web=web,
+    )
+    result = await turns.handle(
+        turn(
+            chat_type="private",
+            chat_id=7,
+            text="find Frieren anime",
+            language_code="en",
+        )
+    )
+    assert result.kind == "reply"
+    assert anime.search_calls == []
+    assert web.context_calls
+    assert "Live web results" in reply.last_user_text
+    assert "Live anime data" not in reply.last_user_text
+
+
+@pytest.mark.asyncio
 async def test_anime_title_find_catalog_miss_falls_back_to_web(sessions) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")

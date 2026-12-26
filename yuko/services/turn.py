@@ -1406,6 +1406,7 @@ class TurnService:
             search_ask
             or classified_web
             or weak_fallback
+            or title_find
             or (state.intent == "none" and current_info)
         ):
             return
