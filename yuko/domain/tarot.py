@@ -296,22 +296,18 @@ _ABSENCE_SUBJECT = re.compile(
     r"^(?:він|вона|воно|вони|я|ти|ми|ви|he|she|it|they|we|you|i)$",
     re.IGNORECASE,
 )
-# Finite verbs after a pronoun are circumstances: «без нього провалиться».
-# Nouns, adjectives, and gerunds are complements: «без її успіху», "without her win".
-_FINITE_OUTCOME_VERB = re.compile(
+# Nouns, adjectives, and gerunds after a pronoun are complements:
+# «без її успіху», "without her win", "without her failing".
+# Any other matched outcome is a verb circumstance: «без нього виграватиме».
+_OUTCOME_COMPLEMENT = re.compile(
     r"^(?:"
-    r"провал(?:иться|итися|итись|юсь|юся|ишся|имося|итеся|яться|"
-    r"ився|илась|илось|ились)|"
-    r"зірв\w*|"
-    r"програ(?:ти|ю|єш|є|ємо|єте|ють|в|ла|ло|ли)|"
-    r"програва(?:ти|ю|єш|є|ємо|єте|ють|в|ла|ло|ли)|"
-    r"програватим(?:у|еш|е|емо|ете|уть)|"
-    r"вдаст\w*|вийд\w*|пройд\w*|"
-    r"вигра(?:ти|ю|єш|є|ємо|єте|ють|в|ла|ло|ли)|"
-    r"виграва(?:ти|ю|єш|є|ємо|єте|ють|в|ла|ло|ли)|"
-    r"зда(?:м|си|сть|мо|сте|дуть)|"
-    r"fail(?:s|ed)?|lose|loses|lost|flopped|"
-    r"succeed(?:s|ed)?|passed"
+    r".+ing|"
+    r"провал(?:у|ом|і|а|ів|ам|ами|ах)?|"
+    r"невдач\w*|невдал\w*|програш\w*|програн\w*|"
+    r"успіх\w*|успішн\w*|виграш\w*|"
+    r"вдал(?:о|ий|а|е|і|ого|ому|им|ім|ою|ій|их|ими)?|"
+    r"failure|loss(?:es)?|success(?:ful)?|unsuccessful|"
+    r"win|wins|flop|flops|pass|passes"
     r")$",
     re.IGNORECASE,
 )
@@ -356,14 +352,11 @@ def _negated_nearby(prefix: str, outcome: str) -> bool:
         if _ABSENCE_CUE.fullmatch(word):
             if skipped_finite:
                 return False
-            if skipped_pronoun and (
-                _FINITE_OUTCOME_VERB.fullmatch(outcome)
-                or (
-                    skipped_subject
-                    and _AMBIGUOUS_OUTCOME.fullmatch(outcome)
-                )
-            ):
-                return False
+            if skipped_pronoun:
+                if _OUTCOME_COMPLEMENT.fullmatch(outcome) is None:
+                    return False
+                if skipped_subject and _AMBIGUOUS_OUTCOME.fullmatch(outcome):
+                    return False
             return True
         if _is_negation_cue(word):
             return True
