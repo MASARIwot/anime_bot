@@ -121,6 +121,8 @@ from yuko.services.web_ask import (
     WEB_SEARCH_EMPTY_QUERY,
     WEB_SEARCH_UNAVAILABLE,
     contentful_search_query,
+    extract_anime_title_find_query,
+    looks_like_anime_title_find,
     looks_like_current_info_ask,
     looks_like_search_ask,
     looks_like_verify_ask,
@@ -1373,6 +1375,23 @@ class TurnService:
             if state.intent == "web_search":
                 state.intent = "none"
                 state.query = None
+            return
+        # «знайди Фрірен Аніме» is a catalog title, not a web dump.
+        # «погугли» and a general «знайди інформацію про каву» stay on search.
+        # Steam still wins later when the same line names Steam or a game.
+        if (
+            looks_like_anime_title_find(state.text)
+            and not looks_like_steam_ask(state.text)
+            and self._anime is not None
+        ):
+            classified_as_anime = state.intent == "anime_search"
+            classified_title = (state.query or "").strip()
+            extracted_title = extract_anime_title_find_query(state.text)
+            state.intent = "anime_search"
+            if classified_as_anime and classified_title:
+                state.query = classified_title
+            else:
+                state.query = extracted_title or classified_title or None
             return
         if not (
             search_ask

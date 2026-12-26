@@ -23,6 +23,29 @@ _SEARCH_ASK_RE = re.compile(
     re.IGNORECASE,
 )
 
+# «погугли» / google / пошукай stay web search even when the topic is an anime title.
+_EXPLICIT_WEB_ASK_RE = re.compile(
+    r"(?:"
+    r"\bпогугл\w*|\bзагугл\w*|\bгугл\w*|"
+    r"\bпошукай\b|\bпошукайте\b|"
+    r"\bgoogle\b|\bsearch\b|"
+    r"\blook\s+up\b"
+    r")",
+    re.IGNORECASE,
+)
+_FIND_VERB_RE = re.compile(r"\bзнайди\b|\bзнайдіть\b|\bfind\b", re.IGNORECASE)
+_ANIME_WORD_RE = re.compile(r"\bаніме\b|\banime\b", re.IGNORECASE)
+_ANIME_FIND_NOISE = re.compile(
+    r"(?:"
+    r"@?\b(?:yuko|юко|yoko|youko|юка|йоко)(?:_bot)?\b|"
+    r"\bзнайди\b|\bзнайдіть\b|\bfind\b|"
+    r"\bаніме\b|\banime\b|"
+    r"\bмені\b|\bбудь ласка\b|\bplease\b"
+    r")",
+    re.IGNORECASE,
+)
+_FIND_PUNCT_RE = re.compile(r"[^\w\s]+", re.UNICODE)
+
 # Current-events phrasing that should hit live search even without «погугли».
 _CURRENT_INFO_RE = re.compile(
     r"(?:"
@@ -48,6 +71,33 @@ _MAX_QUERY_CHARS = 200
 def looks_like_search_ask(text: str) -> bool:
     """True when the user is asking Yuko to search / google something."""
     return bool(_SEARCH_ASK_RE.search(text or ""))
+
+
+def looks_like_explicit_web_search(text: str) -> bool:
+    """True for «погугли» / google / пошукай, which always stay on the web."""
+    return bool(_EXPLICIT_WEB_ASK_RE.search(text or ""))
+
+
+def extract_anime_title_find_query(text: str) -> str:
+    """Title left after dropping «знайди», «аніме», her name, and punctuation."""
+    cleaned = _ANIME_FIND_NOISE.sub(" ", text or "")
+    cleaned = _FIND_PUNCT_RE.sub(" ", cleaned)
+    return " ".join(cleaned.split()).strip()[:_MAX_QUERY_CHARS]
+
+
+def looks_like_anime_title_find(text: str) -> bool:
+    """True for a clear anime-title find such as «знайди Фрірен Аніме».
+
+    «погугли Фрірен Аніме» stays web search. «знайди інформацію про каву»
+    has no anime word, so it is not a title find. «знайди аніме» with no
+    leftover title is not enough. English “find Frieren anime” counts too.
+    """
+    raw = text or ""
+    if looks_like_explicit_web_search(raw):
+        return False
+    if not _FIND_VERB_RE.search(raw) or not _ANIME_WORD_RE.search(raw):
+        return False
+    return len(extract_anime_title_find_query(raw)) >= 2
 
 
 def looks_like_current_info_ask(text: str) -> bool:

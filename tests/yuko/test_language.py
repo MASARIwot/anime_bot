@@ -115,6 +115,15 @@ def test_help_says_captionless_media_uses_saved_language() -> None:
     assert "no caption" in en.HELP_PRIVATE
 
 
+def test_help_says_anime_title_find_is_not_web_search() -> None:
+    assert "знайди Фрірен Аніме" in uk.HELP_PRIVATE
+    assert "картку аніме" in uk.HELP_PRIVATE
+    assert "картку аніме" in uk.HELP_GROUP
+    assert "find Frieren anime" in en.HELP_PRIVATE
+    assert "anime card" in en.HELP_PRIVATE
+    assert "anime card" in en.HELP_GROUP
+
+
 def test_ingest_markers_are_not_conversation_language() -> None:
     assert conversation_text("[photo]") == ""
     assert conversation_text("[sticker]") == ""

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.yuko.fakes import FakeIntent, FakeReply, FakeWeb
+from tests.yuko.fakes import FakeAnime, FakeIntent, FakeReply, FakeSteam, FakeWeb
 from tests.yuko.helpers import build_turns, turn
 from yuko.domain.turn import ReplyDraft
 from yuko.repositories.messages import PostgresMessageRepository
@@ -12,6 +12,8 @@ from yuko.repositories.users import PostgresUserRepository
 from yuko.services.gate import decide
 from yuko.services.web_ask import (
     contentful_search_query,
+    extract_anime_title_find_query,
+    looks_like_anime_title_find,
     looks_like_current_info_ask,
     looks_like_search_ask,
     topic_from_recent_user_lines,
@@ -23,6 +25,17 @@ def test_search_ask_helpers_ukrainian_follow_up() -> None:
     assert looks_like_search_ask("Юко, погугли пружини під пірамідами")
     assert looks_like_search_ask("google pyramid springs")
     assert not looks_like_search_ask("research methods in archaeology")
+    assert looks_like_search_ask("Юко знайди Фрірен Аніме")
+    assert looks_like_anime_title_find("Юко знайди Фрірен Аніме")
+    assert looks_like_anime_title_find("знайди Фрірен аніме")
+    assert looks_like_anime_title_find("find Frieren anime")
+    assert extract_anime_title_find_query("Юко знайди Фрірен Аніме") == "Фрірен"
+    assert not looks_like_anime_title_find("знайди Фрірен")
+    assert not looks_like_anime_title_find("знайди інформацію про каву")
+    assert not looks_like_anime_title_find("Юко, погугли Фрірен Аніме")
+    assert not looks_like_anime_title_find("пошукай Фрірен Аніме")
+    assert not looks_like_anime_title_find("знайди аніме")
+    assert not looks_like_anime_title_find("розкажи про Фрірен")
     assert contentful_search_query("Погугли") == ""
     assert contentful_search_query("Юко, погугли пружини під пірамідами") == "пружини під пірамідами"
     assert looks_like_current_info_ask("останні відкриття про піраміди")
@@ -196,3 +209,139 @@ async def test_bare_search_ask_without_topic_does_not_claim_a_search(sessions) -
     assert web.context_calls == []
     assert "Do not claim you searched" in reply.last_user_text
     assert "Live web results" not in reply.last_user_text
+
+
+@pytest.mark.asyncio
+async def test_named_anime_title_find_uses_anime_lookup(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    anime = FakeAnime()
+    web = FakeWeb()
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="anime_search", query="Frieren"),
+        reply=FakeReply(ReplyDraft(text="Фрірен — мандрівка після пригоди.", language="uk")),
+        anime=anime,
+        web=web,
+    )
+    result = await turns.handle(
+        turn(chat_type="private", chat_id=7, text="Юко знайди Фрірен Аніме")
+    )
+    assert result.kind == "reply"
+    assert anime.search_calls == ["Frieren"]
+    assert web.context_calls == []
+    assert "Live anime data" in reply.last_user_text
+    assert "Live web results" not in reply.last_user_text
+
+
+@pytest.mark.asyncio
+async def test_named_anime_title_find_keeps_lookup_when_classifier_says_web(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    anime = FakeAnime()
+    web = FakeWeb()
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="web_search", query="Фрірен аніме"),
+        reply=FakeReply(ReplyDraft(text="Ось картка Фрірен.", language="uk")),
+        anime=anime,
+        web=web,
+    )
+    result = await turns.handle(
+        turn(chat_type="private", chat_id=7, text="Юко знайди Фрірен Аніме")
+    )
+    assert result.kind == "reply"
+    assert anime.search_calls == ["Фрірен"]
+    assert web.context_calls == []
+    assert "Live anime data" in reply.last_user_text
+
+
+@pytest.mark.asyncio
+async def test_general_find_ask_stays_on_web_search(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    anime = FakeAnime()
+    web = FakeWeb()
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="web_search", query="кава"),
+        reply=FakeReply(ReplyDraft(text="Кава — напій із зерен.", language="uk")),
+        anime=anime,
+        web=web,
+    )
+    result = await turns.handle(
+        turn(chat_type="private", chat_id=7, text="Юко, знайди інформацію про каву")
+    )
+    assert result.kind == "reply"
+    assert web.context_calls
+    assert "кав" in web.context_calls[0]
+    assert anime.search_calls == []
+    assert "Live web results" in reply.last_user_text
+    assert "Live anime data" not in reply.last_user_text
+
+
+@pytest.mark.asyncio
+async def test_pogugly_anime_title_stays_on_web_search(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    anime = FakeAnime()
+    web = FakeWeb()
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="anime_search", query="Frieren"),
+        reply=FakeReply(ReplyDraft(text="Шукаю джерела про Фрірен.", language="uk")),
+        anime=anime,
+        web=web,
+    )
+    result = await turns.handle(
+        turn(chat_type="private", chat_id=7, text="Юко, погугли Фрірен Аніме")
+    )
+    assert result.kind == "reply"
+    assert web.context_calls
+    assert anime.search_calls == []
+    assert "Live web results" in reply.last_user_text
+
+
+@pytest.mark.asyncio
+async def test_bare_title_find_without_anime_word_stays_on_web_search(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    anime = FakeAnime()
+    web = FakeWeb()
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="anime_search", query="Frieren"),
+        reply=FakeReply(ReplyDraft(text="Шукаю джерела.", language="uk")),
+        anime=anime,
+        web=web,
+    )
+    result = await turns.handle(turn(chat_type="private", chat_id=7, text="Юко, знайди Фрірен"))
+    assert result.kind == "reply"
+    assert web.context_calls
+    assert anime.search_calls == []
+    assert "Live web results" in reply.last_user_text
+
+
+@pytest.mark.asyncio
+async def test_steam_find_ask_still_uses_steam_lookup(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    steam = FakeSteam()
+    anime = FakeAnime()
+    web = FakeWeb()
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="steam_search", query="Hades"),
+        reply=FakeReply(ReplyDraft(text="Hades — роглайк про втечу з Аїду.", language="uk")),
+        steam=steam,
+        anime=anime,
+        web=web,
+    )
+    result = await turns.handle(
+        turn(chat_type="private", chat_id=7, text="Юко, знайди Hades у стімі")
+    )
+    assert result.kind == "reply"
+    assert steam.calls == ["Hades"]
+    assert anime.search_calls == []
+    assert web.context_calls == []
+    assert "Живі дані Steam" in reply.last_user_text
