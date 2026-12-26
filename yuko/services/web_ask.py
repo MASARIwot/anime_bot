@@ -117,6 +117,28 @@ _ONLINE_TITLE_NAMES = frozenset(
         "gun gale online",
         "sword art online alternative gun gale online",
         "phantasy star online",
+        "destiny unchain online",
+    }
+)
+# Words after a trailing watch “online”, such as “online dubbed” or “online with subs”.
+_ONLINE_WATCH_EXTRAS = frozenset(
+    {
+        "free",
+        "hd",
+        "sub",
+        "subs",
+        "dub",
+        "dubbed",
+        "eng",
+        "english",
+        "raw",
+        "now",
+        "with",
+        "in",
+        "and",
+        "1080p",
+        "720p",
+        "480p",
     }
 )
 _DEDICATED_FIND_INTENTS = frozenset(
@@ -195,16 +217,24 @@ def _leftover_is_online_title(leftover: str) -> bool:
 def _english_online_is_watch_request(_raw: str, leftover: str) -> bool:
     """True when English online is a where-to-watch cue, not part of the title.
 
-    Sword Art Online and Phantasy Star Online 2 stay titles. Any other
-    leftover that still contains online is a watch ask, including
-    «Frieren online free», «Frieren online dubbed», and
-    «Sword Art Online online».
+    Sword Art Online, Phantasy Star Online 2, and Destiny Unchain Online
+    stay titles, including a longer official name after Online. A trailing
+    online, or online followed only by watch extras such as free, dubbed,
+    or with subs, is a watch ask.
     """
-    if not leftover.split():
+    parts = leftover.split()
+    if not parts:
         return False
     if _leftover_is_online_title(leftover):
         return False
-    return any(part.casefold() == "online" for part in leftover.split())
+    online_at = [i for i, part in enumerate(parts) if part.casefold() == "online"]
+    if not online_at:
+        return False
+    after = [part.casefold() for part in parts[online_at[-1] + 1 :]]
+    # Online inside a longer official name is title text, not a watch cue.
+    if after and not all(part in _ONLINE_WATCH_EXTRAS for part in after):
+        return False
+    return True
 
 
 def looks_like_anime_title_find(text: str) -> bool:

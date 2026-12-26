@@ -54,6 +54,10 @@ def test_search_ask_helpers_ukrainian_follow_up() -> None:
     assert looks_like_anime_title_find("find anime Sword Art Online Alicization")
     assert looks_like_anime_title_find("знайди аніме Phantasy Star Online 2")
     assert looks_like_anime_title_find("find anime Phantasy Star Online")
+    assert looks_like_anime_title_find("find Destiny Unchain Online anime")
+    assert looks_like_anime_title_find(
+        "find Destiny Unchain Online: How I Became the Crimson Devil anime"
+    )
     assert looks_like_anime_title_find("find today Frieren anime")
     assert looks_like_anime_title_find("знайди сьогодні аніме Фрірен")
     assert extract_anime_title_find_query("Юко знайди Фрірен Аніме") == "Фрірен"
@@ -107,6 +111,9 @@ def test_search_ask_helpers_ukrainian_follow_up() -> None:
     assert not looks_like_anime_title_find("find Frieren anime online dubbed")
     assert not looks_like_anime_title_find("find Frieren anime online with subs")
     assert not looks_like_anime_title_find("find Attack on Titan anime online in english")
+    assert not looks_like_anime_title_find(
+        "find Destiny Unchain Online anime online dubbed"
+    )
     assert contentful_search_query("Погугли") == ""
     assert contentful_search_query("Юко, погугли пружини під пірамідами") == "пружини під пірамідами"
     assert looks_like_current_info_ask("останні відкриття про піраміди")
@@ -511,6 +518,7 @@ async def test_steam_find_ask_still_uses_steam_lookup(sessions) -> None:
         "find Frieren anime online free",
         "find Frieren anime online dubbed",
         "find Attack on Titan anime online in english",
+        "find Destiny Unchain Online anime online dubbed",
     ],
 )
 async def test_broader_anime_find_asks_stay_on_web_search(sessions, text: str) -> None:
@@ -546,6 +554,11 @@ async def test_broader_anime_find_asks_stay_on_web_search(sessions, text: str) -
         ("find anime Sword Art Online Alicization", "Sword Art Online Alicization"),
         ("знайди аніме Phantasy Star Online 2", "Phantasy Star Online 2"),
         ("find anime Phantasy Star Online", "Phantasy Star Online"),
+        ("find Destiny Unchain Online anime", "Destiny Unchain Online"),
+        (
+            "find Destiny Unchain Online: How I Became the Crimson Devil anime",
+            "Destiny Unchain Online How I Became Crimson Devil",
+        ),
         ("find today Frieren anime", "Frieren"),
     ],
 )
