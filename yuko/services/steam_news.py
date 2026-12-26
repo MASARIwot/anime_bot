@@ -37,6 +37,38 @@ def escape(value: object) -> str:
     return html.escape(str(value or ""), quote=False)
 
 
+class SteamNewsText(Protocol):
+    """Reply-model Steam news call. Returns the formatted headline block."""
+
+    async def as_text(
+        self,
+        *,
+        query: str | None = None,
+        language: str = "uk",
+        limit: int = BOARD_LIMIT,
+    ) -> str: ...
+
+
+class RecordingSteamNewsTool:
+    """Per-turn wrapper: remember headlines the reply model fetched."""
+
+    def __init__(self, inner: SteamNewsText, recorded: list[str]) -> None:
+        self._inner = inner
+        self._recorded = recorded
+
+    async def as_text(
+        self,
+        *,
+        query: str | None = None,
+        language: str = "uk",
+        limit: int = BOARD_LIMIT,
+    ) -> str:
+        text = await self._inner.as_text(query=query, language=language, limit=limit)
+        if text:
+            self._recorded.append(text)
+        return text
+
+
 class SteamNewsCaller(Protocol):
     """Turn-time tool: named game or what's new. Never invents posts."""
 

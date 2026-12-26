@@ -12,6 +12,7 @@ from tests.yuko.fakes import FakeIntent, FakeReply, FakeSteam, FakeSteamNewsSour
 from tests.yuko.helpers import build_turns, turn
 from yuko.agents.deps import AgentDeps
 from yuko.agents.reply import PydanticReplyAgent
+from yuko.domain.news_claim import HONEST_MISS
 from yuko.domain.steam import SteamGame, SteamNewsAsk
 from yuko.domain.turn import ReplyDraft
 from yuko.integrations.models import ModelClient
@@ -280,6 +281,15 @@ def test_steam_news_ask_parsing() -> None:
     named = parse_steam_news_ask("новини Відьмак 3")
     assert named is not None and named.named and named.query == "Відьмак 3"
     assert extract_steam_news_query("що нового в іграх") is None
+    assert parse_steam_news_ask("Юко, коротко: що нового?") is None
+    assert parse_steam_news_ask("що нового?") is None
+    assert parse_steam_news_ask("Юко, що нового?") is None
+    assert not looks_like_steam_news("Юко, коротко: що нового?")
+    assert not looks_like_steam_news("що нового?")
+    games = parse_steam_news_ask("що нового в іграх")
+    assert games == SteamNewsAsk(named=False, query=None, steam_cued=True)
+    named_new = parse_steam_news_ask("що нового в Hades")
+    assert named_new is not None and named_new.named and named_new.query == "Hades"
 
 
 @pytest.mark.asyncio
@@ -589,6 +599,113 @@ async def test_bare_news_still_falls_through_without_steam_menu(sessions) -> Non
     assert result.screen is None
     assert web.context_calls
     assert reply.calls == 1
+
+
+class _CasualEagerReply(FakeReply):
+    """If the Steam news tool is offered, fetch the unnamed board and draft an award line."""
+
+    def __init__(self) -> None:
+        super().__init__(ReplyDraft(text="Та нічого особливого, сиджу в кафе.", language="uk"))
+        self.steam_news_calls = 0
+        self.award_draft = (
+            "Офіційно Steam Awards 2026: Elden Ring виграв голосування гравців."
+        )
+
+    async def generate(self, **kwargs) -> ReplyDraft:
+        deps = kwargs.get("deps")
+        tool = deps.steam_news if isinstance(deps, AgentDeps) else None
+        if tool is not None:
+            self.steam_news_calls += 1
+            await tool.as_text(query=None, language=getattr(deps, "language", "uk"))
+            self.draft = ReplyDraft(text=self.award_draft, language="uk")
+        return await super().generate(**kwargs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("intent", ["none", "steam_news"])
+async def test_casual_whats_new_stays_ordinary_chat(sessions, intent: str) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    steam = FakeSteam()
+    news = FakeSteamNewsSource()
+    tool = SteamNewsTool(steam, news)
+    picker = _picker(sessions, tool)
+    reply = _CasualEagerReply()
+    turns, _reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent=intent),
+        reply=reply,
+        steam=steam,
+        steam_news=picker,
+        steam_news_tool=tool,
+        web=FakeWeb(),
+    )
+    result = await turns.handle(turn(text="Юко, коротко: що нового?", display_name="Оля"))
+    delivered = result.messages[0].text
+    assert result.kind == "reply"
+    assert result.screen is None
+    assert steam.calls == []
+    assert news.seed_calls == []
+    assert news.app_calls == []
+    assert reply.calls == 1
+    assert reply.steam_news_calls == 0
+    assert reply.last_deps is not None
+    assert reply.last_deps.steam_news is None
+    assert delivered != HONEST_MISS["uk"]
+    assert HONEST_MISS["uk"] not in delivered
+    assert delivered == "Та нічого особливого, сиджу в кафе."
+    assert "news_claim" not in result.steps
+
+
+@pytest.mark.asyncio
+async def test_bare_whats_new_stays_ordinary_chat(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    steam = FakeSteam()
+    news = FakeSteamNewsSource()
+    tool = SteamNewsTool(steam, news)
+    picker = _picker(sessions, tool)
+    reply = _CasualEagerReply()
+    turns, _reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="none"),
+        reply=reply,
+        steam=steam,
+        steam_news=picker,
+        steam_news_tool=tool,
+        web=FakeWeb(),
+    )
+    result = await turns.handle(turn(text="Юко, що нового?", display_name="Оля"))
+    delivered = result.messages[0].text
+    assert result.screen is None
+    assert steam.calls == []
+    assert news.seed_calls == []
+    assert reply.steam_news_calls == 0
+    assert delivered != HONEST_MISS["uk"]
+    assert delivered == "Та нічого особливого, сиджу в кафе."
+
+
+@pytest.mark.asyncio
+async def test_whats_new_in_games_still_opens_unnamed_board(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    news = FakeSteamNewsSource()
+    tool = SteamNewsTool(FakeSteam(), news)
+    picker = _picker(sessions, tool)
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="none"),
+        reply=FakeReply(ReplyDraft(text="ні", language="uk")),
+        steam=FakeSteam(),
+        steam_news=picker,
+        steam_news_tool=tool,
+        web=FakeWeb(),
+    )
+    result = await turns.handle(turn(text="Юко, що нового в іграх", display_name="Оля"))
+    assert result.screen is not None
+    assert "Що нового в іграх" in result.screen.text
+    assert reply.calls == 0
+    assert news.seed_calls == ["uk"]
 
 
 @pytest.mark.asyncio

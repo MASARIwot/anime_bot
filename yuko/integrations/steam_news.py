@@ -116,6 +116,7 @@ _ASK_NOISE = re.compile(
     r"what(?:'s| is| are)?|whats|new|latest|"
     r"що|нового|нове|які|яка|"
     r"покажи|скинь|розкажи|please|будь\s*ласка|"
+    r"коротко|коротенько|стисло|коротше|briefly|shortly|"
     r"у|в|на|про|для|the|a|an|of|for|in|on|about|"
     r"іграх|ігри|ігор|games|game|гра|гру"
     r")\b",

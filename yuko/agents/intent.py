@@ -41,6 +41,8 @@ Ukrainian examples:
 "що за гра Відьмак 3?" → steam_search, query The Witcher 3
 "новини Steam" → steam_news
 "що нового в іграх" → steam_news
+"що нового?" → none (ordinary chat, not Steam news)
+"Юко, коротко: що нового?" → none (ordinary chat; коротко is not a game name)
 "новини Відьмак 3" → steam_news, query The Witcher 3
 "яка ціна Netflix" → stock, query NFLX
 "скільки коштує акція Sony" → stock, query 6758.T

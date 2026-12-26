@@ -94,6 +94,7 @@ from yuko.services.tarot import TarotSpreadService, TarotSpreadView
 from yuko.services.tarot_follow_up import TarotFollowUpCover
 from yuko.services.tarot_guard import TarotCardMentions
 from yuko.services.steam_news import (
+    RecordingSteamNewsTool,
     SteamNewsCaller,
     SteamNewsPickerService,
     format_steam_news_context,
@@ -283,6 +284,7 @@ class _TurnState:
     intent: str = "none"
     query: str | None = None
     tool_context: str = ""
+    reply_tool_evidence: list[str] = field(default_factory=list)
     anime_context: str | None = None
     franchise_context: str | None = None
     draft: ReplyDraft | None = None
@@ -1487,6 +1489,7 @@ class TurnService:
             state.reply_failed = True
             return ReplyDraft(text=catalog(state.language).FALLBACK, language=state.language)
         state.reply_failed = False
+        self._keep_reply_tool_evidence(state)
         return draft
 
     async def _settle_failed_reply(self, state: _TurnState) -> None:
@@ -1644,6 +1647,17 @@ class TurnService:
         ):
             state.steps.append("dedupe_reply")
             state.draft = self._already_said_draft(state, draft)
+
+    def _keep_reply_tool_evidence(self, state: _TurnState) -> None:
+        """Copy reply-tool Steam headlines into this turn's live evidence."""
+        extra = "\n\n".join(part.strip() for part in state.reply_tool_evidence if part.strip())
+        if not extra:
+            return
+        if extra in (state.tool_context or ""):
+            return
+        state.tool_context = "\n\n".join(
+            part for part in (state.tool_context, extra) if part
+        )
 
     def _ground_news_claim(self, state: _TurnState) -> None:
         """Do not send a news, vote, or award claim that live results did not support."""
@@ -2274,7 +2288,10 @@ class TurnService:
             recalled_context=state.recalled_block,
             media=media,
             steam_news=(
-                self._steam_news_tool if reply_may_fetch_steam_news(state.text) else None
+                RecordingSteamNewsTool(self._steam_news_tool, state.reply_tool_evidence)
+                if self._steam_news_tool is not None
+                and reply_may_fetch_steam_news(state.text)
+                else None
             ),
             stock=self._stock_tool if reply_may_fetch_stock(state.text) else None,
         )
