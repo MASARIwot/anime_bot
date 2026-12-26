@@ -333,12 +333,17 @@ def test_steam_news_ask_parsing() -> None:
         ("новини F.E.A.R. 2 reborn", "FEAR 2 reborn"),
         ("новини F.E.A.R. 2 Reborn будь ласка", "FEAR 2 Reborn"),
         ("новини F.E.A.R. 2 reborn вийшла вчора", "FEAR 2 reborn"),
-        ("новини S.T.A.L.K.E.R. 2 Heart of Chornobyl", "STALKER 2 Heart Chornobyl"),
-        ("новини S.T.A.L.K.E.R. 2 heart of chornobyl", "STALKER 2 heart chornobyl"),
+        ("новини F.E.A.R. 2 The Reborn", "FEAR 2 The Reborn"),
+        ("новини F.E.A.R. 2 the reborn", "FEAR 2 the reborn"),
+        ("новини F.E.A.R. 2 New Order", "FEAR 2 New Order"),
+        ("новини F.E.A.R. 2 The Reborn будь ласка", "FEAR 2 The Reborn"),
+        ("новини F.E.A.R. 2 the patch is out", "FEAR 2"),
+        ("новини S.T.A.L.K.E.R. 2 Heart of Chornobyl", "STALKER 2 Heart of Chornobyl"),
+        ("новини S.T.A.L.K.E.R. 2 heart of chornobyl", "STALKER 2 heart of chornobyl"),
         ("новини F.E.A.R. Extraction Point please", "FEAR Extraction Point"),
         ("новини F.E.A.R. Extraction Point the patch is out", "FEAR Extraction Point"),
         ("новини F.E.A.R. Extraction Point", "FEAR Extraction Point"),
-        ("новини S.T.A.L.K.E.R. Shadow of Chernobyl", "STALKER Shadow Chernobyl"),
+        ("новини S.T.A.L.K.E.R. Shadow of Chernobyl", "STALKER Shadow of Chernobyl"),
     ):
         ask = parse_steam_news_ask(dotted)
         assert ask is not None and ask.named and ask.query == query, dotted

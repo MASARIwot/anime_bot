@@ -116,7 +116,10 @@ _SENTENCE_ABBREV = frozenset(
     {"mr", "mrs", "ms", "dr", "st", "vs", "jr", "sr", "etc", "prof"}
 )
 _ACRONYM_DOT = re.compile(r"([^\W\d_])\.(?=[^\W\d_])", re.UNICODE)
-_DOTTED_ACRONYM = re.compile(r"(?<![^\W\d_])(?:[^\W\d_]\.){2,}", re.UNICODE)
+_DOTTED_ACRONYM = re.compile(
+    r"(?<![^\W\d_])(?:[^\W\d_]\.){2,}(?:[^\W\d_])?",
+    re.UNICODE,
+)
 _STEAM_CUE = re.compile(
     r"\b(?:steam|стім|стим|стімі|стимі|стиме|стіму|стиму)\b",
     re.IGNORECASE,
@@ -183,6 +186,18 @@ _TITLE_FOLLOW_UP = frozenset(
         "далі",
         "покажи",
         "скинь",
+        "steam",
+        "стім",
+        "стим",
+        "news",
+        "новини",
+        "що",
+        "нового",
+        "latest",
+        "about",
+        "іграх",
+        "ігри",
+        "games",
     }
 )
 _ASK_NOISE = re.compile(
@@ -386,83 +401,63 @@ def _is_sequel_token(word: str) -> bool:
     return len(word) >= 2 and word.isupper() and _ROMAN_SEQUEL.fullmatch(word) is not None
 
 
-def _is_title_word(word: str) -> bool:
+def _is_request_word(word: str) -> bool:
+    """True for request or follow-up wording that is not part of a game title."""
     if not word:
         return False
-    if _is_sequel_token(word):
+    lower = word.lower()
+    if lower in _TITLE_FOLLOW_UP:
         return True
-    return word[0].isupper()
-
-
-def _subtitle_prefix_len(words: list[str]) -> int:
-    """Leading proper-subtitle words. A subtitle needs at least two title words."""
-    content = 0
-    taken = 0
-    for word in words:
-        if taken >= _MAX_TITLE_CONTINUATION_WORDS:
-            break
-        if taken > 0 and word.lower() in _TITLE_CONNECTORS:
-            taken += 1
-            continue
-        if not _is_title_word(word):
-            break
-        content += 1
-        taken += 1
-    if content < 2:
-        return 0
-    while taken > 0 and words[taken - 1].lower() in _TITLE_CONNECTORS:
-        taken -= 1
-    return taken
-
-
-def _is_noise_word(word: str) -> bool:
     return (
-        _ASK_NOISE.fullmatch(word) is not None
-        or _BREVITY_NOISE.fullmatch(word) is not None
+        _BREVITY_NOISE.fullmatch(word) is not None
         or _BOT_NOISE.fullmatch(word) is not None
     )
 
 
-def _is_sequel_subtitle_word(word: str) -> bool:
-    """True for a real subtitle token after a sequel number."""
-    if not word:
-        return False
+def _is_title_particle(word: str) -> bool:
+    """Articles and connectors that belong to a title only beside a title word."""
     lower = word.lower()
-    if lower in _TITLE_FOLLOW_UP or _is_noise_word(word):
+    return lower in _TITLE_CONNECTORS or lower == "new"
+
+
+def _is_title_content_word(word: str, *, lowercase_ok: bool) -> bool:
+    if not word or _is_request_word(word) or _is_title_particle(word):
         return False
     if _is_sequel_token(word) or word[0].isupper():
         return True
-    return any(char.isalnum() for char in word)
+    return lowercase_ok and any(char.isalnum() for char in word)
 
 
-def _subtitle_after_sequel_len(words: list[str]) -> int:
-    """One-word or lowercase subtitle after a sequel, stopping at later wording."""
+def _title_continuation_len(words: list[str]) -> int:
+    """Keep the named-game tail and stop at request wording.
+
+    A sequel number may carry a one-word or lowercase subtitle. Without a
+    sequel, a subtitle still needs two title words. Particles such as
+    ``the``, ``of``, and ``new`` stay only when a title word follows.
+    """
+    if not words:
+        return 0
+    start = 1 if _is_sequel_token(words[0]) else 0
+    lowercase_ok = start == 1
+    taken = start
     content = 0
-    taken = 0
-    for word in words:
-        if taken >= _MAX_TITLE_CONTINUATION_WORDS:
+    limit = start + _MAX_TITLE_CONTINUATION_WORDS
+    while taken < len(words) and taken < limit:
+        word = words[taken]
+        if _is_request_word(word):
             break
-        if taken > 0 and word.lower() in _TITLE_CONNECTORS:
+        if _is_title_particle(word):
             taken += 1
             continue
-        if not _is_sequel_subtitle_word(word):
+        if not _is_title_content_word(word, lowercase_ok=lowercase_ok):
             break
         content += 1
         taken += 1
-    if content < 1:
-        return 0
-    while taken > 0 and words[taken - 1].lower() in _TITLE_CONNECTORS:
+    while taken > start and _is_title_particle(words[taken - 1]):
         taken -= 1
-    return taken
-
-
-def _continuation_prefix_len(words: list[str]) -> int:
-    """How many leading words are a sequel number or multi-word subtitle."""
-    if not words:
+    if start == 0 and content < 2:
         return 0
-    if _is_sequel_token(words[0]):
-        return 1 + _subtitle_after_sequel_len(words[1:])
-    return _subtitle_prefix_len(words)
+    return taken
 
 
 def _looks_like_title_continuation(words: list[str]) -> bool:
@@ -471,7 +466,7 @@ def _looks_like_title_continuation(words: list[str]) -> bool:
     Later request wording does not cancel that prefix. A single capitalized
     follow-up is ordinary prose, not a title continuation.
     """
-    return _continuation_prefix_len(words) > 0
+    return _title_continuation_len(words) > 0
 
 
 def _word_spans(text: str, start: int) -> list[tuple[int, int]]:
@@ -493,18 +488,17 @@ def _word_spans(text: str, start: int) -> list[tuple[int, int]]:
     return spans
 
 
-def _trim_after_dotted_continuation(text: str) -> str:
-    """Keep a dotted title through its sequel or subtitle, and drop later words."""
+def _dotted_title_span(text: str) -> str | None:
+    """Dotted acronym plus the title words that belong to that named game."""
     raw = text or ""
     match = _DOTTED_ACRONYM.search(raw)
     if match is None:
-        return raw
+        return None
     spans = _word_spans(raw, match.end())
     words = [raw[start:end] for start, end in spans]
-    keep = _continuation_prefix_len(words)
-    if keep <= 0:
-        return raw
-    return raw[: spans[keep - 1][1]]
+    keep = _title_continuation_len(words)
+    end = match.end() if keep <= 0 else spans[keep - 1][1]
+    return raw[match.start() : end]
 
 
 def _period_ends_sentence(text: str, index: int) -> bool:
@@ -629,7 +623,13 @@ def looks_like_steam_news(text: str) -> bool:
 
 def extract_steam_news_query(text: str) -> str | None:
     """Game name left after stripping news / Steam phrasing. None = unnamed board."""
-    cleaned = _collapse_acronym_dots(_trim_after_dotted_continuation(text or ""))
+    span = _dotted_title_span(text or "")
+    if span is not None:
+        cleaned = _collapse_acronym_dots(span)
+        cleaned = re.sub(r"[?!.,:;\"'`]+", " ", cleaned)
+        cleaned = " ".join(cleaned.split()).strip()
+        return cleaned or None
+    cleaned = _collapse_acronym_dots(text or "")
     cleaned = _BOT_NOISE.sub(" ", cleaned)
     cleaned = _ASK_NOISE.sub(" ", cleaned)
     cleaned = re.sub(r"[?!.,:;\"'`]+", " ", cleaned)
