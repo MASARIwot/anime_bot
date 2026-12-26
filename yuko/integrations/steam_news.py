@@ -116,6 +116,10 @@ _SENTENCE_ABBREV = frozenset(
     {"mr", "mrs", "ms", "dr", "st", "vs", "jr", "sr", "etc", "prof"}
 )
 _ACRONYM_DOT = re.compile(r"([^\W\d_])\.(?=[^\W\d_])", re.UNICODE)
+_STEAM_CUE = re.compile(
+    r"\b(?:steam|стім|стим|стімі|стиме|стіму)\b",
+    re.IGNORECASE,
+)
 _ASK_NOISE = re.compile(
     r"\b("
     r"yuko|юко|yoko|youko|"
@@ -291,16 +295,21 @@ def _token_before(text: str, index: int) -> str:
 
 def _period_ends_sentence(text: str, index: int) -> bool:
     """True for a sentence period, not an acronym, abbreviation, or ellipsis."""
-    if index > 0 and text[index - 1] == ".":
+    if index > 0 and text[index - 1] in ".…":
         return False
     if index + 1 < len(text) and text[index + 1] == ".":
         return False
     token = _token_before(text, index)
+    nxt = index + 1
     if len(token) == 1 and token.isalpha():
-        return False
+        if nxt < len(text) and text[nxt].isalpha():
+            return False
+        cursor = nxt
+        while cursor < len(text) and text[cursor].isspace():
+            cursor += 1
+        return cursor < len(text) and text[cursor].isalpha()
     if token.lower() in _SENTENCE_ABBREV:
         return False
-    nxt = index + 1
     if nxt >= len(text) or text[nxt].isspace():
         return True
     return text[nxt].isalpha()
@@ -356,15 +365,14 @@ def _ask_for_unnamed_markers(text: str) -> str:
     """One clause with bot names, brevity fillers, and light punctuation removed."""
     cleaned = _BOT_NOISE.sub(" ", text or "")
     cleaned = _BREVITY_NOISE.sub(" ", cleaned)
-    cleaned = re.sub(r"(?:\.{2,}|…+)", " ", cleaned)
+    cleaned = re.sub(r"(?:\.{2,}|…+\.?|\.+)", " ", cleaned)
     cleaned = re.sub(r"[,:;\"`]+", " ", cleaned)
     return " ".join(cleaned.lower().split())
 
 
 def _message_steam_cued(text: str) -> bool:
     """Steam cue anywhere in the message, including a later sentence."""
-    lower = _normalized_ask(text)
-    if any(marker in lower for marker in _STEAM_MARKERS):
+    if _STEAM_CUE.search(text or ""):
         return True
     return any(
         marker in _ask_for_unnamed_markers(clause)

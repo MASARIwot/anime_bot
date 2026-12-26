@@ -316,11 +316,17 @@ def test_steam_news_ask_parsing() -> None:
         ("новини Mr. Prepper", "Mr Prepper"),
         ("новини Plants vs. Zombies", "Plants vs Zombies"),
         ("новини Steam про S.T.A.L.K.E.R.", "STALKER"),
+        ("новини S.T.A.L.K.E.R. Це нова гра", "STALKER"),
+        ("новини F.E.A.R. Розкажи далі", "FEAR"),
     ):
         ask = parse_steam_news_ask(dotted)
         assert ask is not None and ask.named and ask.query == query, dotted
         assert looks_like_steam_news(dotted), dotted
-    for paused in ("що нового... в іграх", "що нового… в іграх"):
+    for paused in (
+        "що нового... в іграх",
+        "що нового… в іграх",
+        "що нового…. в іграх",
+    ):
         ask = parse_steam_news_ask(paused)
         assert ask == SteamNewsAsk(named=False, query=None, steam_cued=True), paused
     cued_miss = parse_steam_news_ask("новини НевідомаГраXYZ123. Steam")
@@ -330,6 +336,15 @@ def test_steam_news_ask_parsing() -> None:
     later_cue = parse_steam_news_ask("новини Hades. Це в Steam")
     assert later_cue is not None and later_cue.named and later_cue.query == "Hades"
     assert later_cue.steam_cued
+    for false_cue in (
+        "новини НевідомаГраXYZ123. Це стимул",
+        "новини Hades. містимо далі",
+        "новини Hades. розмістимо пізніше",
+        "новини Hades. стімпанк",
+        "новини Hades. steampunk",
+    ):
+        ask = parse_steam_news_ask(false_cue)
+        assert ask is not None and ask.named and not ask.steam_cued, false_cue
 
 
 @pytest.mark.asyncio
@@ -513,6 +528,10 @@ async def test_honest_miss_menu_does_not_invent_posts(sessions) -> None:
     later_screen = await picker.screen_for_ask(later, language="uk", chat_id=-100)
     assert later_screen is not None
     assert "не знайшла" in later_screen.text
+
+    false_cue = parse_steam_news_ask("новини НевідомаГраXYZ123. Це стимул")
+    assert false_cue is not None and not false_cue.steam_cued
+    assert await picker.screen_for_ask(false_cue, language="uk", chat_id=-100) is None
 
 
 @pytest.mark.asyncio
@@ -779,6 +798,7 @@ async def test_casual_whats_new_stays_chat_when_later_clause_mentions_games(
         "Юко, коротко, що нового в іграх",
         "Юко, що нового, коротко, в іграх",
         "Юко, що нового... в іграх",
+        "Юко, що нового…. в іграх",
     ],
 )
 async def test_whats_new_in_games_still_opens_unnamed_board(sessions, text: str) -> None:
