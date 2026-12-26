@@ -1430,6 +1430,7 @@ class TurnService:
             name_ping=state.name_ping and " ".join(state.text.lower().split()) in NAME_ONLY,
             previous_reply=previous_reply,
             reply_length=reply_length,
+            steam_news=reply_may_fetch_steam_news(state.text),
         )
         state.dealt_spread = await self._replied_spread(state)
         spread_cue = (

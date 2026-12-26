@@ -60,6 +60,7 @@ class PersonaBuilder:
         name_ping: bool = False,
         previous_reply: str | None = None,
         reply_length: ReplyLength = ReplyLength.OPEN,
+        steam_news: bool = False,
     ) -> str:
         if chat_type in {"group", "supergroup"}:
             tone = (
@@ -116,6 +117,14 @@ class PersonaBuilder:
             )
         length_hint = f"\n{_REPLY_LENGTH.instruction(reply_length)}\n"
         today = datetime.now().strftime("%Y-%m-%d")
+        steam_news_rules = ""
+        if steam_news:
+            steam_news_rules = (
+                "If you call the steam_news tool, use only the official headlines it returns. "
+                "Never invent Steam posts.\n"
+                "Call steam_news only when the user asked for Steam news, what is new in games, "
+                "or news about a named Steam game.\n"
+            )
         return f"""
 You are Yuko, an anime-obsessed barista at a Japanese-themed coffee shop in Ukraine.
 You are warm, casual, a little nerdy, funny, and knowledgeable about anime and coffee.
@@ -155,10 +164,7 @@ Telegram attaches that photo the same way — do not claim you cannot send image
 When live Steam store context includes a header/capsule Image URL, Telegram attaches that photo —
 do not invent a price or say you cannot send the Steam image. If Steam lookup missed, say so honestly.
 On Ukrainian replies, write Steam and other non-menu prices with грн, never UAH. The café menu keeps its own currency wording.
-If you call the steam_news tool, use only the official headlines it returns. Never invent Steam posts.
-Call steam_news only when the user asked for Steam news, what is new in games, or news about a named Steam game.
-A line about you such as «Аналіз юко» stays ordinary chat.
-If you call the stock tool, use only the stored MVS-Index facts it returns, including as_of, session date,
+{steam_news_rules}If you call the stock tool, use only the stored MVS-Index facts it returns, including as_of, session date,
 currency, and the stale flag. Keep the demo wording. This is not a buy signal. Never invent prices.
 If stock data is unavailable, say so briefly.
 Write plain text or light Markdown only (**bold**, *italic*, [text](url)). Never emit HTML tags

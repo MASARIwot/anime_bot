@@ -7,11 +7,17 @@ import pytest
 from tests.yuko.fakes import FakeIntent, FakeReply, FakeSteam, FakeSteamNewsSource, FakeWeb
 from tests.yuko.helpers import build_turns, turn
 from yuko.agents.deps import AgentDeps
+from yuko.agents.reply import PydanticReplyAgent
 from yuko.domain.news_claim import HONEST_MISS
 from yuko.domain.turn import ReplyDraft
+from yuko.integrations.models import ModelClient
 from yuko.integrations.steam_news import parse_steam_news_ask
+from yuko.repositories.menu import PostgresMenuRepository
+from yuko.repositories.prompt_rules import PostgresPromptRuleRepository
 from yuko.repositories.users import PostgresUserRepository
+from yuko.services.persona import PersonaBuilder
 from yuko.services.steam_news import SteamNewsPickerService, SteamNewsTool, reply_may_fetch_steam_news
+from yuko.services.stickers import StickerCatalog
 
 ORDINARY_CHAT = "Можу розібрати, що ти маєш на увазі."
 AWARD_DRAFT = (
@@ -89,6 +95,8 @@ async def test_turn_analiz_yuko_stays_ordinary_chat(sessions, text: str) -> None
     assert delivered == ORDINARY_CHAT
     assert result.screen is None
     assert "news_claim" not in result.steps
+    assert "steam_news" not in reply.last_system
+    assert "Новини Steam зараз недоступні" not in delivered
 
 
 @pytest.mark.asyncio
@@ -116,3 +124,48 @@ async def test_turn_analiz_yuko_stays_chat_when_classifier_says_steam_news(sessi
     assert news.app_calls == []
     assert delivered == ORDINARY_CHAT
     assert delivered != HONEST_MISS["uk"]
+    assert "steam_news" not in reply.last_system
+    assert "Новини Steam зараз недоступні" not in delivered
+
+
+@pytest.mark.asyncio
+async def test_ordinary_chat_hides_steam_news_tool_and_persona(sessions, settings) -> None:
+    agent = PydanticReplyAgent(ModelClient(settings))
+    hidden = await agent.offered_tool_names(
+        AgentDeps(chat_id=7, user_id=7, chat_type="supergroup", language="uk")
+    )
+    shown = await agent.offered_tool_names(
+        AgentDeps(
+            chat_id=7,
+            user_id=7,
+            chat_type="supergroup",
+            language="uk",
+            steam_news=SteamNewsTool(FakeSteam(), FakeSteamNewsSource()),
+        )
+    )
+    assert "steam_news" not in hidden
+    assert "stock" in hidden
+    assert "steam_news" in shown
+
+    builder = PersonaBuilder(
+        PostgresPromptRuleRepository(sessions),
+        PostgresMenuRepository(sessions),
+        StickerCatalog.load(),
+    )
+    ordinary = await builder.build(
+        chat_type="supergroup",
+        language="uk",
+        vibe=None,
+        context="(none)",
+    )
+    news = await builder.build(
+        chat_type="supergroup",
+        language="uk",
+        vibe=None,
+        context="(none)",
+        steam_news=True,
+    )
+    assert "steam_news" not in ordinary
+    assert "call the steam_news tool" not in ordinary.lower()
+    assert "steam_news" in news
+    assert "Call steam_news only when" in news
