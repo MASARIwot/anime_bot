@@ -2,7 +2,7 @@
 
 Living map for humans and coding agents. Update it when a boundary or composition-root wire changes.
 
-What Yuko can do today is listed in [`capabilities.md`](capabilities.md). `/capabilities` publishes that file to Telegraph in any chat, splitting onto linked pages when one page would exceed 64 KiB.
+What Yuko can do today is listed in [`capabilities.md`](capabilities.md). `/capabilities` publishes that file to Telegraph in any chat, splitting onto linked pages when one page's UTF-8 content JSON would exceed 64 KiB.
 
 ## Product intent
 
@@ -195,13 +195,13 @@ Wired in the composition root: `MetricsRecorder`, `MetricsRetentionService`, `St
 
 | Module | Responsibility |
 |---|---|
-| `integrations/telegraph.py` | Thin Telegraph HTTP client (`createAccount` / `createPage` / `editPage`) |
+| `integrations/telegraph.py` | Thin Telegraph HTTP client (`createAccount` / `createPage` / `editPage`). Sends `content` as a UTF-8 JSON string so Cyrillic is counted as UTF-8 bytes, not `\\uXXXX` escapes |
 | `integrations/mermaid_images.py` | Public PNG URLs for Mermaid (mermaid.ink, then Kroki) after a PNG fetch check |
 | `services/docs_mermaid.py` | Extract and fingerprint Mermaid fences from published Markdown |
 | `services/docs_diagrams.py` | Markdown diagrams → verified image URLs |
 | `services/docs_markdown.py` | Repo Markdown → Telegraph Node arrays; Mermaid → `figure`/`img` when a URL exists |
-| `services/docs_pages.py` | Split converted nodes so each Telegraph page stays under 64 KiB; previous/next links |
-| `services/docs_publish.py` | Disk read + diagram URLs + edit-or-create for `DOC_CATALOG` (`architecture`: `en`; `capabilities`: `uk` default, `en`). Unknown language falls back to the doc's first variant. Splits onto linked pages when one page would exceed 64 KiB |
+| `services/docs_pages.py` | Split converted nodes so each Telegraph page stays under 64 KiB of UTF-8 content JSON; previous/next links |
+| `services/docs_publish.py` | Disk read + diagram URLs + edit-or-create for `DOC_CATALOG` (`architecture`: `en`; `capabilities`: `uk` default, `en`). Unknown language falls back to the doc's first variant. Splits onto linked pages when one page's UTF-8 content JSON would exceed 64 KiB |
 
 Wired as `DocsPublishService` on the shared outbound session. Re-reads catalog files from disk on each `/docs` or `/capabilities`. The Docker image must include `docs/`; Compose bind-mounts only `./data`. Each catalog id and language keeps its own first Telegraph path. Continuation pages are created when needed and remembered in-process; `/docs` and `/capabilities` still reply with the first page URL. One in-process lock serializes publishes so overlapping calls cannot mix continuation pages. A split republish writes continuation pages first and the stable first page last.
 
@@ -209,7 +209,7 @@ Wired as `DocsPublishService` on the shared outbound session. Re-reads catalog f
 
 Required env: `BOT_TOKEN`, `OPENAI_API_KEY`, `DATABASE_URL` (Compose-provided), `ADMIN_IDS`, `MODERATION_CHAT_ID`, `MAINTENANCE_CHAT_ID`, `ALARM_CHAT_ID`.  
 `FEEDBACK_CHAT_ID` defaults to `MAINTENANCE_CHAT_ID`. Repeated honest gaps (catalog/Steam miss, English-only news asked in Ukrainian, repeated asks to add a capability) post a few short Ukrainian lines with a count and gap type to `FEEDBACK_CHAT_ID`. That is not moderation Support. The job does not change code, prompt rules, or deploy.  
-Optional Telegraph for `/docs` and `/capabilities`: `TELEGRAPH_ACCESS_TOKEN`, `TELEGRAPH_DOCS_PATH` (stable architecture `editPage` path), `TELEGRAPH_CAPABILITIES_PATH` (stable Ukrainian capabilities `editPage` path, the default page), `TELEGRAPH_CAPABILITIES_EN_PATH` (stable English capabilities `editPage` path), `TELEGRAPH_AUTHOR_NAME` (default `Yuko`), `TELEGRAPH_API_BASE` (default `https://api.telegra.ph`). Without token/path the bot creates an account and page per process. Those paths are the first page of each document; extra pages are linked from it when the converted JSON would exceed Telegraph's 64 KiB cap.  
+Optional Telegraph for `/docs` and `/capabilities`: `TELEGRAPH_ACCESS_TOKEN`, `TELEGRAPH_DOCS_PATH` (stable architecture `editPage` path), `TELEGRAPH_CAPABILITIES_PATH` (stable Ukrainian capabilities `editPage` path, the default page), `TELEGRAPH_CAPABILITIES_EN_PATH` (stable English capabilities `editPage` path), `TELEGRAPH_AUTHOR_NAME` (default `Yuko`), `TELEGRAPH_API_BASE` (default `https://api.telegra.ph`). Without token/path the bot creates an account and page per process. Those paths are the first page of each document; extra pages are linked from it when the converted UTF-8 content JSON would exceed Telegraph's 64 KiB cap.  
 Optional `STOCK_API_URL` for MVS-Index. Silent API stays unavailable. `stock` only for price, ticker, index, or digest. «Аналіз юко» skips the digest.  
 **Only numeric Telegram IDs matter**; chat display names are irrelevant to config.
 
@@ -253,7 +253,7 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 
 - Available in any chat, including café, moderation, maintenance, and DMs. No `ADMIN_IDS` or `MAINTENANCE_CHAT_ID` check.
 - `/docs` reads `docs/architecture.md`. `/capabilities` reads `docs/capabilities.uk.md` (Ukrainian, default) or `docs/capabilities.md` (English). `CommandService.reference_language` (`services/language.reference_language`) picks English only for `/capabilities en` or a saved `/language en`; Telegram's `language_code` alone does not switch the page. The publish-failure reply uses the same language. Both re-read disk on every call (fresh after deploy), publish via the same Telegraph path (`integrations/telegraph.py` + `services/docs_publish.py` + `services/docs_markdown.py` + `services/docs_pages.py`), and reply with a plain `telegra.ph` URL (Instant View / page — not a Mini App). The source files stay complete on GitHub; Telegraph gets the same full document.
-- Prefer `editPage` when `TELEGRAPH_ACCESS_TOKEN` is set together with `TELEGRAPH_DOCS_PATH` (`/docs`) or `TELEGRAPH_CAPABILITIES_PATH` / `TELEGRAPH_CAPABILITIES_EN_PATH` (`/capabilities` Ukrainian / English); otherwise create a page (token/path remembered in-process). Edit failure falls back to create. The three first pages stay separate. Telegraph caps one page at 64 KiB of content JSON. When a document is larger, `/docs` and `/capabilities` publish linked continuation pages and still reply with the first page URL. Each published page stays under that cap.
+- Prefer `editPage` when `TELEGRAPH_ACCESS_TOKEN` is set together with `TELEGRAPH_DOCS_PATH` (`/docs`) or `TELEGRAPH_CAPABILITIES_PATH` / `TELEGRAPH_CAPABILITIES_EN_PATH` (`/capabilities` Ukrainian / English); otherwise create a page (token/path remembered in-process). Edit failure falls back to create. The three first pages stay separate. Telegraph caps one page at 64 KiB of content JSON and counts that JSON as UTF-8 bytes (65,536 accepted, 65,537 rejected). The client sends `content` as a UTF-8 JSON string; a nested array or `\\uXXXX` escapes would make Cyrillic pages look larger than the cap. When a document is larger, `/docs` and `/capabilities` publish linked continuation pages and still reply with the first page URL. Each published page stays under that cap. Default Ukrainian `/capabilities` currently fits on one UTF-8 page.
 - Mermaid fences stay source in this file for GitHub. `/docs` asks mermaid.ink (Kroki if needed) for a PNG and embeds that HTTPS image on the Telegraph page. Telegraph does not run Mermaid. A render miss leaves the fence as a `pre` block.
 
 ## Work list (`/todo`)

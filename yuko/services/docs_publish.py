@@ -4,8 +4,8 @@ Always reads the current file from disk on each call so a deploy that updates
 ``docs/architecture.md`` or the capabilities pages is reflected immediately.
 Capabilities ship in Ukrainian (``docs/capabilities.uk.md``, the default) and
 English (``docs/capabilities.md``); each language has its own Telegraph page.
-When the converted page would exceed Telegraph's 64 KiB cap, the same document
-is published across linked pages. Prefers ``editPage`` when an access token and
+When the converted UTF-8 content JSON would exceed Telegraph's 64 KiB cap, the
+same document is published across linked pages. Prefers ``editPage`` when an access token and
 page path are known (stable telegra.ph URL); otherwise creates a page (and
 remembers path/token in-process for later edits).
 """

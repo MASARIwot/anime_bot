@@ -1,7 +1,12 @@
-"""Minimal Telegraph HTTP client (api.telegra.ph). No Markdown package deps."""
+"""Minimal Telegraph HTTP client (api.telegra.ph). No Markdown package deps.
+
+Requests send ``content`` as a UTF-8 JSON string so Cyrillic pages stay inside
+Telegraph's 64 KiB cap.
+"""
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -152,7 +157,10 @@ class TelegraphClient:
 
     async def _post(self, method: str, payload: dict[str, Any]) -> dict[str, Any]:
         url = f"{self._api_base}/{method}"
-        headers = {"User-Agent": _USER_AGENT}
+        headers = {
+            "User-Agent": _USER_AGENT,
+            "Content-Type": "application/json",
+        }
         try:
             async with session_scope(
                 self._session,
@@ -162,7 +170,7 @@ class TelegraphClient:
             ) as session:
                 async with session.post(
                     url,
-                    json=payload,
+                    data=encode_telegraph_request(payload),
                     headers=headers,
                     **request_timeout_kwargs(self._session, self._timeout),
                 ) as response:
@@ -187,6 +195,21 @@ class TelegraphClient:
         if not isinstance(result, dict):
             raise TelegraphError(f"Telegraph {method} missing result")
         return result
+
+
+def encode_telegraph_request(payload: dict[str, Any]) -> bytes:
+    """Serialize a Telegraph request so ``content`` stays a UTF-8 JSON string.
+
+    aiohttp ``json=`` uses ``json.dumps`` with ``ensure_ascii=True``, which turns
+    Cyrillic into ``\\uXXXX``. Telegraph also re-counts a nested ``content``
+    array in that escaped form. Sending ``content`` as an unescaped JSON string
+    keeps the 64 KiB cap on the UTF-8 page the splitter already measured.
+    """
+    body = dict(payload)
+    content = body.get("content")
+    if isinstance(content, list):
+        body["content"] = json.dumps(content, ensure_ascii=False)
+    return json.dumps(body, ensure_ascii=False).encode("utf-8")
 
 
 def _page_from_result(result: dict[str, Any]) -> TelegraphPage:

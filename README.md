@@ -200,7 +200,7 @@ Admin menu CRUD (`/menu_add`, `/menu_remove`, `/menu_price`, …) is limited to 
 
 ## Deeper docs
 
-- [`docs/architecture.md`](docs/architecture.md) — rewrite intent, stack defaults, module boundaries. `/docs` publishes this file to Telegraph from any chat; Mermaid fences become Instant View images. A document longer than Telegraph's 64 KiB page cap continues on linked pages.
+- [`docs/architecture.md`](docs/architecture.md) — rewrite intent, stack defaults, module boundaries. `/docs` publishes this file to Telegraph from any chat; Mermaid fences become Instant View images. A document longer than Telegraph's 64 KiB UTF-8 page cap continues on linked pages.
 - [`docs/capabilities.md`](docs/capabilities.md) — what Yuko can do today: commands, menus, lookups, moderation, memory, café, tarot menu and spreads. `/capabilities` publishes this file in English, or its Ukrainian twin [`docs/capabilities.uk.md`](docs/capabilities.uk.md) by default, to Telegraph from any chat, with the same linked-page split when needed.
 - [`AGENTS.md`](AGENTS.md) — short pointer for coding agents
 - `.env.example` — full env template with comments
