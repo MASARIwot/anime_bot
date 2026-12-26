@@ -151,13 +151,12 @@ def _whole_phrase_pattern(phrases: tuple[str, ...]) -> re.Pattern[str]:
 
 
 # Demonstratives only, so «що на цьому фото» matches without treating
-# «що на столі фото немає» as a nearby-media ask.
+# «що на столі фото немає» as a nearby-media ask. The pattern covers the
+# цей / той paradigms, emphatic о- forms, and colloquial цім / тім.
 _NEARBY_FILLER = (
     r"(?:\s+(?:"
-    r"оцьому|оцього|оцій|оцим|оцих|оцими|оцьою|оцей|оця|оце|оці|"
-    r"цьому|цього|цій|цим|цих|цими|цьою|цей|ця|це|ці|цю|"
-    r"отім|отій|отією|оті|оту|оте|ота|отой|"
-    r"тому|того|тій|тим|тих|тими|тією|той|ті|ту|те|"
+    r"о?ц(?:ей|я|е|і|ю|ього|ьому|ій|им|іми|их|ими|ьою)|цім|"
+    r"о?т(?:ой|е|і|у|ого|ому|ій|им|их|ими|ією)|тім|ота|"
     r"там|тут|ось|this|that|these|those|the"
     r")(?!\w)){0,2}"
 )

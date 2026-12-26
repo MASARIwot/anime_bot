@@ -661,6 +661,10 @@ def test_explicit_media_asks_still_reload_nearby_media() -> None:
     assert wants_nearby_media("що на оцьому фото?") is True
     assert wants_nearby_media("що на ці фото?") is True
     assert wants_nearby_media("опиши цю фотографію") is True
+    assert wants_nearby_media("що на оцю фотографію?") is True
+    assert wants_nearby_media("що на отому фото?") is True
+    assert wants_nearby_media("що на цім фото?") is True
+    assert wants_nearby_media("що на тім фото?") is True
     assert wants_nearby_media("what is in this photo?") is True
 
 
