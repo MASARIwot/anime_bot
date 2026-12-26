@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from dataclasses import replace
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -326,3 +328,109 @@ async def test_scheduler_runs_work_reminders(sessions) -> None:
     assert sender.sent
     stored = await repo.get(item.id)
     assert stored is not None and stored.due_reminded_at is not None
+
+
+@pytest.mark.asyncio
+async def test_stale_edit_does_not_clear_a_sent_reminder(sessions) -> None:
+    await _seed(sessions)
+    clock = FrozenClock(datetime(2026, 12, 26, 12, 0, tzinfo=KYIV))
+    work = _work(sessions, clock=clock)
+    repo = PostgresWorkItemRepository(sessions)
+    await work.handle_command("add Молоко", _ctx())
+    item_id = (await repo.list_in_thread(-100, 0))[0].id
+    await work.handle_command(f"{item_id} due 26.12 11:00", _ctx())
+    stale = await repo.get(item_id)
+    assert stale is not None
+    sender = FakeSender()
+    reminders = _reminders(sessions, sender, clock)
+    assert await reminders.run_due() == [item_id]
+    await repo.save(replace(stale, progress_note="вже купила", status="doing"))
+    stored = await repo.get(item_id)
+    assert stored is not None
+    assert stored.progress_note == "вже купила"
+    assert stored.due_reminded_at is not None
+    assert await reminders.run_due() == []
+    assert len(sender.sent) == 1
+
+
+@pytest.mark.asyncio
+async def test_failed_reload_after_claim_releases_the_mark(sessions) -> None:
+    await _seed(sessions)
+    clock = FrozenClock(datetime(2026, 12, 26, 12, 0, tzinfo=KYIV))
+    repo = PostgresWorkItemRepository(sessions)
+    item = await repo.create(
+        chat_id=-100,
+        thread_id=0,
+        created_by=7,
+        visibility="chat",
+        title="Молоко",
+        assignee_user_id=7,
+        due_at=datetime(2026, 12, 26, 11, 0, tzinfo=KYIV).astimezone(timezone.utc),
+        due_has_time=True,
+    )
+
+    class BrokenReload:
+        def __init__(self, inner: PostgresWorkItemRepository) -> None:
+            self._inner = inner
+
+        def __getattr__(self, name: str):
+            return getattr(self._inner, name)
+
+        async def get(self, item_id: int):
+            raise RuntimeError("reload failed")
+
+    sender = FakeSender()
+    reminders = WorkReminderService(
+        BrokenReload(repo),  # type: ignore[arg-type]
+        PostgresUserRepository(sessions),
+        PostgresChatRepository(sessions),
+        sender=sender,
+        clock=clock,
+    )
+    assert await reminders.run_due() == []
+    stored = await repo.get(item.id)
+    assert stored is not None and stored.due_reminded_at is None
+    assert sender.sent == []
+    healthy = _reminders(sessions, sender, clock)
+    assert await healthy.run_due() == [item.id]
+
+
+@pytest.mark.asyncio
+async def test_cancel_before_send_releases_the_mark(sessions) -> None:
+    await _seed(sessions)
+    clock = FrozenClock(datetime(2026, 12, 26, 12, 0, tzinfo=KYIV))
+    repo = PostgresWorkItemRepository(sessions)
+    item = await repo.create(
+        chat_id=-100,
+        thread_id=0,
+        created_by=7,
+        visibility="chat",
+        title="Молоко",
+        assignee_user_id=7,
+        due_at=datetime(2026, 12, 26, 11, 0, tzinfo=KYIV).astimezone(timezone.utc),
+        due_has_time=True,
+    )
+
+    class CancelReload:
+        def __init__(self, inner: PostgresWorkItemRepository) -> None:
+            self._inner = inner
+
+        def __getattr__(self, name: str):
+            return getattr(self._inner, name)
+
+        async def get(self, item_id: int):
+            raise asyncio.CancelledError
+
+    sender = FakeSender()
+    reminders = WorkReminderService(
+        CancelReload(repo),  # type: ignore[arg-type]
+        PostgresUserRepository(sessions),
+        PostgresChatRepository(sessions),
+        sender=sender,
+        clock=clock,
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await reminders.run_due()
+    stored = await repo.get(item.id)
+    assert stored is not None and stored.due_reminded_at is None
+    assert sender.sent == []

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
 from collections.abc import Callable
@@ -66,27 +67,40 @@ class WorkReminderService:
             )
             if claimed is None or claimed.due_at is None:
                 continue
-            fresh = await self._items.get(claimed.id)
-            if not self._still_sendable(fresh, claimed, now):
-                if fresh is not None and fresh.due_reminded_at is not None:
-                    if fresh.status not in OPEN_STATUSES or fresh.due_at != claimed.due_at:
-                        await self._items.release_due_reminder(fresh.id)
-                continue
+            delivered = False
+            send_started = False
             try:
+                fresh = await self._items.get(claimed.id)
+                if not self._still_sendable(fresh, claimed, now):
+                    if fresh is not None and fresh.due_reminded_at is not None:
+                        if (
+                            fresh.status not in OPEN_STATUSES
+                            or fresh.due_at != claimed.due_at
+                            or fresh.due_has_time != claimed.due_has_time
+                        ):
+                            await self._items.release_due_reminder(fresh.id)
+                    continue
                 if self._sender is None:
                     raise RuntimeError("delivery unavailable")
+                send_started = True
                 await self._sender.send_html(
                     claimed.chat_id,
                     claimed.thread_id,
                     await self._render(claimed),
                 )
+                delivered = True
+            except asyncio.CancelledError:
+                if not send_started:
+                    await self._items.release_due_reminder(claimed.id)
+                raise
             except Exception as exc:
                 logger.warning(
                     "Work reminder %s failed: %s",
                     claimed.id,
                     type(exc).__name__,
                 )
-                await self._items.release_due_reminder(claimed.id)
+                if not delivered:
+                    await self._items.release_due_reminder(claimed.id)
                 continue
             sent.append(claimed.id)
         return sent

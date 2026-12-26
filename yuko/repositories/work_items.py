@@ -178,7 +178,12 @@ class PostgresWorkItemRepository(SessionOwner):
                             depends_on_id = :depends_on_id,
                             due_at = :due_at,
                             due_has_time = :due_has_time,
-                            due_reminded_at = :due_reminded_at,
+                            due_reminded_at = CASE
+                                WHEN due_at IS DISTINCT FROM :due_at
+                                  OR due_has_time IS DISTINCT FROM :due_has_time
+                                THEN NULL
+                                ELSE due_reminded_at
+                            END,
                             closed_at = :closed_at,
                             updated_at = now()
                         WHERE id = :id
@@ -196,7 +201,6 @@ class PostgresWorkItemRepository(SessionOwner):
                         "depends_on_id": item.depends_on_id,
                         "due_at": item.due_at,
                         "due_has_time": item.due_has_time,
-                        "due_reminded_at": item.due_reminded_at,
                         "closed_at": closed_at,
                     },
                 )
