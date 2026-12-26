@@ -36,6 +36,7 @@ from yuko.repositories.work_items import WorkItemRepository
 from yuko.services.memory import callback_data
 
 CLOSED_LIST_LIMIT = 10
+OPEN_BUTTON_LIMIT = 50
 ACTION_TTL = timedelta(days=1)
 TODO_TAKE_KIND = "todo_take"
 TODO_DONE_KIND = "todo_done"
@@ -55,6 +56,7 @@ class WorkContext:
     reply_to_user_id: int | None = None
     mentions: tuple[Mention, ...] = ()
     bot_id: int = 0
+    public_view: bool = False
 
 
 class WorkService:
@@ -141,7 +143,7 @@ class WorkService:
         rows: list[tuple[Button, ...]] = []
         for item in chosen:
             lines.append(await self._line(item, context))
-            if not closed:
+            if not closed and len(rows) < OPEN_BUTTON_LIMIT:
                 row = await self._list_buttons(item, context)
                 if row:
                     rows.append(row)
@@ -310,6 +312,7 @@ class WorkService:
             thread_id=thread_id,
             chat_type="private" if chat_id > 0 else "supergroup",
             language=language,
+            public_view=chat_id < 0,
         )
         item = await self._visible_item(item_id, context) if item_id else None
         if item is None:
@@ -325,7 +328,7 @@ class WorkService:
             )
         if verb == "done" and not can_edit(item, actor_id):
             return CallbackOutcome(toast=strings.TODO_FORBIDDEN, alert=True)
-        if verb == "take" and not await self._assignee_in_chat(actor_id, context):
+        if verb == "take" and not await self._tapper_can_take(actor_id, context):
             return CallbackOutcome(toast=strings.TODO_ASSIGNEE_UNKNOWN, alert=True)
         consumed = await self._pending.consume(action_id)
         if consumed is None:
@@ -352,10 +355,15 @@ class WorkService:
         if item.assignee_user_id == context.user_id and item.status == "doing":
             listed = await self.list_screen(context, closed=False)
             return CallbackOutcome(edit=listed, changed=True, toast=strings.TODO_ALREADY_YOURS)
-        status = "doing" if item.status == "open" else item.status
-        updated = await self._items.save(
-            replace(item, assignee_user_id=context.user_id, status=status)
-        )
+        updated = await self._items.take_if_open(item.id, context.user_id)
+        if updated is None:
+            listed = await self.list_screen(context, closed=False)
+            return CallbackOutcome(
+                edit=listed,
+                changed=True,
+                toast=strings.TODO_ALREADY_CLOSED,
+                alert=True,
+            )
         listed = await self.list_screen(context, closed=False)
         name = await self._person_label(updated.assignee_user_id, context)
         notice = strings.TODO_TAKEN.format(id=updated.id, name=escape(name))
@@ -368,9 +376,15 @@ class WorkService:
     async def _done_from_button(self, item: WorkItem, context: WorkContext) -> CallbackOutcome:
         strings = catalog(context.language)
         waiting = await self._waiting_on(item, context)
-        await self._items.save(
-            replace(item, status="done", closed_at=datetime.now(timezone.utc))
-        )
+        updated = await self._items.close_if_open(item.id, datetime.now(timezone.utc))
+        if updated is None:
+            listed = await self.list_screen(context, closed=False)
+            return CallbackOutcome(
+                edit=listed,
+                changed=True,
+                toast=strings.TODO_ALREADY_CLOSED,
+                alert=True,
+            )
         listed = await self.list_screen(context, closed=False)
         text = f"{strings.TODO_DONE_NOTICE.format(id=item.id)}\n\n{listed.text}"
         if waiting:
@@ -506,7 +520,7 @@ class WorkService:
         strings = catalog(context.language)
         if user_id is None:
             return strings.TODO_UNASSIGNED
-        if user_id == context.user_id:
+        if user_id == context.user_id and not context.public_view:
             return strings.TODO_YOU
         user = await self._users.get(user_id)
         if user and user.first_name:
@@ -569,3 +583,10 @@ class WorkService:
         if context.chat_type == "private":
             return user_id == context.chat_id or user_id == context.user_id
         return await self._chats.get_member(context.chat_id, user_id) is not None
+
+    async def _tapper_can_take(self, user_id: int, context: WorkContext) -> bool:
+        """A tap in this chat is enough. Membership is otherwise stored only after a message."""
+        if context.chat_type == "private":
+            return await self._assignee_in_chat(user_id, context)
+        await self._chats.touch_member(context.chat_id, user_id)
+        return True

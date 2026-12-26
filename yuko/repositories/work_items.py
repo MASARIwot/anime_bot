@@ -34,6 +34,10 @@ class WorkItemRepository(Protocol):
 
     async def save(self, item: WorkItem) -> WorkItem: ...
 
+    async def take_if_open(self, item_id: int, assignee_user_id: int) -> WorkItem | None: ...
+
+    async def close_if_open(self, item_id: int, closed_at: datetime) -> WorkItem | None: ...
+
     async def dependents_of(self, item_id: int) -> list[WorkItem]: ...
 
     async def list_pending_reminders(self) -> list[WorkItem]: ...
@@ -206,6 +210,46 @@ class PostgresWorkItemRepository(SessionOwner):
                 )
             ).one()
             return _item(row)
+
+    async def take_if_open(self, item_id: int, assignee_user_id: int) -> WorkItem | None:
+        async with self.session_scope() as session:
+            row = (
+                await session.execute(
+                    text(
+                        """
+                        UPDATE work_items SET
+                            assignee_user_id = :assignee_user_id,
+                            status = CASE WHEN status = 'open' THEN 'doing' ELSE status END,
+                            updated_at = now()
+                        WHERE id = :id
+                          AND status IN ('open', 'doing', 'blocked')
+                        RETURNING *
+                        """
+                    ),
+                    {"id": item_id, "assignee_user_id": assignee_user_id},
+                )
+            ).first()
+            return _item(row) if row else None
+
+    async def close_if_open(self, item_id: int, closed_at: datetime) -> WorkItem | None:
+        async with self.session_scope() as session:
+            row = (
+                await session.execute(
+                    text(
+                        """
+                        UPDATE work_items SET
+                            status = 'done',
+                            closed_at = :closed_at,
+                            updated_at = now()
+                        WHERE id = :id
+                          AND status IN ('open', 'doing', 'blocked')
+                        RETURNING *
+                        """
+                    ),
+                    {"id": item_id, "closed_at": closed_at},
+                )
+            ).first()
+            return _item(row) if row else None
 
     async def dependents_of(self, item_id: int) -> list[WorkItem]:
         async with self.session_scope() as session:

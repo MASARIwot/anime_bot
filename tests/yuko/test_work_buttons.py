@@ -128,7 +128,8 @@ async def test_anyone_in_the_chat_can_take_an_item(sessions) -> None:
     outcome = await _press(callbacks, take.callback_data or "", actor_id=9)
     assert outcome.changed
     assert outcome.edit is not None
-    assert "Петро" in outcome.edit.text or "ти" in outcome.edit.text
+    assert "Петро" in outcome.edit.text
+    assert "тепер на ти" not in outcome.edit.text
     stored = (await PostgresWorkItemRepository(sessions).list_in_thread(-100, 0))[0]
     assert stored.assignee_user_id == 9
     assert stored.status == "doing"
@@ -278,3 +279,62 @@ async def test_named_list_phrase_also_gets_buttons(sessions) -> None:
     assert listed.screen is not None
     assert listed.screen.rows
     assert listed.screen.rows[0][0].text.startswith("Взяти · ")
+
+
+@pytest.mark.asyncio
+async def test_take_accepts_a_member_who_has_not_spoken(sessions) -> None:
+    await _seed(sessions)
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=10, first_name="Марко", username="marko")
+    work = _service(sessions)
+    callbacks = _callbacks(sessions, work)
+    await work.handle_command("add Меню", _ctx())
+    listed = await work.handle_command("", _ctx())
+    take = _button(listed, "Взяти")
+    outcome = await _press(callbacks, take.callback_data or "", actor_id=10)
+    assert outcome.changed
+    stored = (await PostgresWorkItemRepository(sessions).list_in_thread(-100, 0))[0]
+    assert stored.assignee_user_id == 10
+    member = await PostgresChatRepository(sessions).get_member(-100, 10)
+    assert member is not None
+
+
+@pytest.mark.asyncio
+async def test_open_list_caps_buttons_at_fifty_items(sessions) -> None:
+    await _seed(sessions)
+    work = _service(sessions)
+    repo = PostgresWorkItemRepository(sessions)
+    for index in range(51):
+        await repo.create(
+            chat_id=-100,
+            thread_id=0,
+            created_by=7,
+            visibility="chat",
+            title=f"Справа {index + 1}",
+            assignee_user_id=7,
+        )
+    listed = await work.handle_command("", _ctx())
+    assert listed.text.count("Справа ") == 51
+    assert len(listed.rows) == 50
+    assert sum(len(row) for row in listed.rows) == 100
+
+
+@pytest.mark.asyncio
+async def test_take_does_not_reopen_an_item_closed_first(sessions) -> None:
+    await _seed(sessions)
+    work = _service(sessions)
+    callbacks = _callbacks(sessions, work)
+    repo = PostgresWorkItemRepository(sessions)
+    await work.handle_command("add Молоко", _ctx())
+    listed = await work.handle_command("", _ctx())
+    take = _button(listed, "Взяти")
+    done = _button(listed, "Готово")
+    closed = await _press(callbacks, done.callback_data or "", actor_id=7)
+    assert closed.changed
+    stale_take = await _press(callbacks, take.callback_data or "", actor_id=9)
+    assert stale_take.alert
+    stored = (await repo.list_in_thread(-100, 0))[0]
+    assert stored.status == "done"
+    assert stored.assignee_user_id == 7
+    missed = await repo.take_if_open(stored.id, 9)
+    assert missed is None
