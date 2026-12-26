@@ -267,9 +267,13 @@ _FAVORABLE_OUTCOME = re.compile(
 # A cue in an earlier clause, or behind a content word, does not.
 _CLAUSE_BREAK = re.compile(r"[,;:.!?…]|\b(?:і|й|та|and|or)\b", re.IGNORECASE)
 _NEGATION_WORD = re.compile(
-    r"^(?:не|без|not|no|without|cannot|уникн\w*|уника\w*|avoid(?:s|ed|ing)?)$",
+    r"^(?:не|not|no|cannot|уникн\w*|уника\w*|avoid(?:s|ed|ing)?)$",
     re.IGNORECASE,
 )
+# «без провалу» / "without a failure" negate the outcome. «без нього» / "without her"
+# are circumstances and must not flip polarity.
+_ABSENCE_CUE = re.compile(r"^(?:без|without)$", re.IGNORECASE)
+_ABSENCE_FILLER = re.compile(r"^(?:a|an|the|any)$", re.IGNORECASE)
 _NEGATION_FILLER = re.compile(
     r"^(?:"
     r"він|вона|воно|вони|я|ти|ми|ви|мене|мені|мною|тебе|тобі|"
@@ -298,11 +302,16 @@ def _negated_nearby(prefix: str) -> bool:
     clause = _CLAUSE_BREAK.split(prefix)[-1]
     words = re.findall(r"[\w'’ʼ]+", clause)
     skipped = 0
+    skipped_circumstance = False
     for word in reversed(words):
+        if _ABSENCE_CUE.fullmatch(word):
+            return not skipped_circumstance
         if _is_negation_cue(word):
             return True
         if skipped >= _NEGATION_FILLER_LIMIT or _NEGATION_FILLER.fullmatch(word) is None:
             return False
+        if _ABSENCE_FILLER.fullmatch(word) is None:
+            skipped_circumstance = True
         skipped += 1
     return False
 
