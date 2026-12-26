@@ -270,19 +270,30 @@ _NEGATION_WORD = re.compile(
     r"^(?:не|not|no|cannot|уникн\w*|уника\w*|avoid(?:s|ed|ing)?)$",
     re.IGNORECASE,
 )
-# «без провалу» / "without a failure" negate the outcome. «без нього» / "without her"
-# are circumstances and must not flip polarity.
+# «без провалу» / "without her failing" negate the outcome. A finite auxiliary
+# between the cue and the outcome, as in «без нього буде провал», is a circumstance.
 _ABSENCE_CUE = re.compile(r"^(?:без|without)$", re.IGNORECASE)
-_ABSENCE_FILLER = re.compile(r"^(?:a|an|the|any)$", re.IGNORECASE)
+_FINITE_AUX = re.compile(
+    r"^(?:"
+    r"буде|будеш|будемо|будете|будуть|буду|"
+    r"матиме|матиму|матимеш|матимемо|матимете|матимуть|"
+    r"був|була|було|були|"
+    r"will|would|do|does|did|is|are|am|was|were|"
+    r"can|could|should|have|has|had"
+    r")$",
+    re.IGNORECASE,
+)
 _NEGATION_FILLER = re.compile(
     r"^(?:"
     r"він|вона|воно|вони|я|ти|ми|ви|мене|мені|мною|тебе|тобі|"
     r"нього|неї|них|нас|вас|нам|вам|"
+    r"його|її|їх|мій|моя|моє|мої|твій|наш|ваш|"
     r"в|у|на|до|з|із|зі|для|про|"
     r"буде|будеш|будемо|будете|будуть|буду|"
     r"матиме|матиму|матимеш|матимемо|матимете|матимуть|"
     r"може|можуть|"
     r"he|she|it|they|we|you|i|him|her|them|me|us|"
+    r"his|hers|their|our|your|my|"
     r"a|an|the|any|be|been|being|will|would|do|does|did|"
     r"have|has|had|is|are|am|can|could|should|there"
     r")$",
@@ -302,16 +313,16 @@ def _negated_nearby(prefix: str) -> bool:
     clause = _CLAUSE_BREAK.split(prefix)[-1]
     words = re.findall(r"[\w'’ʼ]+", clause)
     skipped = 0
-    skipped_circumstance = False
+    skipped_finite = False
     for word in reversed(words):
         if _ABSENCE_CUE.fullmatch(word):
-            return not skipped_circumstance
+            return not skipped_finite
         if _is_negation_cue(word):
             return True
         if skipped >= _NEGATION_FILLER_LIMIT or _NEGATION_FILLER.fullmatch(word) is None:
             return False
-        if _ABSENCE_FILLER.fullmatch(word) is None:
-            skipped_circumstance = True
+        if _FINITE_AUX.fullmatch(word):
+            skipped_finite = True
         skipped += 1
     return False
 
