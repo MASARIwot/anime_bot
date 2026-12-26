@@ -153,8 +153,13 @@ def _whole_phrase_pattern(phrases: tuple[str, ...]) -> re.Pattern[str]:
 # Demonstratives only, so «що на цьому фото» matches without treating
 # «що на столі фото немає» as a nearby-media ask.
 _NEARBY_FILLER = (
-    r"(?:\s+(?:цьому|цій|цим|цих|це|цей|ця|того|тій|тому|тих|"
-    r"там|тут|ось|this|that|these|those|the)(?!\w)){0,2}"
+    r"(?:\s+(?:"
+    r"оцьому|оцього|оцій|оцим|оцих|оцими|оцьою|оцей|оця|оце|оці|"
+    r"цьому|цього|цій|цим|цих|цими|цьою|цей|ця|це|ці|цю|"
+    r"отім|отій|отією|оті|оту|оте|ота|отой|"
+    r"тому|того|тій|тим|тих|тими|тією|той|ті|ту|те|"
+    r"там|тут|ось|this|that|these|those|the"
+    r")(?!\w)){0,2}"
 )
 _NEARBY_MEDIA_NOUN = re.compile(
     r"фото|фотц|фоті|картин|photo|image|picture|clip|video|скрін|зображ",
