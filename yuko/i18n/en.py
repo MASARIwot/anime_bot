@@ -249,6 +249,9 @@ CATALOG_BROWSE_MENU = "Menu"
 CATALOG_BROWSE_EMPTY = "I couldn’t build that menu set right now. Try again later."
 CATALOG_BROWSE_NO_PHOTO = "No direct catalog image — keeping the text."
 CATALOG_BROWSE_WAIT = "Wait…"
+CHARACTER_MENU_ASK_ROSTER = (
+    "Which roster should I open: «genshin menu», «primarch menu», or «tarot menu»?"
+)
 TAROT_PREV = "Previous"
 TAROT_NEXT = "Next"
 TAROT_GROUP_REPEAT = "I just dealt your cards — flip through that spread above."

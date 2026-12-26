@@ -250,6 +250,9 @@ CATALOG_BROWSE_MENU = "Меню"
 CATALOG_BROWSE_EMPTY = "Не зібрала набір для меню зараз. Спробуй пізніше."
 CATALOG_BROWSE_NO_PHOTO = "Прямого зображення в каталозі немає — лишаю текст."
 CATALOG_BROWSE_WAIT = "Чекай…"
+CHARACTER_MENU_ASK_ROSTER = (
+    "Який ростер відкрити: «меню genshin», «меню примархів» чи «меню таро»?"
+)
 TAROT_PREV = "Попередня"
 TAROT_NEXT = "Наступна"
 TAROT_GROUP_REPEAT = "Я щойно розклала тобі карти — гортай той розклад вище."

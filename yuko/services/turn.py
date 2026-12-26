@@ -19,6 +19,7 @@ from yuko.domain.catalog_browse import (
     looks_like_catalog_browse,
     parse_catalog_browse_ask,
 )
+from yuko.domain.character_menu import looks_like_unnamed_character_menu_ask
 from yuko.domain.tarot import DealtSpread, looks_like_tarot_spread, parse_tarot_spread_ask
 from yuko.domain.forecast import ForecastOddsPolicy, gives_percentages
 from yuko.domain.gap import GapKind
@@ -660,6 +661,9 @@ class TurnService:
         early = await self.catalog_browse(state)
         if early is not None:
             return early
+        early = await self.character_menu(state)
+        if early is not None:
+            return early
         early = await self.work_list(state)
         if early is not None:
             return early
@@ -863,8 +867,13 @@ class TurnService:
         await self.admit(state)
         request = state.request
         if found.kind in {"poll_draft", "poll_fix_reply"} and self._polls is not None:
-            # A named catalog menu or tarot spread is not a poll correction or a cancel.
-            if looks_like_catalog_browse(state.text) or looks_like_tarot_spread(state.text):
+            # A named catalog menu, unnamed character menu, or tarot spread is
+            # not a poll correction or a cancel.
+            if (
+                looks_like_catalog_browse(state.text)
+                or looks_like_unnamed_character_menu_ask(state.text)
+                or looks_like_tarot_spread(state.text)
+            ):
                 await self._polls.drop_open(request)
                 return None
             return await self._polls.handle_reply(request, found, state.language)
@@ -1071,6 +1080,36 @@ class TurnService:
             return None
         state.steps.append("catalog_browse")
         return await self._open_catalog_browse(state, ask)
+
+    async def character_menu(self, state: _TurnState) -> TurnResult | None:
+        """Unnamed «меню з персонажами»: ask which roster before recall or models.
+
+        Named catalog sets already opened above. This ask is not the café board,
+        not a button-menu poll, and not a new unnamed catalog set.
+        """
+        request = state.request
+        has_bytes = bool(request.media_bytes_list or request.media_bytes)
+        if wants_media_analysis(state.text, request.media_kind, has_bytes=has_bytes):
+            return None
+        if not looks_like_unnamed_character_menu_ask(state.text):
+            return None
+        state.steps.append("character_menu")
+        text = catalog(state.language).CHARACTER_MENU_ASK_ROSTER
+        self._clock.mark(request.chat_id)
+        await self._messages.add(
+            chat_id=request.chat_id,
+            thread_id=request.thread_id,
+            user_id=request.user_id,
+            role="assistant",
+            content=text,
+        )
+        if request.chat_type in {"group", "supergroup"}:
+            self._note_presence(state)
+        return self._result(
+            state,
+            "reply",
+            (OutgoingMessage(text=text),),
+        )
 
     async def recall(self, state: _TurnState) -> None:
         state.steps.append("recall")
@@ -2072,9 +2111,13 @@ class TurnService:
         """Draft or send a poll. Missing asks fall through to ordinary chat."""
         if self._polls is None:
             return None
-        if looks_like_catalog_browse(state.text) or looks_like_tarot_spread(state.text):
-            # Named catalog menus and tarot spreads stay off the poll path,
-            # even if classify says poll_create.
+        if (
+            looks_like_catalog_browse(state.text)
+            or looks_like_unnamed_character_menu_ask(state.text)
+            or looks_like_tarot_spread(state.text)
+        ):
+            # Named catalog menus, unnamed character menus, and tarot spreads
+            # stay off the poll path, even if classify says poll_create.
             return None
         if not looks_like_poll_ask(state.text) and state.intent != "poll_create":
             return None

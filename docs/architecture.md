@@ -122,7 +122,7 @@ Compose sets `DATABASE_URL` to the in-stack `postgres` service. `yuko` also join
 
 ## Catalog browse + cache
 
-Reusable café UX: named set → inline menu → photo + short sourced blurb → **Далі** / **Меню**. Ask → parse the browse phrase and open the menu before recall, vibe, or intent (no LLM reply). New sets plug in as providers on `CatalogBrowseService`, not Warhammer-only forks. In groups, a named-set catalog ask (`looks_like_catalog_browse`) opens the reply gate without @ or «Юко»; bare «меню» stays silent. An empty live set still returns the honest empty-menu copy.
+Named set → inline menu → photo + short sourced blurb → **Далі** / **Меню**. Ask → parse and open the menu before recall, vibe, or intent. New sets plug in as `CatalogBrowseService` providers. In groups, `looks_like_catalog_browse` opens the reply gate without @ or «Юко»; bare «меню» stays silent. An empty live set stays honest. Unnamed «меню з персонажами» asks which named roster (`TurnService.character_menu`).
 
 | Module | Responsibility |
 |---|---|
