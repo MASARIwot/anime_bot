@@ -96,7 +96,7 @@ _CANNOT_ATTACH = re.compile(
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?…])\s+")
 _ART_CONTEXT = re.compile(
     r"(?i)\b(?:"
-    r"арт(?:а|у|ом|і|и|ів|ам|ами|ах|ы|ов|ам|ами|ах)?|"
+    r"арт(?:у|ом|і|и|ів|ам|ами|ах|ы|ов)?|"
     r"arts?|постери?|постер(?:а|у|ом|і|ів|ам|ами|ах)?|"
     r"posters?|фото|фотк\w*|зображен\w*|картинк\w*|"
     r"images?|pictures?|photos?"
