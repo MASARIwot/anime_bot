@@ -1761,17 +1761,19 @@ class TurnService:
         last_text = await self._last_assistant_text(state)
         if not last_text:
             return
-        # A new remember candidate must still reach persist, even if the
-        # model reply matches the previous hold line.
-        if draft.remember:
-            return
         # Live TEST: the model paraphrases ARIA on «так подивися», so a 0.82
         # near-duplicate check misses. A look-again after a prior answer is enough.
+        # Collapse even when the draft still has remember candidates, so a
+        # follow-up cannot restate a fact that is still waiting for Save / Skip.
         if looks_like_look_again(state.text):
             state.steps.append("dedupe_reply")
             state.draft = self._already_said_draft(state, draft)
             return
         if not replies_are_near_duplicates(draft.text, last_text):
+            return
+        # A new remember candidate must still reach persist, even if the
+        # model reply matches the previous hold line.
+        if draft.remember:
             return
         # Always collapse near-duplicates; short nudges are the live TEST case.
         if looks_like_repeat_nudge(state.text) or replies_are_near_duplicates(

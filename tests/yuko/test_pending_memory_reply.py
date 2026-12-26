@@ -359,6 +359,39 @@ async def test_look_again_after_hold_does_not_restate_the_pending_fact(sessions)
 
 
 @pytest.mark.asyncio
+async def test_look_again_with_ordinary_remember_does_not_restate_pending_fact(
+    sessions,
+) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    first = ReplyDraft(
+        text=UA_LEAK,
+        remember=(
+            RememberCandidate(key=UA_KEY, value=UA_VALUE, sensitivity="uncertain"),
+        ),
+        language="uk",
+    )
+    turns, reply, _intent, _vibe = await build_turns(sessions, reply=FakeReply(first))
+    opened = await turns.handle(
+        turn(text="Юко, запам'ятай, будь ласка: можливо, мій паперовий дракончик зветься Бузко.")
+    )
+    assert opened.messages[0].text == uk.MEMORY_PENDING_GROUP_REPLY
+    reply.draft = ReplyDraft(
+        text=UA_LEAK,
+        remember=(ordinary_fact("улюблений напій", "фіолетовий чай Лавандо"),),
+        language="uk",
+    )
+    second = await turns.handle(turn(text="так подивися", telegram_message_id=11))
+    assert second.confirmations == ()
+    assert second.messages[0].text == "Так, як уже казала щойно."
+    assert "Бузко" not in second.messages[0].text
+    assert UA_KEY not in second.messages[0].text
+    assert "dedupe_reply" in second.steps
+    stored = await PostgresFactRepository(sessions).get(7, -100, "улюблений напій")
+    assert stored is None
+
+
+@pytest.mark.asyncio
 async def test_ordinary_alright_still_collapses_on_look_again(sessions) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")
