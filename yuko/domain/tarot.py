@@ -311,7 +311,7 @@ _OUTCOME_COMPLEMENT = re.compile(
     re.IGNORECASE,
 )
 _VDAL_VERB = re.compile(
-    r"^вдал(?:ося|ось|ась|ася|ися|ись)$",
+    r"^вдал(?:ося|ось|ась|ася|ися|ись|и)$",
     re.IGNORECASE,
 )
 _AMBIGUOUS_OUTCOME = re.compile(
@@ -324,6 +324,8 @@ def _is_outcome_complement(outcome: str) -> bool:
     if _VDAL_VERB.fullmatch(outcome):
         return False
     return _OUTCOME_COMPLEMENT.fullmatch(outcome) is not None
+
+
 _NEGATION_FILLER = re.compile(
     r"^(?:"
     r"він|вона|воно|вони|я|ти|ми|ви|мене|мені|мною|тебе|тобі|"

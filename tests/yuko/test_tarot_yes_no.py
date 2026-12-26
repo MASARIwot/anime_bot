@@ -99,6 +99,7 @@ def test_live_potter_ask_is_a_failure_yes_no() -> None:
     assert yes_no_polarity("чи без нього виграє") is YesNoPolarity.FAVORABLE
     assert yes_no_polarity("чи без нього виграватиме") is YesNoPolarity.FAVORABLE
     assert yes_no_polarity("чи без нього вдалося") is YesNoPolarity.FAVORABLE
+    assert yes_no_polarity("чи без нього вдали") is YesNoPolarity.FAVORABLE
     assert yes_no_polarity("чи без нього провалить") is YesNoPolarity.UNFAVORABLE
     assert yes_no_polarity("чи без нього провалюватиме") is YesNoPolarity.UNFAVORABLE
     assert yes_no_polarity("без її провального") is YesNoPolarity.FAVORABLE
