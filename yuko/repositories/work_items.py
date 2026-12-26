@@ -24,6 +24,8 @@ class WorkItemRepository(Protocol):
         progress_note: str | None = None,
         blocker_note: str | None = None,
         depends_on_id: int | None = None,
+        due_at: datetime | None = None,
+        due_has_time: bool = False,
     ) -> WorkItem: ...
 
     async def get(self, item_id: int) -> WorkItem | None: ...
@@ -56,6 +58,8 @@ def _item(row: object) -> WorkItem:
         created_at=data["created_at"],
         updated_at=data["updated_at"],
         closed_at=data["closed_at"],
+        due_at=data["due_at"],
+        due_has_time=bool(data["due_has_time"]),
     )
 
 
@@ -80,6 +84,8 @@ class PostgresWorkItemRepository(SessionOwner):
         progress_note: str | None = None,
         blocker_note: str | None = None,
         depends_on_id: int | None = None,
+        due_at: datetime | None = None,
+        due_has_time: bool = False,
     ) -> WorkItem:
         async with self.session_scope() as session:
             row = (
@@ -89,11 +95,11 @@ class PostgresWorkItemRepository(SessionOwner):
                         INSERT INTO work_items (
                             chat_id, thread_id, created_by, visibility, title, status,
                             assignee_user_id, progress_note, blocker_note, depends_on_id,
-                            created_at, updated_at, closed_at
+                            due_at, due_has_time, created_at, updated_at, closed_at
                         ) VALUES (
                             :chat_id, :thread_id, :created_by, :visibility, :title, :status,
                             :assignee_user_id, :progress_note, :blocker_note, :depends_on_id,
-                            now(), now(), NULL
+                            :due_at, :due_has_time, now(), now(), NULL
                         )
                         RETURNING *
                         """
@@ -109,6 +115,8 @@ class PostgresWorkItemRepository(SessionOwner):
                         "progress_note": progress_note,
                         "blocker_note": blocker_note,
                         "depends_on_id": depends_on_id,
+                        "due_at": due_at,
+                        "due_has_time": due_has_time,
                     },
                 )
             ).one()
@@ -155,6 +163,8 @@ class PostgresWorkItemRepository(SessionOwner):
                             progress_note = :progress_note,
                             blocker_note = :blocker_note,
                             depends_on_id = :depends_on_id,
+                            due_at = :due_at,
+                            due_has_time = :due_has_time,
                             closed_at = :closed_at,
                             updated_at = now()
                         WHERE id = :id
@@ -170,6 +180,8 @@ class PostgresWorkItemRepository(SessionOwner):
                         "progress_note": item.progress_note,
                         "blocker_note": item.blocker_note,
                         "depends_on_id": item.depends_on_id,
+                        "due_at": item.due_at,
+                        "due_has_time": item.due_has_time,
                         "closed_at": closed_at,
                     },
                 )

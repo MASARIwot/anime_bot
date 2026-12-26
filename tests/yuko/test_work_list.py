@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 from aiogram.filters import CommandObject
@@ -10,10 +11,13 @@ from aiogram.types import Chat, Message, User
 
 from tests.yuko.helpers import build_turns, turn
 from yuko.domain.work import (
+    DueMoment,
     can_edit,
     can_view,
     default_visibility,
     dependency_cycle,
+    due_is_overdue,
+    parse_due_text,
     parse_todo_command,
     parse_work_phrase,
 )
@@ -27,11 +31,16 @@ from yuko.telegram.context import BotIdentity
 from yuko.telegram.handlers.commands import cmd_todo
 
 
-def _service(sessions) -> WorkService:
+KYIV = ZoneInfo("Europe/Kyiv")
+FROZEN_NOW = datetime(2026, 12, 26, 12, 0, tzinfo=KYIV)
+
+
+def _service(sessions, clock=None) -> WorkService:
     return WorkService(
         PostgresWorkItemRepository(sessions),
         PostgresUserRepository(sessions),
         PostgresChatRepository(sessions),
+        clock=clock,
     )
 
 
@@ -77,6 +86,14 @@ def test_group_default_is_shared_and_todo_parser_covers_commands() -> None:
     assert parse_todo_command("3 done").action == "close"
     assert parse_todo_command("3 cancel").action == "cancel"
     assert parse_todo_command("done").action == "list_done"
+    due = parse_todo_command("3 due завтра")
+    assert due.action == "due" and due.item_id == 3 and due.due_text == "завтра"
+    timed = parse_todo_command("3 due 27.12 18:00")
+    assert timed.action == "due" and timed.due_text == "27.12 18:00"
+    cleared = parse_todo_command("3 due none")
+    assert cleared.action == "due" and cleared.clear_due
+    empty = parse_todo_command("3 due")
+    assert empty.action == "due" and empty.due_text == ""
 
 
 def test_named_phrases_match_and_ordinary_chat_does_not() -> None:
@@ -91,8 +108,104 @@ def test_named_phrases_match_and_ordinary_chat_does_not() -> None:
     assert blocked is not None and blocked.action == "block"
     depends = parse_work_phrase("Юко, справа 4 залежить від 3")
     assert depends is not None and depends.depends_on_id == 3
+    due = parse_work_phrase("Юко, справа 3 до завтра")
+    assert due is not None and due.action == "due" and due.due_text == "завтра"
+    timed = parse_work_phrase("Юко, справа 3 до 27.12 18:00")
+    assert timed is not None and timed.due_text == "27.12 18:00"
+    cleared = parse_work_phrase("Юко, справа 3 без дати")
+    assert cleared is not None and cleared.clear_due
+    english = parse_work_phrase("Yuko, todo 3 due tomorrow")
+    assert english is not None and english.action == "due" and english.due_text == "tomorrow"
     assert parse_work_phrase("сьогодні треба купити молоко") is None
     assert parse_work_phrase("меню геншин") is None
+
+
+def test_due_parser_covers_date_only_datetime_and_clear() -> None:
+    today = parse_due_text("сьогодні", FROZEN_NOW)
+    assert isinstance(today, DueMoment) and not today.has_time
+    assert today.at.astimezone(KYIV).date().isoformat() == "2026-12-26"
+    tomorrow = parse_due_text("завтра", FROZEN_NOW)
+    assert isinstance(tomorrow, DueMoment) and not tomorrow.has_time
+    assert tomorrow.at.astimezone(KYIV).date().isoformat() == "2026-12-27"
+    friday = parse_due_text("пʼятниця", FROZEN_NOW)
+    assert isinstance(friday, DueMoment)
+    assert friday.at.astimezone(KYIV).date().isoformat() == "2027-01-01"
+    dated = parse_due_text("27.12", FROZEN_NOW)
+    assert isinstance(dated, DueMoment) and not dated.has_time
+    timed = parse_due_text("27.12 18:00", FROZEN_NOW)
+    assert isinstance(timed, DueMoment) and timed.has_time
+    local = timed.at.astimezone(KYIV)
+    assert local.hour == 18 and local.minute == 0
+    assert parse_due_text("none", FROZEN_NOW) == "clear"
+    assert parse_due_text("без дати", FROZEN_NOW) == "clear"
+    assert parse_due_text("коли вийде", FROZEN_NOW) is None
+    assert parse_due_text("32.12", FROZEN_NOW) is None
+
+
+def test_overdue_uses_kyiv_day_or_clock() -> None:
+    from yuko.domain.work import WorkItem
+
+    created = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    date_only = WorkItem(
+        id=1,
+        chat_id=-100,
+        thread_id=0,
+        created_by=7,
+        visibility="chat",
+        title="молоко",
+        status="open",
+        assignee_user_id=7,
+        progress_note=None,
+        blocker_note=None,
+        depends_on_id=None,
+        created_at=created,
+        updated_at=created,
+        closed_at=None,
+        due_at=datetime(2026, 12, 26, 0, 0, tzinfo=KYIV).astimezone(timezone.utc),
+        due_has_time=False,
+    )
+    timed = WorkItem(
+        id=2,
+        chat_id=-100,
+        thread_id=0,
+        created_by=7,
+        visibility="chat",
+        title="меню",
+        status="doing",
+        assignee_user_id=7,
+        progress_note=None,
+        blocker_note=None,
+        depends_on_id=None,
+        created_at=created,
+        updated_at=created,
+        closed_at=None,
+        due_at=datetime(2026, 12, 26, 11, 0, tzinfo=KYIV).astimezone(timezone.utc),
+        due_has_time=True,
+    )
+    closed = WorkItem(
+        id=3,
+        chat_id=-100,
+        thread_id=0,
+        created_by=7,
+        visibility="chat",
+        title="старе",
+        status="done",
+        assignee_user_id=7,
+        progress_note=None,
+        blocker_note=None,
+        depends_on_id=None,
+        created_at=created,
+        updated_at=created,
+        closed_at=created,
+        due_at=datetime(2026, 12, 20, 0, 0, tzinfo=KYIV).astimezone(timezone.utc),
+        due_has_time=False,
+    )
+    noon = datetime(2026, 12, 26, 12, 0, tzinfo=KYIV)
+    next_morning = datetime(2026, 12, 27, 0, 1, tzinfo=KYIV)
+    assert not due_is_overdue(date_only, noon)
+    assert due_is_overdue(date_only, next_morning)
+    assert due_is_overdue(timed, noon)
+    assert not due_is_overdue(closed, next_morning)
 
 
 def test_cycle_check_and_edit_rules() -> None:
@@ -312,3 +425,81 @@ async def test_english_catalog_lists_the_work_list(sessions) -> None:
     listed = await work.handle_command("", _ctx(language="en", user_id=8))
     assert "Work list" in listed.text
     assert "Buy milk" in listed.text
+
+
+@pytest.mark.asyncio
+async def test_due_date_shows_on_list_and_detail(sessions) -> None:
+    await _seed(sessions)
+    work = _service(sessions, clock=lambda: FROZEN_NOW)
+    await work.handle_command("add Молоко", _ctx())
+    item_id = (await PostgresWorkItemRepository(sessions).list_in_thread(-100, 0))[0].id
+    dated = await work.handle_command(f"{item_id} due завтра", _ctx())
+    assert "Термін: 27.12." in dated.text
+    assert "прострочено" not in dated.text
+    listed = await work.handle_command("", _ctx(user_id=8))
+    assert "до 27.12" in listed.text
+    timed = await work.handle_command(f"{item_id} due 27.12 18:00", _ctx())
+    assert "Термін: 27.12 18:00." in timed.text
+    stored = await PostgresWorkItemRepository(sessions).get(item_id)
+    assert stored is not None
+    assert stored.due_has_time
+    assert stored.due_at is not None
+
+
+@pytest.mark.asyncio
+async def test_overdue_open_item_is_marked_and_closed_keeps_the_date(sessions) -> None:
+    await _seed(sessions)
+    work = _service(sessions, clock=lambda: FROZEN_NOW)
+    repo = PostgresWorkItemRepository(sessions)
+    await work.handle_command("add Молоко", _ctx())
+    item_id = (await repo.list_in_thread(-100, 0))[0].id
+    await work.handle_command(f"{item_id} due 25.12", _ctx())
+    listed = await work.handle_command("", _ctx())
+    assert "прострочено" in listed.text
+    shown = await work.handle_command(str(item_id), _ctx())
+    assert "прострочено" in shown.text
+    closed = await work.handle_command(f"{item_id} done", _ctx())
+    assert "Термін: 25.12." in closed.text
+    assert "прострочено" not in closed.text
+    kept = await repo.get(item_id)
+    assert kept is not None and kept.due_at is not None
+    done_list = await work.handle_command("done", _ctx())
+    assert "до 25.12" in done_list.text
+    assert "прострочено" not in done_list.text
+
+
+@pytest.mark.asyncio
+async def test_only_creator_and_assignee_can_set_or_clear_due(sessions) -> None:
+    await _seed(sessions)
+    work = _service(sessions, clock=lambda: FROZEN_NOW)
+    await work.handle_command("add Меню", _ctx())
+    item_id = (await PostgresWorkItemRepository(sessions).list_in_thread(-100, 0))[0].id
+    denied = await work.handle_command(f"{item_id} due завтра", _ctx(user_id=9))
+    assert "лише автор і виконавець" in denied.text
+    allowed = await work.handle_command(f"{item_id} due завтра", _ctx(user_id=7))
+    assert "27.12" in allowed.text
+    await work.handle_command(f"{item_id} assign @ira", _ctx(user_id=7))
+    by_assignee = await work.handle_command(f"{item_id} due 28.12 09:30", _ctx(user_id=8))
+    assert "28.12 09:30" in by_assignee.text
+    cleared = await work.handle_command(f"{item_id} due none", _ctx(user_id=8))
+    assert "Термін:" not in cleared.text
+    stored = await PostgresWorkItemRepository(sessions).get(item_id)
+    assert stored is not None
+    assert stored.due_at is None
+    unclear = await work.handle_command(f"{item_id} due коли вийде", _ctx(user_id=7))
+    assert "Не зрозуміла дату" in unclear.text
+
+
+@pytest.mark.asyncio
+async def test_named_phrase_sets_due_date(sessions) -> None:
+    await _seed(sessions)
+    work = _service(sessions, clock=lambda: FROZEN_NOW)
+    turns, _reply, _intent, _vibe = await build_turns(sessions, work=work)
+    created = await turns.handle(turn(text="Юко, додай справу: замовити молоко"))
+    assert created.kind == "reply"
+    item_id = (await PostgresWorkItemRepository(sessions).list_in_thread(-100, 0))[0].id
+    due = await turns.handle(turn(text=f"Юко, справа {item_id} до завтра", telegram_message_id=21))
+    assert due.kind == "reply"
+    assert "27.12" in due.messages[0].text
+    listed = await turns.handle(turn(text="Юко, список справ", telegram_message_id=22))
+    assert "до 27.12" in listed.messages[0].text

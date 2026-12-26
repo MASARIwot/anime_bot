@@ -58,7 +58,7 @@ async def test_migrations_create_schema_and_are_idempotent(settings: ConfigLoade
             names = {row[0] for row in rows}
             assert EXPECTED_TABLES <= names
             version = await connection.scalar(text("SELECT version_num FROM alembic_version"))
-            assert version == "0008_work_items"
+            assert version == "0009_work_item_due"
             indexes = (
                 await connection.execute(
                     text("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'")
@@ -69,6 +69,15 @@ async def test_migrations_create_schema_and_are_idempotent(settings: ConfigLoade
             assert "ix_messages_chat_user_created" in index_names
             assert "ix_watch_tasks_due" in index_names
             assert "ix_work_items_chat_thread" in index_names
+            due_columns = (
+                await connection.execute(
+                    text(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_name = 'work_items' AND column_name IN ('due_at', 'due_has_time')"
+                    )
+                )
+            ).scalars().all()
+            assert set(due_columns) == {"due_at", "due_has_time"}
         await prepare_schema(engine, settings.database_url)
         async with engine.connect() as connection:
             count = await connection.scalar(text("SELECT COUNT(*) FROM blocklist_keywords"))
@@ -114,6 +123,39 @@ async def test_full_text_backfill_marks_only_stored_spreads(settings: ConfigLoad
                 )
             ).scalars().all()
         assert marked == [1, 3]
+    finally:
+        await asyncio.to_thread(downgrade_base, settings.database_url)
+        await prepare_schema(engine, settings.database_url)
+        await dispose_engine(engine)
+
+
+@pytest.mark.asyncio
+async def test_work_item_due_migration_keeps_existing_rows(settings: ConfigLoader) -> None:
+    config = alembic_config(settings.database_url)
+    engine = create_engine(settings)
+    try:
+        await asyncio.to_thread(downgrade_base, settings.database_url)
+        await asyncio.to_thread(command.upgrade, config, "0008_work_items")
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    "INSERT INTO work_items ("
+                    "chat_id, thread_id, created_by, visibility, title, status, assignee_user_id"
+                    ") VALUES (-100, 0, 7, 'chat', 'молоко', 'open', 7)"
+                )
+            )
+        await asyncio.to_thread(upgrade_head, settings.database_url)
+        async with engine.connect() as connection:
+            row = (
+                await connection.execute(
+                    text("SELECT title, due_at, due_has_time FROM work_items")
+                )
+            ).one()
+            version = await connection.scalar(text("SELECT version_num FROM alembic_version"))
+        assert row.title == "молоко"
+        assert row.due_at is None
+        assert row.due_has_time is False
+        assert version == "0009_work_item_due"
     finally:
         await asyncio.to_thread(downgrade_base, settings.database_url)
         await prepare_schema(engine, settings.database_url)
