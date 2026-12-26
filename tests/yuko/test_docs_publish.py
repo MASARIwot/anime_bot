@@ -926,3 +926,60 @@ async def test_restart_reuses_ukrainian_capabilities_continuation_page(
     assert f"https://telegra.ph/{continuation}" in str(first_after["content"])
     assert "Наступна сторінка" in str(first_after["content"])
     assert "Попередня сторінка" in str(_latest_page(client, continuation)["content"])
+
+
+@pytest.mark.asyncio
+async def test_failed_first_page_rewrite_keeps_the_replacement_continuation(
+    monkeypatch: pytest.MonkeyPatch, settings: ConfigLoader, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("TELEGRAPH_ACCESS_TOKEN", "configured-token")
+    monkeypatch.setenv("TELEGRAPH_DOCS_PATH", "Stable-Arch-Path")
+    configured = ConfigLoader.from_environment(_env_file=None)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    client = FakeTelegraph()
+    docs = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams()
+    )
+
+    first = await docs.publish("architecture")
+    continuation = next(item["path"] for item in client.created)
+    client.fail_edit_paths.update({continuation, "Stable-Arch-Path"})
+    original_create = client.create_page
+    creates_left = {"n": 1}
+
+    async def create_one_replacement(**kwargs):
+        if creates_left["n"] <= 0:
+            raise TelegraphError("CREATE_FAILED")
+        creates_left["n"] -= 1
+        return await original_create(**kwargs)
+
+    client.create_page = create_one_replacement
+    with pytest.raises(TelegraphError):
+        await docs.publish("architecture")
+
+    replacement = next(
+        item["path"] for item in client.created if item["path"] != continuation
+    )
+    assert f"https://telegra.ph/{continuation}" in str(
+        _latest_page(client, first.path)["content"]
+    )
+
+    client.fail_edit_paths.clear()
+    client.create_page = original_create
+    created_before_retry = len(client.created)
+    again = await docs.publish("architecture")
+
+    assert again.path == first.path
+    assert len(client.created) == created_before_retry
+    first_after = _latest_page(client, again.path)
+    assert f"https://telegra.ph/{replacement}" in str(first_after["content"])
+    assert f"https://telegra.ph/{continuation}" not in str(first_after["content"])
+    assert "Previous page" in str(_latest_page(client, replacement)["content"])

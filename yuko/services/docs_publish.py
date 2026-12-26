@@ -171,6 +171,10 @@ class DocsPublishService:
         first_path = self._paths.get((doc_id, language, 0))
         if not first_path:
             return
+        # Keep paths this process already wrote. A failed first-page rewrite can
+        # leave the live page pointing at an older continuation than memory.
+        if (doc_id, language, 1) in self._paths:
+            return
         seen = {first_path}
         path = first_path
         index = 0
