@@ -40,7 +40,18 @@ def test_search_ask_helpers_ukrainian_follow_up() -> None:
     assert looks_like_anime_title_find("Юко знайди Фрірен Аніме")
     assert looks_like_anime_title_find("знайди Фрірен аніме")
     assert looks_like_anime_title_find("find Frieren anime")
+    assert looks_like_anime_title_find("find Frieren anime?")
+    assert looks_like_anime_title_find("find the Frieren anime")
+    assert looks_like_anime_title_find("[Forwarded from Olya] Юко знайди Фрірен Аніме")
+    assert looks_like_anime_title_find("знайди аніме Сага про Вінланд")
+    assert looks_like_anime_title_find("знайди аніме Форма голосу")
+    assert looks_like_anime_title_find("find Sword Art Online anime")
     assert extract_anime_title_find_query("Юко знайди Фрірен Аніме") == "Фрірен"
+    assert extract_anime_title_find_query("find the Frieren anime") == "Frieren"
+    assert (
+        extract_anime_title_find_query("[Forwarded from Olya] Юко знайди Фрірен Аніме")
+        == "Фрірен"
+    )
     assert not looks_like_anime_title_find("знайди Фрірен")
     assert not looks_like_anime_title_find("знайди інформацію про каву")
     assert not looks_like_anime_title_find("Юко, погугли Фрірен Аніме")
@@ -52,6 +63,9 @@ def test_search_ask_helpers_ukrainian_follow_up() -> None:
     assert not looks_like_anime_title_find("знайди аніме схожі на Фрірен")
     assert not looks_like_anime_title_find("знайди інформацію про аніме Фрірен")
     assert not looks_like_anime_title_find("знайди аніме на вечір")
+    assert not looks_like_anime_title_find("знайди аніме жанру фентезі")
+    assert not looks_like_anime_title_find("знайди аніме що зараз виходить")
+    assert not looks_like_anime_title_find("find anime currently airing")
     assert contentful_search_query("Погугли") == ""
     assert contentful_search_query("Юко, погугли пружини під пірамідами") == "пружини під пірамідами"
     assert looks_like_current_info_ask("останні відкриття про піраміди")
@@ -251,6 +265,60 @@ async def test_named_anime_title_find_uses_anime_lookup(sessions) -> None:
 
 
 @pytest.mark.asyncio
+async def test_english_question_title_find_uses_anime_lookup(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Olya")
+    anime = FakeAnime()
+    web = FakeWeb()
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="web_search", query="Frieren"),
+        reply=FakeReply(ReplyDraft(text="Frieren is a quiet journey.", language="en")),
+        anime=anime,
+        web=web,
+    )
+    result = await turns.handle(
+        turn(
+            chat_type="private",
+            chat_id=7,
+            text="find Frieren anime?",
+            language_code="en",
+        )
+    )
+    assert result.kind == "reply"
+    assert anime.search_calls == ["Frieren"]
+    assert web.context_calls == []
+    assert "Live anime data" in reply.last_user_text
+
+
+@pytest.mark.asyncio
+async def test_forwarded_title_find_strips_the_forward_label(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    anime = FakeAnime()
+    web = FakeWeb()
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="web_search", query="Фрірен аніме"),
+        reply=FakeReply(ReplyDraft(text="Ось картка Фрірен.", language="uk")),
+        anime=anime,
+        web=web,
+    )
+    result = await turns.handle(
+        turn(
+            chat_type="private",
+            chat_id=7,
+            text="Юко знайди Фрірен Аніме",
+            forward_label="Forwarded from Olya",
+        )
+    )
+    assert result.kind == "reply"
+    assert anime.search_calls == ["Фрірен"]
+    assert web.context_calls == []
+    assert "Live anime data" in reply.last_user_text
+
+
+@pytest.mark.asyncio
 async def test_named_anime_title_find_keeps_lookup_when_classifier_says_web(sessions) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")
@@ -390,6 +458,37 @@ async def test_broader_anime_find_asks_stay_on_web_search(sessions, text: str) -
     assert anime.search_calls == []
     assert "Live web results" in reply.last_user_text
     assert "Live anime data" not in reply.last_user_text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "query"),
+    [
+        ("Юко, знайди аніме Сага про Вінланд", "Сага про Вінланд"),
+        ("Юко, знайди аніме Форма голосу", "Форма голосу"),
+        ("find Sword Art Online anime", "Sword Art Online"),
+    ],
+)
+async def test_title_words_that_look_like_requests_still_use_lookup(
+    sessions, text: str, query: str
+) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    anime = FakeAnime()
+    web = FakeWeb()
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="web_search", query=query),
+        reply=FakeReply(ReplyDraft(text="Ось картка.", language="uk")),
+        anime=anime,
+        web=web,
+    )
+    result = await turns.handle(turn(chat_type="private", chat_id=7, text=text))
+    assert result.kind == "reply"
+    assert anime.search_calls == [query]
+    assert web.context_calls == []
+    assert "Live anime data" in reply.last_user_text
+    assert "Live web results" not in reply.last_user_text
 
 
 @pytest.mark.asyncio

@@ -10,6 +10,7 @@ import re
 
 from yuko.integrations.web_search import normalize_query
 from yuko.services.entity_lookup import looks_like_entity_ask
+from yuko.services.language import conversation_text
 
 # Imperative / “go search” phrasing. Word tokens, so “research” is not “search”.
 _SEARCH_ASK_RE = re.compile(
@@ -45,23 +46,27 @@ _ANIME_FIND_NOISE = re.compile(
     re.IGNORECASE,
 )
 _FIND_PUNCT_RE = re.compile(r"[^\w\s]+", re.UNICODE)
-# Leftover words that mean the ask is broader than one title card.
+# Request phrasing that means the ask is broader than one title card.
+# Title-internal words such as «про», «голос», or Online stay part of the title.
 _BROADER_FIND_RE = re.compile(
     r"(?:"
     r"\bновин\w*|\bnews\b|"
     r"\bінформац\w*|\binformation\b|\binfo\b|"
-    r"\bде\b|\bwhere\b|"
-    r"\bподивит\w*|\bдивит\w*|\bwatch\b|"
-    r"\bонлайн\b|\bonline\b|\bстрім\w*|\bstream\w*|"
+    r"\bде\s+(?:по)?дивит\w*|\bwhere\s+(?:can\s+\w+\s+|to\s+)?watch\b|"
+    r"\bподивит\w*|\bдивитися\b|\bwatch\b|"
+    r"\bонлайн\b|\bстрім\w*|\bstream\w*|"
     r"\bсхож\w*|\bsimilar\b|\blike\b|"
     r"\bрекоменд\w*|\brecommend\w*|\bпорадь\b|"
-    r"\bвечір\b|\btonight\b|"
-    r"\bопитуван\w*|\bpoll\b|\bголос\w*|"
+    r"\bна\s+вечір\b|\btonight\b|"
+    r"\bопитуван\w*|\bpoll\b|\bголосуван\w*|"
     r"\bстеж\w*|\bслідк\w*|\bfollow\b|"
-    r"\bпро\b|\babout\b|\bна\b"
+    r"\bжанр\w*|\bgenre\b|"
+    r"\bзараз\b|\bвиходит\w*|\bcurrently\b|\bairing\b|"
+    r"\bщо\s+(?:зараз|виходит\w*)"
     r")",
     re.IGNORECASE,
 )
+_TITLE_ARTICLE_RE = re.compile(r"\b(?:the|a|an)\b", re.IGNORECASE)
 _DEDICATED_FIND_INTENTS = frozenset(
     {"watch_create", "poll_create", "steam_news", "stock", "anime_airing"}
 )
@@ -100,7 +105,9 @@ def looks_like_explicit_web_search(text: str) -> bool:
 
 def extract_anime_title_find_query(text: str) -> str:
     """Title left after dropping «знайди», «аніме», her name, and punctuation."""
-    cleaned = _ANIME_FIND_NOISE.sub(" ", text or "")
+    cleaned = conversation_text(text or "")
+    cleaned = _ANIME_FIND_NOISE.sub(" ", cleaned)
+    cleaned = _TITLE_ARTICLE_RE.sub(" ", cleaned)
     cleaned = _FIND_PUNCT_RE.sub(" ", cleaned)
     return " ".join(cleaned.split()).strip()[:_MAX_QUERY_CHARS]
 
@@ -110,11 +117,11 @@ def looks_like_anime_title_find(text: str) -> bool:
 
     «погугли Фрірен Аніме» stays web search. «знайди інформацію про каву»
     has no anime word, so it is not a title find. «знайди аніме» with no
-    leftover title is not enough. News, where to watch, similar titles, and
-    other leftover request words are not a title card. English “find Frieren
-    anime” counts too.
+    leftover title is not enough. News, where to watch, similar titles,
+    genre, airing, and other leftover request words are not a title card.
+    English “find Frieren anime” counts too.
     """
-    raw = text or ""
+    raw = conversation_text(text or "")
     if looks_like_explicit_web_search(raw):
         return False
     if not _FIND_VERB_RE.search(raw) or not _ANIME_WORD_RE.search(raw):
@@ -122,7 +129,19 @@ def looks_like_anime_title_find(text: str) -> bool:
     leftover = extract_anime_title_find_query(raw)
     if len(leftover) < 2:
         return False
-    return _BROADER_FIND_RE.search(leftover) is None
+    return _BROADER_FIND_RE.search(raw) is None
+
+
+def keeps_classified_anime_find(text: str, intent: str) -> bool:
+    """True when classification already chose a title card for a find+anime line."""
+    if intent != "anime_search":
+        return False
+    raw = conversation_text(text or "")
+    if looks_like_explicit_web_search(raw):
+        return False
+    if not _FIND_VERB_RE.search(raw) or not _ANIME_WORD_RE.search(raw):
+        return False
+    return _BROADER_FIND_RE.search(raw) is None
 
 
 def keeps_dedicated_find_intent(intent: str) -> bool:
