@@ -113,6 +113,14 @@ def test_davai_art_is_a_poster_ask_without_looking_up_davai() -> None:
     ) is False
     assert recent_art_context([TEXT_ONLY_ART], current_text="Так скинь сюди") is True
     assert recent_art_context([CHOOSE_YELAN], current_text="Так скинь сюди") is True
+    assert recent_art_context(
+        ["Можу показати офіційного арту Є Лань."],
+        current_text="Так скинь сюди",
+    ) is True
+    assert recent_art_context(
+        ["I can show official posters of Yelan."],
+        current_text="Так скинь сюди",
+    ) is True
     assert claims_cannot_attach_art("Я не можу надіслати файл зараз.") is False
     assert claims_cannot_attach_art(CANNOT_ATTACH) is True
 
