@@ -45,7 +45,7 @@ _DIMINUTIVES = ("чик", "щик", "ик", "ок", "ек", "єк")
 _PALATAL = str.maketrans({"з": "г", "ц": "к", "с": "х"})
 _VOCATIVE_PALATAL = str.maketrans({"ж": "г", "ч": "к", "ш": "х"})
 _DIGIT_RUN = re.compile(r"\d+")
-_DIGIT_GROUP_SEP = re.compile(r"^[\s,./_–—−-]+$")
+_DIGIT_GROUP_SEP = re.compile(r"^[\s,./_()–—−-]+$")
 _CYRILLIC_SUFFIXES = frozenset(
     {
         "а",
@@ -443,6 +443,11 @@ def _vocative_base(token: str) -> str | None:
     return None
 
 
+def _comparative_of(base: str, other: str) -> bool:
+    adjective = base + "ий"
+    return other == adjective or adjective in _cyrillic_stems(other)
+
+
 def _cyrillic_name_forms(token: str) -> frozenset[str]:
     found = set(_cyrillic_stems(token))
     base = _vocative_base(token)
@@ -505,7 +510,15 @@ def _token_matches(fact_token: str, reply_token: str) -> bool:
     fact_script = _script(fact_token)
     reply_script = _script(reply_token)
     if fact_script == "cyrillic" and reply_script == "cyrillic":
-        return bool(_cyrillic_name_forms(fact_token) & _cyrillic_name_forms(reply_token)) or (
+        fact_forms = _cyrillic_name_forms(fact_token)
+        reply_forms = _cyrillic_name_forms(reply_token)
+        fact_base = _vocative_base(fact_token)
+        reply_base = _vocative_base(reply_token)
+        if fact_base and _comparative_of(fact_base, reply_token):
+            fact_forms = _cyrillic_stems(fact_token)
+        if reply_base and _comparative_of(reply_base, fact_token):
+            reply_forms = _cyrillic_stems(reply_token)
+        return bool(fact_forms & reply_forms) or (
             _diminutive_match(fact_token, reply_token)
             or _diminutive_match(reply_token, fact_token)
         )
@@ -521,31 +534,29 @@ def _contains_phrase(haystack: str, needle: str) -> bool:
     return bool(pattern and pattern.search(haystack))
 
 
-def _digits(text: str) -> str:
-    return "".join(_DIGIT_RUN.findall(text or ""))
-
-
 def _digit_sequences(text: str) -> tuple[str, ...]:
     blob = text or ""
     groups = list(_DIGIT_RUN.finditer(blob))
     found: list[str] = []
+
+    def add(digits: str) -> None:
+        if len(digits) >= 4 and digits not in found:
+            found.append(digits)
+
     index = 0
     while index < len(groups):
-        digits = groups[index].group()
         cursor = index
         while cursor + 1 < len(groups):
             between = blob[groups[cursor].end() : groups[cursor + 1].start()]
-            nxt = groups[cursor + 1].group()
             if not between or not _DIGIT_GROUP_SEP.fullmatch(between):
                 break
-            if len(digits) >= 7 and len(nxt) >= 4:
-                break
-            if len(digits) >= 4 and len(nxt) >= 4 and any(ch.isspace() for ch in between):
-                break
-            digits += nxt
             cursor += 1
-        if len(digits) >= 4 and digits not in found:
-            found.append(digits)
+        digits = ""
+        for start in range(index, cursor + 1):
+            digits = ""
+            for end in range(start, cursor + 1):
+                digits += groups[end].group()
+                add(digits)
         index = cursor + 1
     return tuple(found)
 

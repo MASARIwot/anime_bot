@@ -576,14 +576,29 @@ def test_grouped_digits_are_rewritten() -> None:
         "Номер 000/111/22/23.",
         "Номер 000_111_22_23.",
         "Номер 000-111-22-23 2026.",
+        "Номер (000) 111-22-23.",
+        "Код 1234 5678.",
+        "ID 1234-5678-9012.",
     ):
+        pending_value = "0001112223"
+        if "1234 5678" in reply:
+            pending_value = "12345678"
+        elif "1234-5678-9012" in reply:
+            pending_value = "123456789012"
         fitted = POLICY.fit(
             reply,
-            pending=(("note", "0001112223"),),
+            pending=(("note", pending_value),),
             chat_type="supergroup",
             hold=uk.MEMORY_PENDING_GROUP_REPLY,
         )
         assert fitted == uk.MEMORY_PENDING_GROUP_REPLY
+    paren_short = POLICY.fit(
+        "Call (555) 1234.",
+        pending=(("note", "5551234"),),
+        chat_type="group",
+        hold=en.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert paren_short == en.MEMORY_PENDING_GROUP_REPLY
 
 
 def test_vocative_matches_inflected_and_latin_names() -> None:
@@ -603,6 +618,16 @@ def test_vocative_matches_inflected_and_latin_names() -> None:
 
 
 def test_vocative_and_cross_script_false_positives_stay() -> None:
+    comparative = "Це важче."
+    assert (
+        POLICY.fit(
+            comparative,
+            pending=(("note", "важкий"),),
+            chat_type="supergroup",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == comparative
+    )
     verb = "Може, пізніше."
     assert (
         POLICY.fit(
