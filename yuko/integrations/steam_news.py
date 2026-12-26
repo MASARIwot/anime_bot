@@ -108,14 +108,107 @@ _UNNAMED_MARKERS = (
 _ANIME_MARKERS = ("аніме", "anime", "манга", "manga")
 _STEAM_MARKERS = ("steam", "стім", "стим")
 _BOT_NOISE = re.compile(r"\b(yuko|юко|yoko|youko|юка|йоко)\b", re.IGNORECASE)
+_BREVITY_NOISE = re.compile(
+    r"\b(?:коротко|коротенько|стисло|коротше|briefly|shortly)\b",
+    re.IGNORECASE,
+)
+_SENTENCE_ABBREV = frozenset(
+    {"mr", "mrs", "ms", "dr", "st", "vs", "jr", "sr", "etc", "prof"}
+)
+_ACRONYM_DOT = re.compile(r"([^\W\d_])\.(?=[^\W\d_])", re.UNICODE)
+_DOTTED_ACRONYM = re.compile(
+    r"(?<![^\W\d_])(?:[^\W\d_]\.){2,}(?:[^\W\d_])?",
+    re.UNICODE,
+)
+_STEAM_CUE = re.compile(
+    r"\b(?:steam|стім|стим|стімі|стимі|стиме|стіму|стиму)\b",
+    re.IGNORECASE,
+)
+_TITLE_CONNECTORS = frozenset(
+    {
+        "of",
+        "the",
+        "and",
+        "a",
+        "an",
+        "in",
+        "on",
+        "to",
+        "for",
+        "vs",
+        "de",
+        "і",
+        "й",
+        "та",
+        "в",
+        "у",
+        "на",
+        "з",
+        "зі",
+        "із",
+        "до",
+        "про",
+        "для",
+    }
+)
+_MAX_TITLE_CONTINUATION_WORDS = 5
+_ROMAN_SEQUEL = re.compile(r"^[ivxlcdm]+$", re.IGNORECASE)
+_TITLE_FOLLOW_UP = frozenset(
+    {
+        "дякую",
+        "thanks",
+        "thank",
+        "please",
+        "будь",
+        "ласка",
+        "патч",
+        "patch",
+        "уже",
+        "вже",
+        "already",
+        "вийшов",
+        "вийшла",
+        "вийшло",
+        "вийшли",
+        "вчора",
+        "сьогодні",
+        "today",
+        "yesterday",
+        "out",
+        "is",
+        "are",
+        "was",
+        "гра",
+        "це",
+        "нова",
+        "новий",
+        "розкажи",
+        "далі",
+        "покажи",
+        "скинь",
+        "steam",
+        "стім",
+        "стим",
+        "news",
+        "новини",
+        "що",
+        "нового",
+        "latest",
+        "about",
+        "іграх",
+        "ігри",
+        "games",
+    }
+)
 _ASK_NOISE = re.compile(
     r"\b("
     r"yuko|юко|yoko|youko|"
-    r"steam|стім|стим|стімі|стиме|стіму|"
+    r"steam|стім|стим|стімі|стимі|стиме|стіму|стиму|"
     r"news|новини|новина|новинах|"
     r"what(?:'s| is| are)?|whats|new|latest|"
     r"що|нового|нове|які|яка|"
     r"покажи|скинь|розкажи|please|будь\s*ласка|"
+    r"коротко|коротенько|стисло|коротше|briefly|shortly|"
     r"у|в|на|про|для|the|a|an|of|for|in|on|about|"
     r"іграх|ігри|ігор|games|game|гра|гру"
     r")\b",
@@ -270,6 +363,253 @@ def _normalized_ask(text: str) -> str:
     return " ".join((text or "").lower().split())
 
 
+def _token_before(text: str, index: int) -> str:
+    end = index
+    while end > 0 and text[end - 1].isspace():
+        end -= 1
+    start = end
+    while start > 0 and (text[start - 1].isalnum() or text[start - 1] in "'’"):
+        start -= 1
+    return text[start:end]
+
+
+def _following_clause_words(text: str, index: int) -> list[str]:
+    """Words after a period, stopping at later sentence punctuation."""
+    words: list[str] = []
+    cursor = index + 1
+    length = len(text)
+    while cursor < length:
+        while cursor < length and text[cursor].isspace():
+            cursor += 1
+        if cursor >= length or text[cursor] in "?!.":
+            break
+        if not (text[cursor].isalnum() or text[cursor] in "'’"):
+            cursor += 1
+            continue
+        start = cursor
+        while cursor < length and (text[cursor].isalnum() or text[cursor] in "'’"):
+            cursor += 1
+        words.append(text[start:cursor])
+    return words
+
+
+def _is_sequel_token(word: str) -> bool:
+    if not word:
+        return False
+    if word.isdigit():
+        return True
+    return len(word) >= 2 and word.isupper() and _ROMAN_SEQUEL.fullmatch(word) is not None
+
+
+def _is_request_word(word: str) -> bool:
+    """True for request or follow-up wording that is not part of a game title."""
+    if not word:
+        return False
+    lower = word.lower()
+    if lower in _TITLE_FOLLOW_UP:
+        return True
+    return (
+        _STEAM_CUE.fullmatch(word) is not None
+        or _BREVITY_NOISE.fullmatch(word) is not None
+        or _BOT_NOISE.fullmatch(word) is not None
+    )
+
+
+def _is_title_particle(word: str) -> bool:
+    """Articles and connectors that belong to a title only beside a title word."""
+    lower = word.lower()
+    return lower in _TITLE_CONNECTORS or lower == "new"
+
+
+def _is_title_content_word(word: str, *, lowercase_ok: bool) -> bool:
+    if not word or _is_request_word(word) or _is_title_particle(word):
+        return False
+    if _is_sequel_token(word) or word[0].isupper():
+        return True
+    return lowercase_ok and any(char.isalnum() for char in word)
+
+
+def _title_continuation_len(words: list[str]) -> int:
+    """Keep the named-game tail and stop at request wording.
+
+    A sequel number may carry a one-word or lowercase subtitle. Without a
+    sequel, a subtitle still needs two title words. Particles such as
+    ``the``, ``of``, and ``new`` stay only when a title word follows.
+    """
+    if not words:
+        return 0
+    start = 1 if _is_sequel_token(words[0]) else 0
+    lowercase_ok = start == 1
+    taken = start
+    content = 0
+    limit = start + _MAX_TITLE_CONTINUATION_WORDS
+    while taken < len(words) and taken < limit:
+        word = words[taken]
+        if _is_request_word(word):
+            break
+        if _is_title_particle(word):
+            taken += 1
+            continue
+        if not _is_title_content_word(word, lowercase_ok=lowercase_ok):
+            break
+        content += 1
+        taken += 1
+    while taken > start and _is_title_particle(words[taken - 1]):
+        taken -= 1
+    if start == 0 and content < 2:
+        return 0
+    return taken
+
+
+def _looks_like_title_continuation(words: list[str]) -> bool:
+    """True when a sequel number or multi-word subtitle starts the tail.
+
+    Later request wording does not cancel that prefix. A single capitalized
+    follow-up is ordinary prose, not a title continuation.
+    """
+    return _title_continuation_len(words) > 0
+
+
+def _word_spans(text: str, start: int) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    cursor = start
+    length = len(text)
+    while cursor < length:
+        while cursor < length and text[cursor].isspace():
+            cursor += 1
+        if cursor >= length or text[cursor] in "?!.":
+            break
+        if not (text[cursor].isalnum() or text[cursor] in "'’"):
+            cursor += 1
+            continue
+        word_start = cursor
+        while cursor < length and (text[cursor].isalnum() or text[cursor] in "'’"):
+            cursor += 1
+        spans.append((word_start, cursor))
+    return spans
+
+
+def _dotted_title_span(text: str) -> str | None:
+    """Dotted acronym plus the title words that belong to that named game."""
+    raw = text or ""
+    match = _DOTTED_ACRONYM.search(raw)
+    if match is None:
+        return None
+    spans = _word_spans(raw, match.end())
+    words = [raw[start:end] for start, end in spans]
+    keep = _title_continuation_len(words)
+    end = match.end() if keep <= 0 else spans[keep - 1][1]
+    return raw[match.start() : end]
+
+
+def _period_ends_sentence(text: str, index: int) -> bool:
+    """True for a sentence period, not an acronym, abbreviation, or ellipsis."""
+    if index > 0 and text[index - 1] in ".…":
+        return False
+    if index + 1 < len(text) and text[index + 1] == ".":
+        return False
+    token = _token_before(text, index)
+    nxt = index + 1
+    if len(token) == 1 and token.isalpha():
+        if nxt < len(text) and text[nxt].isalpha():
+            return False
+        cursor = nxt
+        while cursor < len(text) and text[cursor].isspace():
+            cursor += 1
+        if cursor >= len(text):
+            return False
+        following = _following_clause_words(text, index)
+        if not following:
+            return False
+        return not _looks_like_title_continuation(following)
+    if token.lower() in _SENTENCE_ABBREV:
+        return False
+    if nxt >= len(text) or text[nxt].isspace():
+        return True
+    return text[nxt].isalpha()
+
+
+def _ask_clauses(text: str) -> tuple[str, ...]:
+    """Split on sentence punctuation so a later clause cannot complete a news phrase.
+
+    Dots inside titles such as ``S.T.A.L.K.E.R.`` or ``Mr. Prepper``, and pause
+    ellipses, stay inside the same clause.
+    """
+    raw = text or ""
+    clauses: list[str] = []
+    start = 0
+    index = 0
+    length = len(raw)
+    while index < length:
+        char = raw[index]
+        if char in "?!":
+            part = raw[start:index].strip()
+            if part:
+                clauses.append(part)
+            index += 1
+            while index < length and raw[index] in "?!":
+                index += 1
+            start = index
+            continue
+        if char == "." and _period_ends_sentence(raw, index):
+            part = raw[start:index].strip()
+            if part:
+                clauses.append(part)
+            index += 1
+            start = index
+            continue
+        index += 1
+    tail = raw[start:].strip()
+    if tail:
+        clauses.append(tail)
+    return tuple(clauses)
+
+
+def _collapse_acronym_dots(text: str) -> str:
+    """``S.T.A.L.K.E.R.`` → ``STALKER.`` so leftover letters are not stripped as noise."""
+    collapsed = text or ""
+    previous = None
+    while previous != collapsed:
+        previous = collapsed
+        collapsed = _ACRONYM_DOT.sub(r"\1", collapsed)
+    return collapsed
+
+
+def _ask_for_unnamed_markers(text: str) -> str:
+    """One clause with bot names, brevity fillers, and light punctuation removed."""
+    cleaned = _BOT_NOISE.sub(" ", text or "")
+    cleaned = _BREVITY_NOISE.sub(" ", cleaned)
+    cleaned = re.sub(r"(?:\.{2,}|…+\.?|\.+)", " ", cleaned)
+    cleaned = re.sub(r"[,:;\"`]+", " ", cleaned)
+    return " ".join(cleaned.lower().split())
+
+
+def _message_steam_cued(text: str) -> bool:
+    """Steam cue anywhere in the message, including a later sentence."""
+    if _STEAM_CUE.search(text or ""):
+        return True
+    return any(
+        marker in _ask_for_unnamed_markers(clause)
+        for clause in _ask_clauses(text)
+        for marker in _UNNAMED_MARKERS
+    )
+
+
+def _clause_looks_like_steam_news(clause: str) -> bool:
+    lower = _normalized_ask(clause)
+    if not lower:
+        return False
+    unnamed = _ask_for_unnamed_markers(clause)
+    if any(marker in unnamed for marker in _UNNAMED_MARKERS):
+        return True
+    has_news = any(marker in lower for marker in _NEWS_MARKERS)
+    if not has_news:
+        return False
+    if any(marker in lower for marker in _STEAM_MARKERS):
+        return True
+    return extract_steam_news_query(clause) is not None
+
+
 def looks_like_steam_news(text: str) -> bool:
     """True for Steam / game news asks, not anime ``/news`` or bare «новини»."""
     lower = _normalized_ask(text)
@@ -279,20 +619,19 @@ def looks_like_steam_news(text: str) -> bool:
         marker in lower for marker in _STEAM_MARKERS
     ):
         return False
-    if any(marker in lower for marker in _UNNAMED_MARKERS):
-        return True
-    has_news = any(marker in lower for marker in _NEWS_MARKERS)
-    if not has_news:
-        return False
-    if any(marker in lower for marker in _STEAM_MARKERS):
-        return True
-    leftover = extract_steam_news_query(text)
-    return leftover is not None
+    return any(_clause_looks_like_steam_news(clause) for clause in _ask_clauses(text))
 
 
 def extract_steam_news_query(text: str) -> str | None:
     """Game name left after stripping news / Steam phrasing. None = unnamed board."""
-    cleaned = _BOT_NOISE.sub(" ", text or "")
+    span = _dotted_title_span(text or "")
+    if span is not None:
+        cleaned = _collapse_acronym_dots(span)
+        cleaned = re.sub(r"[?!.,:;\"'`]+", " ", cleaned)
+        cleaned = " ".join(cleaned.split()).strip()
+        return cleaned or None
+    cleaned = _collapse_acronym_dots(text or "")
+    cleaned = _BOT_NOISE.sub(" ", cleaned)
     cleaned = _ASK_NOISE.sub(" ", cleaned)
     cleaned = re.sub(r"[?!.,:;\"'`]+", " ", cleaned)
     cleaned = " ".join(cleaned.split()).strip()
@@ -307,14 +646,18 @@ def extract_steam_news_query(text: str) -> str | None:
 def parse_steam_news_ask(text: str) -> SteamNewsAsk | None:
     if not looks_like_steam_news(text):
         return None
-    query = extract_steam_news_query(text)
-    lower = _normalized_ask(text)
-    steam_cued = any(marker in lower for marker in _STEAM_MARKERS) or any(
-        marker in lower for marker in _UNNAMED_MARKERS
-    )
-    if query is None:
-        return SteamNewsAsk(named=False, query=None, steam_cued=True)
-    return SteamNewsAsk(named=True, query=query, steam_cued=steam_cued)
+    for clause in _ask_clauses(text):
+        if not _clause_looks_like_steam_news(clause):
+            continue
+        query = extract_steam_news_query(clause)
+        if query is None:
+            return SteamNewsAsk(named=False, query=None, steam_cued=True)
+        return SteamNewsAsk(
+            named=True,
+            query=query,
+            steam_cued=_message_steam_cued(text),
+        )
+    return None
 
 
 class SteamNewsClient:
