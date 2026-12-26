@@ -79,8 +79,10 @@ _DOLLAR_TICKER = re.compile(
 )
 _JP_TICKER = re.compile(r"\b\d{4}\.[Tt]\b")
 _TICKER_TOKEN = re.compile(
-    r"(?<![A-Za-z0-9])\$?\(?([A-Z]{2,5}(?:\.[A-Z])?|\d{4}\.[Tt])\)?(?![A-Za-z0-9]|\.[A-Za-z])"
+    r"(?<![A-Za-z0-9])\$?\(?([A-Za-z]{2,5}(?:\.[A-Za-z])?|\d{4}\.[Tt])\)?(?![A-Za-z0-9]|\.[A-Za-z])"
 )
+# DIS collides with ordinary English `dis`; other starter tickers stay distinctive.
+_CASE_SENSITIVE_TICKERS = frozenset({"DIS"})
 _ASK_NOISE = re.compile(
     r"\b(?:юко|yuko|youko|яка|який|які|якою|скільки|what(?:'s| is)?|the|of|for|"
     r"ціна|ціни|ціну|ціною|ціні|price|prices|please|будь ласка|зараз|now|"
@@ -175,10 +177,12 @@ def _dollar_ticker_ask(text: str) -> bool:
 def _known_ticker_ask(text: str) -> bool:
     for match in _TICKER_TOKEN.finditer(text or ""):
         token = match.group(1)
-        if token.upper() in KNOWN_STOCK_TICKERS and (
-            token[-1].isdigit() or token.isupper() or token.upper().endswith(".T")
-        ):
-            return True
+        upper = token.upper()
+        if upper not in KNOWN_STOCK_TICKERS:
+            continue
+        if upper in _CASE_SENSITIVE_TICKERS and token != upper:
+            continue
+        return True
     jp = _JP_TICKER.search(text or "")
     return bool(jp and jp.group(0).upper() in KNOWN_STOCK_TICKERS)
 
