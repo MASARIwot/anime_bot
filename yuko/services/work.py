@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
@@ -12,6 +13,7 @@ from yuko.domain.work import (
     CLOSED_STATUSES,
     GROUP_TYPES,
     OPEN_STATUSES,
+    DueMoment,
     WorkAsk,
     WorkItem,
     can_edit,
@@ -20,6 +22,9 @@ from yuko.domain.work import (
     clip_title,
     default_visibility,
     dependency_cycle,
+    due_is_overdue,
+    format_due_stamp,
+    parse_due_text,
     parse_todo_command,
     parse_work_phrase,
 )
@@ -53,10 +58,12 @@ class WorkService:
         items: WorkItemRepository,
         users: UserRepository,
         chats: ChatRepository,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._items = items
         self._users = users
         self._chats = chats
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
 
     async def handle_command(self, raw_args: str | None, context: WorkContext) -> Screen:
         return await self.apply(parse_todo_command(raw_args), context)
@@ -98,6 +105,8 @@ class WorkService:
             return await self._assign(item, ask.assignee_token, context)
         if ask.action == "depend":
             return await self._depend(item, ask, context)
+        if ask.action == "due":
+            return await self._due(item, ask, context)
         if ask.action == "close":
             return await self._close(item, context, status="done")
         if ask.action == "cancel":
@@ -222,6 +231,23 @@ class WorkService:
             )
         )
 
+    async def _due(self, item: WorkItem, ask: WorkAsk, context: WorkContext) -> Screen:
+        strings = catalog(context.language)
+        now = self._clock()
+        if ask.clear_due:
+            updated = await self._items.save(replace(item, due_at=None, due_has_time=False))
+            return Screen(text=await self._detail(updated, context))
+        parsed = parse_due_text(ask.due_text, now)
+        if parsed == "clear":
+            updated = await self._items.save(replace(item, due_at=None, due_has_time=False))
+            return Screen(text=await self._detail(updated, context))
+        if not isinstance(parsed, DueMoment):
+            return Screen(text=strings.TODO_DUE_HINT)
+        updated = await self._items.save(
+            replace(item, due_at=parsed.at, due_has_time=parsed.has_time)
+        )
+        return Screen(text=await self._detail(updated, context))
+
     async def _close(self, item: WorkItem, context: WorkContext, *, status: str) -> Screen:
         strings = catalog(context.language)
         now = datetime.now(timezone.utc)
@@ -261,6 +287,9 @@ class WorkService:
         ]
         if item.depends_on_id:
             bits.append(strings.TODO_WAITS.format(id=item.depends_on_id))
+        due_bit = self._due_bit(item, context)
+        if due_bit:
+            bits.append(due_bit)
         if item.status == "blocked" and item.blocker_note:
             bits.append(escape(item.blocker_note))
         elif item.progress_note:
@@ -288,7 +317,30 @@ class WorkService:
                 lines.append(strings.TODO_DEPENDS_LINE.format(id=item.depends_on_id, title=title))
             else:
                 lines.append(strings.TODO_WAITS.format(id=item.depends_on_id))
+        due_line = self._due_line(item, context)
+        if due_line:
+            lines.append(due_line)
         return "\n".join(lines)
+
+    def _due_bit(self, item: WorkItem, context: WorkContext) -> str | None:
+        stamp = format_due_stamp(item, now=self._clock())
+        if stamp is None:
+            return None
+        strings = catalog(context.language)
+        label = strings.TODO_DUE.format(when=stamp)
+        if due_is_overdue(item, self._clock()):
+            return f"{label} · {strings.TODO_OVERDUE}"
+        return label
+
+    def _due_line(self, item: WorkItem, context: WorkContext) -> str | None:
+        stamp = format_due_stamp(item, now=self._clock())
+        if stamp is None:
+            return None
+        strings = catalog(context.language)
+        line = strings.TODO_DUE_LINE.format(when=stamp)
+        if due_is_overdue(item, self._clock()):
+            return f"{line} {strings.TODO_OVERDUE}."
+        return line
 
     def _status_label(self, status: str, language: str) -> str:
         strings = catalog(language)

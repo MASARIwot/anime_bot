@@ -115,9 +115,11 @@ She also keeps chat-scoped summaries of important talks, including an open group
 
 `/todo` is the shared work list. It is separate from watch tasks (`/tasks`). In a group the list is visible to everyone in that chat and shows who is doing what. Anyone in the chat can read it. Only the creator and the assignee can change an item. A private title is not posted on the shared list.
 
-`/todo add Замовити молоко` adds an item. The creator is the assignee until someone reassigns it. `/todo` lists open, doing, and blocked items with status and assignee. `/todo 3 doing`, `/todo 3 progress …`, `/todo 3 block …`, `/todo 3 assign @olha` (or a reply to that person), `/todo 3 depends 2`, `/todo 3 done`, and `/todo 3 cancel` update one item. `/todo done` shows recently closed items.
+`/todo add Замовити молоко` adds an item. The creator is the assignee until someone reassigns it. `/todo` lists open, doing, and blocked items with status and assignee. `/todo 3 doing`, `/todo 3 progress …`, `/todo 3 block …`, `/todo 3 assign @olha` (or a reply to that person), `/todo 3 depends 2`, `/todo 3 due tomorrow`, `/todo 3 due 27.12`, `/todo 3 due 27.12 18:00`, `/todo 3 due none`, `/todo 3 done`, and `/todo 3 cancel` update one item. `/todo done` shows recently closed items.
 
-A named phrase does the same: «Юко, додай справу: замовити молоко», «Юко, список справ», «Юко, справа 3 готова». Slash `/todo` works without her name. One item may wait on one other item in the same list. A loop is refused. Closing an item that others still wait on warns.
+A due date is optional. Times are Europe/Kyiv. A date without a clock time is due that Kyiv day; a date with a time is due at that Kyiv moment. A `DD.MM` date with no year uses the next such day, so `05.01` in late December means 5 January of the next year. The list line and `/todo 3` show the date. An open, doing, or blocked item past due is marked overdue. Only the creator and the assignee can set or clear the date. Closing or cancelling keeps the stored date. There is no reminder in this list yet. An unclear date gets a short hint.
+
+A named phrase does the same: «Юко, додай справу: замовити молоко», «Юко, список справ», «Юко, справа 3 готова», «Юко, справа 3 до завтра», «Юко, справа 3 без дати». Slash `/todo` works without her name. One item may wait on one other item in the same list. A loop is refused. Closing an item that others still wait on warns.
 
 In a private chat the same command keeps that person's own list.
 
@@ -141,7 +143,7 @@ Ask her to watch, follow, or periodically check a subject. She clarifies an uncl
 | `/memory` | Facts in this chat |
 | `/settings` | Reading, language, delete data; taps keep the screen language |
 | `/tasks` | Watch tasks |
-| `/todo` | Shared work list: add, assign, status, blocker, dependency, close |
+| `/todo` | Shared work list: add, assign, status, blocker, dependency, due date, close |
 | `/report` | Report a message (reply) |
 | `/moderate` | Send a member's message to Support (reply) |
 | `/docs` | Architecture on Telegraph (any chat); linked pages when the document is long |

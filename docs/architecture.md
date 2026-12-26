@@ -258,7 +258,7 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 
 ## Work list (`/todo`)
 
-`/todo` is the chat work list (`domain/work.py`, `services/work.py`, `work_items`). `/tasks` stays watches. `WorkService` is injected in `build_runtime`. Groups share the list; creator and assignee edit.
+`/todo` is the chat work list (`domain/work.py`, `services/work.py`, `work_items`). `/tasks` stays watches. `WorkService` is injected in `build_runtime`. Groups share the list; creator and assignee edit. An item may keep one optional due moment (`due_at`, `due_has_time`) in Europe/Kyiv. Date-only values are due that Kyiv calendar day; a clock time is due at that Kyiv moment. The list and the item detail show the date, and an open item past due is marked overdue in the text. Closing or cancelling keeps the stored date. This slice does not send reminders.
 
 ## `/taro` (any chat)
 

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from yuko.domain.addressing import YUKO
 
@@ -16,9 +17,64 @@ GROUP_TYPES = frozenset({"group", "supergroup"})
 
 TITLE_MAX = 200
 NOTE_MAX = 280
+DUE_ZONE = ZoneInfo("Europe/Kyiv")
 
 _ITEM = r"#?(\d+)"
 _SPACE = re.compile(r"\s+")
+_APOSTROPHE = re.compile(r"[ʼ'’`ʹ]")
+_CLEAR_DUE = frozenset(
+    {
+        "none",
+        "clear",
+        "off",
+        "no",
+        "немає",
+        "нема",
+        "без дати",
+        "без терміну",
+        "зняти",
+    }
+)
+_TODAY = frozenset({"сьогодні", "today"})
+_TOMORROW = frozenset({"завтра", "tomorrow"})
+_WEEKDAYS = {
+    "понеділок": 0,
+    "понеділка": 0,
+    "monday": 0,
+    "mon": 0,
+    "вівторок": 1,
+    "вівторка": 1,
+    "tuesday": 1,
+    "tue": 1,
+    "середа": 2,
+    "середи": 2,
+    "середу": 2,
+    "wednesday": 2,
+    "wed": 2,
+    "четвер": 3,
+    "четверга": 3,
+    "thursday": 3,
+    "thu": 3,
+    "пятниця": 4,
+    "пятниці": 4,
+    "пятницю": 4,
+    "friday": 4,
+    "fri": 4,
+    "субота": 5,
+    "суботи": 5,
+    "суботу": 5,
+    "saturday": 5,
+    "sat": 5,
+    "неділя": 6,
+    "неділі": 6,
+    "неділю": 6,
+    "sunday": 6,
+    "sun": 6,
+}
+_DATE = re.compile(
+    r"^(?P<day>\d{1,2})\.(?P<month>\d{1,2})(?:\.(?P<year>\d{2}|\d{4}))?"
+    r"(?:\s+(?P<hour>\d{1,2}):(?P<minute>\d{2}))?$"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +93,8 @@ class WorkItem:
     created_at: datetime
     updated_at: datetime
     closed_at: datetime | None
+    due_at: datetime | None = None
+    due_has_time: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +109,8 @@ class WorkAsk:
     assignee_token: str | None = None
     depends_on_id: int | None = None
     clear_dependency: bool = False
+    due_text: str | None = None
+    clear_due: bool = False
 
 
 def default_visibility(chat_type: str) -> str:
@@ -74,6 +134,124 @@ def can_view(item: WorkItem, user_id: int) -> bool:
 
 def can_edit(item: WorkItem, user_id: int) -> bool:
     return user_id in {item.created_by, item.assignee_user_id}
+
+
+@dataclass(frozen=True, slots=True)
+class DueMoment:
+    """One resolved due date. ``at`` is timezone-aware UTC."""
+
+    at: datetime
+    has_time: bool
+
+
+def fold_due_text(value: str) -> str:
+    return _SPACE.sub(" ", _APOSTROPHE.sub("", (value or "").strip())).casefold()
+
+
+def kyiv_now(now: datetime) -> datetime:
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return now.astimezone(DUE_ZONE)
+
+
+def parse_due_text(raw: str | None, now: datetime) -> DueMoment | str | None:
+    """Resolve a due phrase.
+
+    Returns a ``DueMoment``, ``\"clear\"``, or ``None`` when the text is not a date.
+    """
+    text = fold_due_text(raw or "")
+    if not text:
+        return None
+    if text in _CLEAR_DUE:
+        return "clear"
+    local_now = kyiv_now(now)
+    today = local_now.date()
+    day: date | None = None
+    clock: time | None = None
+
+    if text in _TODAY:
+        day = today
+    elif text in _TOMORROW:
+        day = today + timedelta(days=1)
+    elif text in _WEEKDAYS:
+        day = _next_weekday(today, _WEEKDAYS[text])
+    else:
+        matched = _DATE.fullmatch(text)
+        if matched is None:
+            return None
+        year_raw = matched.group("year")
+        month = int(matched.group("month"))
+        day_num = int(matched.group("day"))
+        if year_raw is None:
+            day = _next_matching_day(today, month, day_num)
+            if day is None:
+                return None
+        else:
+            year = int(year_raw)
+            if year < 100:
+                year += 2000
+            try:
+                day = date(year, month, day_num)
+            except ValueError:
+                return None
+        if matched.group("hour") is not None:
+            hour = int(matched.group("hour"))
+            minute = int(matched.group("minute"))
+            if hour > 23 or minute > 59:
+                return None
+            clock = time(hour, minute)
+
+    if clock is None:
+        local = datetime.combine(day, time(0, 0), tzinfo=DUE_ZONE)
+        return DueMoment(at=local.astimezone(timezone.utc), has_time=False)
+    local = datetime.combine(day, clock, tzinfo=DUE_ZONE)
+    return DueMoment(at=local.astimezone(timezone.utc), has_time=True)
+
+
+def due_is_overdue(item: WorkItem, now: datetime) -> bool:
+    if item.due_at is None or item.status not in OPEN_STATUSES:
+        return False
+    local_now = kyiv_now(now)
+    due_at = item.due_at
+    if due_at.tzinfo is None:
+        due_at = due_at.replace(tzinfo=timezone.utc)
+    local_due = due_at.astimezone(DUE_ZONE)
+    if item.due_has_time:
+        return local_now > local_due
+    return local_now.date() > local_due.date()
+
+
+def format_due_stamp(item: WorkItem, *, now: datetime | None = None) -> str | None:
+    if item.due_at is None:
+        return None
+    due_at = item.due_at
+    if due_at.tzinfo is None:
+        due_at = due_at.replace(tzinfo=timezone.utc)
+    local = due_at.astimezone(DUE_ZONE)
+    stamp = local.strftime("%d.%m %H:%M") if item.due_has_time else local.strftime("%d.%m")
+    year_now = kyiv_now(now).year if now is not None else local.year
+    if local.year != year_now:
+        stamp = (
+            local.strftime("%d.%m.%Y %H:%M") if item.due_has_time else local.strftime("%d.%m.%Y")
+        )
+    return stamp
+
+
+def _next_weekday(today: date, weekday: int) -> date:
+    delta = (weekday - today.weekday()) % 7
+    return today + timedelta(days=delta)
+
+
+def _next_matching_day(today: date, month: int, day_num: int) -> date | None:
+    """Next valid ``month``/``day_num`` on or after ``today``, including leap days."""
+    for year in range(today.year, today.year + 8):
+        try:
+            candidate = date(year, month, day_num)
+        except ValueError:
+            continue
+        if candidate >= today:
+            return candidate
+    return None
 
 
 def dependency_cycle(item_id: int, depends_on_id: int, edges: dict[int, int | None]) -> bool:
@@ -232,6 +410,25 @@ def parse_work_phrase(text: str | None) -> WorkAsk | None:
         note = clip_note(progress.group(2))
         return WorkAsk(action="progress", item_id=int(progress.group(1)), note=note) if note else None
 
+    due = re.match(
+        rf"^(?:справа|todo)\s*{_ITEM}\s+(?:до|due|термін|дедлайн)\s+(.+)$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if due:
+        due_text = due.group(2).strip()
+        if fold_due_text(due_text) in _CLEAR_DUE:
+            return WorkAsk(action="due", item_id=int(due.group(1)), clear_due=True)
+        return WorkAsk(action="due", item_id=int(due.group(1)), due_text=due_text)
+
+    clear_due = re.match(
+        rf"^(?:справа|todo)\s*{_ITEM}\s+(?:без дати|без терміну)$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if clear_due:
+        return WorkAsk(action="due", item_id=int(clear_due.group(1)), clear_due=True)
+
     show = re.fullmatch(rf"(?:справа|todo)\s*{_ITEM}", cleaned, re.IGNORECASE)
     if show:
         return WorkAsk(action="show", item_id=int(show.group(1)))
@@ -276,5 +473,14 @@ def _parse_item_rest(item_id: int, rest: str) -> WorkAsk:
         return WorkAsk(action="depend", item_id=item_id, depends_on_id=int(depend.group(1)))
     if lowered in {"depends none", "depend none", "залежить ні", "без залежності"}:
         return WorkAsk(action="depend", item_id=item_id, clear_dependency=True)
+
+    due = re.match(r"^(?:due|термін|дедлайн)(?:\s+(.+))?$", rest, re.IGNORECASE)
+    if due:
+        due_text = (due.group(1) or "").strip()
+        if not due_text:
+            return WorkAsk(action="due", item_id=item_id, due_text="")
+        if fold_due_text(due_text) in _CLEAR_DUE:
+            return WorkAsk(action="due", item_id=item_id, clear_due=True)
+        return WorkAsk(action="due", item_id=item_id, due_text=due_text)
 
     return WorkAsk(action="usage", item_id=item_id)
