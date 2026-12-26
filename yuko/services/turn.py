@@ -1791,6 +1791,8 @@ class TurnService:
                 unavailable="",
                 drop_claims=False,
             )
+            if not (cleaned or "").strip():
+                cleaned = self._attached_art_fallback(state)
         else:
             art_turn = (
                 wants_art_attach(state.text)
@@ -1808,6 +1810,21 @@ class TurnService:
         if cleaned != draft.text:
             state.steps.append("honest_art")
             state.draft = replace(draft, text=cleaned)
+
+    def _attached_art_fallback(self, state: _TurnState) -> str:
+        """Keep a short confirmation when cannot-attach copy was the whole reply."""
+        title, _url = resolve_franchise_poster(state.text, state.franchise_hit)
+        caption = ""
+        if title:
+            source = getattr(state.franchise_hit, "franchise_id", None)
+            caption = default_cafe_display_names().caption_name(
+                title,
+                language=state.language,
+                source=str(source) if source else None,
+            )
+        if state.language == "en":
+            return f"Here is {caption}." if caption else "Here."
+        return f"Ось {caption}." if caption else "Ось."
 
     async def persist(self, state: _TurnState) -> None:
         state.steps.append("persist")

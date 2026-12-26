@@ -279,6 +279,7 @@ async def test_send_here_after_text_only_art_claim_attaches_yelan(sessions) -> N
     )
     _assert_yelan_art(result, catalog)
     sent = result.messages[0].text.lower()
+    assert sent
     assert "не можу прикріпити" not in sent
 
 

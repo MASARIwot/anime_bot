@@ -594,6 +594,8 @@ async def send_turn_result(
                 )
             elif poster_sent and claims_cannot_attach_art(text):
                 text = honest_art_reply_text(text, unavailable="", drop_claims=False)
+                if not text.strip():
+                    text = "Here." if result.language == "en" else "Ось."
             photo_path = outgoing.photo_path
             has_photo = bool(photo_path and Path(photo_path).is_file())
             parts = reply_parts(text, html=outgoing.html, private=private, caption=has_photo)
