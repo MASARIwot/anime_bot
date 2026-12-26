@@ -70,11 +70,8 @@ def test_ukrainian_capabilities_page_reads_ukrainian() -> None:
     pages = _linked_pages(nodes, language="uk")
     assert title.startswith("Що вміє Юко")
     assert pages
-    assert telegraph_payload_size(nodes) < TELEGRAPH_CONTENT_LIMIT
     assert len(json.dumps(nodes, ensure_ascii=True).encode("utf-8")) >= TELEGRAPH_CONTENT_LIMIT
-    assert len(pages) == 1
-    for page in pages:
-        assert telegraph_payload_size(page) < TELEGRAPH_CONTENT_LIMIT
+    _assert_pages_under_cap(pages)
     assert detect_language(markdown) == "uk"
     for english_heading in ("## Who she is", "## Commands", "## Lookups", "| What it does |"):
         assert english_heading not in markdown
@@ -279,7 +276,7 @@ def test_architecture_source_can_grow_past_one_telegraph_page() -> None:
 
 
 @pytest.mark.asyncio
-async def test_publish_current_ukrainian_capabilities_as_one_utf8_page(
+async def test_publish_current_ukrainian_capabilities_keeps_each_page_under_cap(
     settings: ConfigLoader, tmp_path: Path
 ) -> None:
     (tmp_path / "docs").mkdir()
@@ -292,10 +289,11 @@ async def test_publish_current_ukrainian_capabilities_as_one_utf8_page(
 
     assert result.language == "uk"
     assert result.url.startswith("https://telegra.ph/")
-    assert len(client.created) == 1
-    published = client.created[0]["content"]
-    assert telegraph_payload_size(published) < TELEGRAPH_CONTENT_LIMIT
-    assert "Що вміє Юко" in str(published) or "Юко" in str(published)
+    assert client.created
+    published = "".join(str(page["content"]) for page in client.created)
+    for page in client.created:
+        assert telegraph_payload_size(page["content"]) < TELEGRAPH_CONTENT_LIMIT
+    assert "Що вміє Юко" in published or "Юко" in published
 
 
 def test_ukrainian_capabilities_source_can_grow_past_one_telegraph_page() -> None:
@@ -303,10 +301,40 @@ def test_ukrainian_capabilities_source_can_grow_past_one_telegraph_page() -> Non
     grown = markdown + "\n\n## Додаткова нотатка\n\n" + ("Точне речення про можливості. " * 400)
     _title, nodes = markdown_title_and_nodes(grown)
     pages = _linked_pages(nodes, language="uk")
+    assert telegraph_payload_size(nodes) >= TELEGRAPH_CONTENT_LIMIT
     assert len(pages) >= 2
     _assert_pages_under_cap(pages)
     assert "Наступна сторінка" in str(pages[0])
     assert "Попередня сторінка" in str(pages[1])
+
+
+@pytest.mark.asyncio
+async def test_publish_ukrainian_capabilities_over_cap_uses_linked_pages(
+    settings: ConfigLoader, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    source = (REPO_ROOT / "docs" / "capabilities.uk.md").read_text(encoding="utf-8")
+    grown = source + "\n\n## Додаткова нотатка\n\n" + ("Точне речення про можливості. " * 400)
+    (tmp_path / "docs" / "capabilities.uk.md").write_text(grown, encoding="utf-8")
+    _title, nodes = markdown_title_and_nodes(grown)
+    assert telegraph_payload_size(nodes) >= TELEGRAPH_CONTENT_LIMIT
+    client = FakeTelegraph()
+    docs = DocsPublishService(settings, client, repo_root=tmp_path, diagrams=_NoDiagrams())
+
+    result = await docs.publish("capabilities")
+
+    assert result.language == "uk"
+    assert result.url.startswith("https://telegra.ph/")
+    assert len(client.created) >= 2
+    first_linked = next(
+        item for item in reversed(client.edited) if item["path"] == result.path
+    )
+    published = "".join(str(page["content"]) for page in client.created)
+    for page in client.created:
+        assert telegraph_payload_size(page["content"]) < TELEGRAPH_CONTENT_LIMIT
+    assert telegraph_payload_size(first_linked["content"]) < TELEGRAPH_CONTENT_LIMIT
+    assert "Точне речення про можливості." in published
+    assert "Наступна сторінка" in str(first_linked["content"])
 
 
 @pytest.mark.asyncio
