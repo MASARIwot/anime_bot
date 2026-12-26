@@ -309,6 +309,27 @@ def test_steam_news_ask_parsing() -> None:
     ):
         assert parse_steam_news_ask(casual) is None, casual
         assert not looks_like_steam_news(casual), casual
+    for dotted, query in (
+        ("новини S.T.A.L.K.E.R.", "STALKER"),
+        ("що нового в S.T.A.L.K.E.R.", "STALKER"),
+        ("новини F.E.A.R.", "FEAR"),
+        ("новини Mr. Prepper", "Mr Prepper"),
+        ("новини Plants vs. Zombies", "Plants vs Zombies"),
+        ("новини Steam про S.T.A.L.K.E.R.", "STALKER"),
+    ):
+        ask = parse_steam_news_ask(dotted)
+        assert ask is not None and ask.named and ask.query == query, dotted
+        assert looks_like_steam_news(dotted), dotted
+    for paused in ("що нового... в іграх", "що нового… в іграх"):
+        ask = parse_steam_news_ask(paused)
+        assert ask == SteamNewsAsk(named=False, query=None, steam_cued=True), paused
+    cued_miss = parse_steam_news_ask("новини НевідомаГраXYZ123. Steam")
+    assert cued_miss == SteamNewsAsk(
+        named=True, query="НевідомаГраXYZ123", steam_cued=True
+    )
+    later_cue = parse_steam_news_ask("новини Hades. Це в Steam")
+    assert later_cue is not None and later_cue.named and later_cue.query == "Hades"
+    assert later_cue.steam_cued
 
 
 @pytest.mark.asyncio
@@ -486,6 +507,12 @@ async def test_honest_miss_menu_does_not_invent_posts(sessions) -> None:
     assert "не знайшла" in screen.text
     assert screen.rows == ()
     assert "Патч" not in screen.text
+
+    later = parse_steam_news_ask("новини НевідомаГраXYZ123. Steam")
+    assert later is not None and later.steam_cued
+    later_screen = await picker.screen_for_ask(later, language="uk", chat_id=-100)
+    assert later_screen is not None
+    assert "не знайшла" in later_screen.text
 
 
 @pytest.mark.asyncio
@@ -751,6 +778,7 @@ async def test_casual_whats_new_stays_chat_when_later_clause_mentions_games(
         "Юко, що нового в іграх",
         "Юко, коротко, що нового в іграх",
         "Юко, що нового, коротко, в іграх",
+        "Юко, що нового... в іграх",
     ],
 )
 async def test_whats_new_in_games_still_opens_unnamed_board(sessions, text: str) -> None:

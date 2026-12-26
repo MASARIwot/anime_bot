@@ -112,7 +112,10 @@ _BREVITY_NOISE = re.compile(
     r"\b(?:коротко|коротенько|стисло|коротше|briefly|shortly)\b",
     re.IGNORECASE,
 )
-_CLAUSE_SPLIT = re.compile(r"[?!.]+")
+_SENTENCE_ABBREV = frozenset(
+    {"mr", "mrs", "ms", "dr", "st", "vs", "jr", "sr", "etc", "prof"}
+)
+_ACRONYM_DOT = re.compile(r"([^\W\d_])\.(?=[^\W\d_])", re.UNICODE)
 _ASK_NOISE = re.compile(
     r"\b("
     r"yuko|юко|yoko|youko|"
@@ -276,17 +279,98 @@ def _normalized_ask(text: str) -> str:
     return " ".join((text or "").lower().split())
 
 
+def _token_before(text: str, index: int) -> str:
+    end = index
+    while end > 0 and text[end - 1].isspace():
+        end -= 1
+    start = end
+    while start > 0 and (text[start - 1].isalnum() or text[start - 1] in "'’"):
+        start -= 1
+    return text[start:end]
+
+
+def _period_ends_sentence(text: str, index: int) -> bool:
+    """True for a sentence period, not an acronym, abbreviation, or ellipsis."""
+    if index > 0 and text[index - 1] == ".":
+        return False
+    if index + 1 < len(text) and text[index + 1] == ".":
+        return False
+    token = _token_before(text, index)
+    if len(token) == 1 and token.isalpha():
+        return False
+    if token.lower() in _SENTENCE_ABBREV:
+        return False
+    nxt = index + 1
+    if nxt >= len(text) or text[nxt].isspace():
+        return True
+    return text[nxt].isalpha()
+
+
 def _ask_clauses(text: str) -> tuple[str, ...]:
-    """Split on sentence punctuation so a later clause cannot complete a news phrase."""
-    return tuple(part.strip() for part in _CLAUSE_SPLIT.split(text or "") if part.strip())
+    """Split on sentence punctuation so a later clause cannot complete a news phrase.
+
+    Dots inside titles such as ``S.T.A.L.K.E.R.`` or ``Mr. Prepper``, and pause
+    ellipses, stay inside the same clause.
+    """
+    raw = text or ""
+    clauses: list[str] = []
+    start = 0
+    index = 0
+    length = len(raw)
+    while index < length:
+        char = raw[index]
+        if char in "?!":
+            part = raw[start:index].strip()
+            if part:
+                clauses.append(part)
+            index += 1
+            while index < length and raw[index] in "?!":
+                index += 1
+            start = index
+            continue
+        if char == "." and _period_ends_sentence(raw, index):
+            part = raw[start:index].strip()
+            if part:
+                clauses.append(part)
+            index += 1
+            start = index
+            continue
+        index += 1
+    tail = raw[start:].strip()
+    if tail:
+        clauses.append(tail)
+    return tuple(clauses)
+
+
+def _collapse_acronym_dots(text: str) -> str:
+    """``S.T.A.L.K.E.R.`` → ``STALKER.`` so leftover letters are not stripped as noise."""
+    collapsed = text or ""
+    previous = None
+    while previous != collapsed:
+        previous = collapsed
+        collapsed = _ACRONYM_DOT.sub(r"\1", collapsed)
+    return collapsed
 
 
 def _ask_for_unnamed_markers(text: str) -> str:
     """One clause with bot names, brevity fillers, and light punctuation removed."""
     cleaned = _BOT_NOISE.sub(" ", text or "")
     cleaned = _BREVITY_NOISE.sub(" ", cleaned)
+    cleaned = re.sub(r"(?:\.{2,}|…+)", " ", cleaned)
     cleaned = re.sub(r"[,:;\"`]+", " ", cleaned)
     return " ".join(cleaned.lower().split())
+
+
+def _message_steam_cued(text: str) -> bool:
+    """Steam cue anywhere in the message, including a later sentence."""
+    lower = _normalized_ask(text)
+    if any(marker in lower for marker in _STEAM_MARKERS):
+        return True
+    return any(
+        marker in _ask_for_unnamed_markers(clause)
+        for clause in _ask_clauses(text)
+        for marker in _UNNAMED_MARKERS
+    )
 
 
 def _clause_looks_like_steam_news(clause: str) -> bool:
@@ -318,7 +402,8 @@ def looks_like_steam_news(text: str) -> bool:
 
 def extract_steam_news_query(text: str) -> str | None:
     """Game name left after stripping news / Steam phrasing. None = unnamed board."""
-    cleaned = _BOT_NOISE.sub(" ", text or "")
+    cleaned = _collapse_acronym_dots(text or "")
+    cleaned = _BOT_NOISE.sub(" ", cleaned)
     cleaned = _ASK_NOISE.sub(" ", cleaned)
     cleaned = re.sub(r"[?!.,:;\"'`]+", " ", cleaned)
     cleaned = " ".join(cleaned.split()).strip()
@@ -337,14 +422,13 @@ def parse_steam_news_ask(text: str) -> SteamNewsAsk | None:
         if not _clause_looks_like_steam_news(clause):
             continue
         query = extract_steam_news_query(clause)
-        lower = _normalized_ask(clause)
-        unnamed = _ask_for_unnamed_markers(clause)
-        steam_cued = any(marker in lower for marker in _STEAM_MARKERS) or any(
-            marker in unnamed for marker in _UNNAMED_MARKERS
-        )
         if query is None:
             return SteamNewsAsk(named=False, query=None, steam_cued=True)
-        return SteamNewsAsk(named=True, query=query, steam_cued=steam_cued)
+        return SteamNewsAsk(
+            named=True,
+            query=query,
+            steam_cued=_message_steam_cued(text),
+        )
     return None
 
 
