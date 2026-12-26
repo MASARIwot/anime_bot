@@ -78,8 +78,10 @@ def test_memory_callback_language_keeps_screen_unless_saved_choice() -> None:
 def test_help_says_memory_buttons_keep_the_screen_language() -> None:
     assert "лишають мову екрана" in uk.HELP_PRIVATE
     assert "Кнопки пам'яті лишають мову екрана" in uk.HELP_GROUP
+    assert "Гаразд." in uk.HELP_GROUP
     assert "keep the screen language" in en.HELP_PRIVATE
     assert "Memory buttons keep the screen language" in en.HELP_GROUP
+    assert "Alright." in en.HELP_GROUP
 
 
 def test_ingest_adds_media_and_forward_markers() -> None:

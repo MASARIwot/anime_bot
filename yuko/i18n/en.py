@@ -45,6 +45,7 @@ HELP_GROUP = (
     "Commands:\n"
     "/help, /menu, /news, /search, /todo, /report, /moderate, /privacy, /idea, /docs, /capabilities, /taro\n\n"
     "Personal commands, including /settings and /memory, are available in the direct chat. Memory buttons keep the screen language.\n"
+    "If a fact still needs Save / Skip, the group reply is “Alright.” with no poster.\n"
     "Mention me, reply to my message, or say my name, and I will answer.\n"
     "To send a message to Support, reply with /report or /moderate."
 )
