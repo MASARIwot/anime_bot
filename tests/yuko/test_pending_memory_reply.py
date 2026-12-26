@@ -104,6 +104,57 @@ def test_ordinary_save_without_pending_keeps_acknowledgement() -> None:
     )
 
 
+def test_short_pending_fact_does_not_match_inside_another_word() -> None:
+    reply = "Матчастина каталогу тут ні до чого."
+    assert (
+        POLICY.fit(
+            reply,
+            pending=(("usual_drink", "матча"),),
+            chat_type="supergroup",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == reply
+    )
+
+
+def test_ukrainian_inflected_pending_fact_is_rewritten() -> None:
+    reply = "Милий паперовий дракончик, хай зветься Бузком."
+    fitted = POLICY.fit(
+        reply,
+        pending=_pending_ua(),
+        chat_type="supergroup",
+        hold=uk.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert fitted == uk.MEMORY_PENDING_GROUP_REPLY
+    assert "Бузк" not in fitted
+    assert "дракончик" not in fitted
+
+
+def test_character_name_is_not_treated_as_a_saved_claim() -> None:
+    reply = "Mai remembered the quiet ending, and Yui saved the last seat."
+    assert (
+        POLICY.fit(
+            reply,
+            pending=_pending_en(),
+            chat_type="supergroup",
+            hold=en.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == reply
+    )
+
+
+def test_bare_english_saved_claim_is_rewritten() -> None:
+    for reply in ("Saved.", "Remembered.", "Noted.", "Got it, saved."):
+        fitted = POLICY.fit(
+            reply,
+            pending=_pending_en(),
+            chat_type="group",
+            hold=en.MEMORY_PENDING_GROUP_REPLY,
+        )
+        assert fitted == en.MEMORY_PENDING_GROUP_REPLY
+        assert reply.rstrip(".") not in fitted
+
+
 @pytest.mark.asyncio
 async def test_group_uncertain_fact_does_not_leak_in_ukrainian_reply(sessions) -> None:
     users = PostgresUserRepository(sessions)
