@@ -258,7 +258,9 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 
 ## Work list (`/todo`)
 
-`/todo` is the chat work list (`domain/work.py`, `services/work.py`, `work_items`). `/tasks` stays watches. `WorkService` is injected in `build_runtime`. Groups share the list; creator and assignee edit. An item may keep one optional due moment (`due_at`, `due_has_time`) in Europe/Kyiv. Date-only values are due that Kyiv calendar day; a clock time is due at that Kyiv moment. The list and the item detail show the date, and an open item past due is marked overdue in the text. Closing or cancelling keeps the stored date. This slice does not send reminders.
+`/todo` is the chat work list (`domain/work.py`, `services/work.py`, `work_items`). `/tasks` stays watches. `WorkService` and `WorkReminderService` are injected in `build_runtime`. Groups share the list; creator and assignee edit. An item may keep one optional due moment (`due_at`, `due_has_time`) in Europe/Kyiv. Date-only values are due that Kyiv calendar day; a clock time is due at that Kyiv moment. The list and the item detail show the date, and an open, doing, or blocked item past due is marked overdue in the text. Closing or cancelling keeps the stored date.
+
+The existing once-a-minute scheduler also runs `WorkReminderService`. When an open, doing, or blocked item reaches its due moment, Yuko posts one short reminder in the same chat and topic, naming the item and mentioning the assignee. Date-only items remind at 09:00 Europe/Kyiv. A clock time reminds at that Kyiv moment. If the job first sees the item already past due, it still sends that one line. The send is stored on `due_reminded_at`, so a restart does not post it twice. Changing or clearing the due moment clears that mark. Done, cancelled, and items with no due date stay silent. Reminders are not watch tasks, and they are not DMs.
 
 ## `/taro` (any chat)
 

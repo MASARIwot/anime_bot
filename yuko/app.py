@@ -81,6 +81,7 @@ from yuko.services.summaries import SummaryService
 from yuko.services.scheduler import Scheduler
 from yuko.services.watch import WatchService
 from yuko.services.work import WorkService
+from yuko.services.work_reminders import WorkReminderService
 from yuko.services.persona import PersonaBuilder
 from yuko.services.privacy import PrivacyService
 from yuko.services.recall import RecallService
@@ -127,6 +128,7 @@ class RewriteRuntime:
     reports: ReportService
     watches: WatchService
     work: WorkService
+    work_reminders: WorkReminderService
     polls: PollService
     gaps: GapNoteService
     scheduler: Scheduler
@@ -271,6 +273,7 @@ async def build_runtime(
         ops=ops_service,
     )
     work_service = WorkService(work_items, users, chats)
+    work_reminder_service = WorkReminderService(work_items, users, chats)
     reports = ReportService(
         moderation=moderation,
         users=users,
@@ -381,6 +384,7 @@ async def build_runtime(
         retention=retention_service,
         gaps=gap_notes,
         metrics_retention=metrics_retention,
+        work_reminders=work_reminder_service,
     )
     return RewriteRuntime(
         config=config,
@@ -412,6 +416,7 @@ async def build_runtime(
         reports=reports,
         watches=watch_service,
         work=work_service,
+        work_reminders=work_reminder_service,
         polls=poll_service,
         gaps=gap_notes,
         scheduler=scheduler,

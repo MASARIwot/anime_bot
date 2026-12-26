@@ -117,7 +117,9 @@ She also keeps chat-scoped summaries of important talks, including an open group
 
 `/todo add Замовити молоко` adds an item. The creator is the assignee until someone reassigns it. `/todo` lists open, doing, and blocked items with status and assignee. `/todo 3 doing`, `/todo 3 progress …`, `/todo 3 block …`, `/todo 3 assign @olha` (or a reply to that person), `/todo 3 depends 2`, `/todo 3 due tomorrow`, `/todo 3 due 27.12`, `/todo 3 due 27.12 18:00`, `/todo 3 due none`, `/todo 3 done`, and `/todo 3 cancel` update one item. `/todo done` shows recently closed items.
 
-A due date is optional. Times are Europe/Kyiv. A date without a clock time is due that Kyiv day; a date with a time is due at that Kyiv moment. A `DD.MM` date with no year uses the next such day, so `05.01` in late December means 5 January of the next year. The list line and `/todo 3` show the date. An open, doing, or blocked item past due is marked overdue. Only the creator and the assignee can set or clear the date. Closing or cancelling keeps the stored date. There is no reminder in this list yet. An unclear date gets a short hint.
+A due date is optional. Times are Europe/Kyiv. A date without a clock time is due that Kyiv day; a date with a time is due at that Kyiv moment. A `DD.MM` date with no year uses the next such day, so `05.01` in late December means 5 January of the next year. The list line and `/todo 3` show the date. An open, doing, or blocked item past due is marked overdue. Only the creator and the assignee can set or clear the date. Closing or cancelling keeps the stored date. An unclear date gets a short hint.
+
+When an open, doing, or blocked item reaches its due moment, Yuko posts one short reminder in the same chat and topic, naming the item and mentioning the assignee. A date without a clock time reminds at 09:00 Kyiv that day. If the item is already past due when she first sees it, she still sends that one line. She does not send the same reminder twice after a restart. Changing the due moment lets the new moment remind once. Clearing the date, closing, or cancelling the item drops the reminder. There is no private reminder, snooze, or ladder of earlier pings.
 
 A named phrase does the same: «Юко, додай справу: замовити молоко», «Юко, список справ», «Юко, справа 3 готова», «Юко, справа 3 до завтра», «Юко, справа 3 без дати». Slash `/todo` works without her name. One item may wait on one other item in the same list. A loop is refused. Closing an item that others still wait on warns.
 
@@ -143,7 +145,7 @@ Ask her to watch, follow, or periodically check a subject. She clarifies an uncl
 | `/memory` | Facts in this chat |
 | `/settings` | Reading, language, delete data; taps keep the screen language |
 | `/tasks` | Watch tasks |
-| `/todo` | Shared work list: add, assign, status, blocker, dependency, due date, close |
+| `/todo` | Shared work list: add, assign, status, blocker, dependency, due date, one due reminder, close |
 | `/report` | Report a message (reply) |
 | `/moderate` | Send a member's message to Support (reply) |
 | `/docs` | Architecture on Telegraph (any chat); linked pages when the document is long |

@@ -1,4 +1,4 @@
-"""In-process scheduler for due watch jobs."""
+"""In-process scheduler for due watch jobs and work-list reminders."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from yuko.services.ops import OpsService
 from yuko.services.retention import RetentionService
 from yuko.services.summaries import SummaryService
 from yuko.services.watch import WatchService
+from yuko.services.work_reminders import WorkReminderService
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +19,7 @@ WATCH_INTERVAL_SECONDS = 60
 
 
 class Scheduler:
-    """Wakes about once a minute and runs due watch tasks."""
+    """Wakes about once a minute and runs due watch tasks and work-list reminders."""
 
     def __init__(
         self,
@@ -30,6 +31,7 @@ class Scheduler:
         retention: RetentionService | None = None,
         gaps: GapNoteService | None = None,
         metrics_retention: MetricsRetentionService | None = None,
+        work_reminders: WorkReminderService | None = None,
     ) -> None:
         self._watches = watches
         self._ops = ops
@@ -38,6 +40,7 @@ class Scheduler:
         self._retention = retention
         self._gaps = gaps
         self._metrics_retention = metrics_retention
+        self._work_reminders = work_reminders
         self._ticks = 0
         self._stop = asyncio.Event()
 
@@ -52,6 +55,13 @@ class Scheduler:
             if self._ops is not None:
                 await self._ops.publish(await self._ops.maintenance_error("scheduler", exc))
             ran = []
+        if self._work_reminders is not None:
+            try:
+                await self._work_reminders.run_due()
+            except Exception as exc:
+                logger.warning("Work reminder job failed: %s", type(exc).__name__)
+                if self._ops is not None:
+                    await self._ops.publish(await self._ops.maintenance_error("work_reminders", exc))
         self._ticks += 1
         if self._summaries is not None and self._ticks % 5 == 1:
             try:

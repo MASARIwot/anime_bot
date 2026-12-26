@@ -101,7 +101,9 @@ async def run() -> None:
             await send_notice(bot, OpsNotice(chat_id=note.chat_id, text=note.text))
 
         runtime.gaps.set_sender(_send_gap)
-        runtime.watches.set_sender(TelegramWatchSender(bot))
+        watch_sender = TelegramWatchSender(bot)
+        runtime.watches.set_sender(watch_sender)
+        runtime.work_reminders.set_sender(watch_sender)
         runtime.polls.set_client(TelegramPollClient(bot))
         # Inner first: RetryAfter absorbs 429 before Departure treats it as gone.
         bot.session.middleware(RetryAfterMiddleware())
