@@ -60,7 +60,10 @@ class _Memory:
     async def pending_confirmation_screens(self, *_args, **_kwargs):
         return []
 
-    async def relocate_screen(self, screen, chat_id) -> None:
+    async def screen_binding(self, screen):
+        return (-5531362427, 0)
+
+    async def relocate_screen(self, screen, chat_id, thread_id=0) -> None:
         self.relocated.append((screen.text, chat_id))
 
 
@@ -102,6 +105,19 @@ async def test_private_memory_shows_queued_ukrainian_confirmation() -> None:
 
     memory.pending_confirmation_screens = pending  # type: ignore[method-assign]
     message = _ReplyMessage(text="/memory")
+
+    async def answer(text: str, **_kwargs):
+        if text.startswith("Зберегти це?"):
+            assert memory.relocated == [("Зберегти це?\nhealth_note: алергія", 7)]
+        message.answers.append(text)
+        return Message(
+            message_id=42,
+            date=datetime(2026, 12, 26, 12, 0, 0),
+            chat=message.chat,
+            text=text,
+        )
+
+    message.answer = answer  # type: ignore[method-assign]
     await cmd_memory(message, _Commands(), bot, None, memory, None)  # type: ignore[arg-type]
     assert message.answers[0] == "Зберегти це?\nhealth_note: алергія"
     assert message.answers[1] == "Пам'ять у цьому чаті: матча"
@@ -124,7 +140,10 @@ async def test_failed_private_memory_send_does_not_relocate_pending_prompt() -> 
 
     message.answer = fail_answer  # type: ignore[method-assign]
     await cmd_memory(message, _Commands(), bot, None, memory, None)  # type: ignore[arg-type]
-    assert memory.relocated == []
+    assert memory.relocated == [
+        ("Зберегти це?\nhealth_note: алергія", 7),
+        ("Зберегти це?\nhealth_note: алергія", -5531362427),
+    ]
 
 
 @pytest.mark.asyncio
@@ -156,6 +175,7 @@ async def test_group_memory_falls_back_to_dm_without_public_facts(
     assert telegram.dms == [(7, "Пам'ять у цьому чаті: матча")]
     assert message.answers == []
     assert uk.MEMORY_GROUP_NOTICE not in "".join(message.answers)
+    assert memory.relocated == [("Пам'ять у цьому чаті: матча", 7)]
 
 
 @pytest.mark.asyncio
@@ -178,3 +198,7 @@ async def test_group_memory_lists_in_dm_notice_not_confirmation_copy(
     assert message.answers == [uk.MEMORY_LIST_GROUP_NOTICE]
     assert uk.MEMORY_GROUP_NOTICE not in message.answers
     assert "матча" not in message.answers[0]
+    assert memory.relocated == [
+        ("Пам'ять у цьому чаті: матча", 7),
+        ("Пам'ять у цьому чаті: матча", -5531362427),
+    ]

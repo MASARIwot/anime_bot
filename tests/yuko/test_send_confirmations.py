@@ -84,6 +84,7 @@ def _memory(*, language: str = "en") -> MagicMock:
     memory.claim_group_confirmation_notice.return_value = True
     memory.release_group_confirmation_notice = MagicMock()
     memory.relocate_prompt = AsyncMock()
+    memory.prompt_binding = AsyncMock(return_value=(-100, 0))
     memory.bind_prompt = AsyncMock()
     memory._pending = MagicMock()
     memory._pending.set_prompt_message_id = AsyncMock()
@@ -171,6 +172,11 @@ async def test_group_confirmation_falls_back_to_dm_not_the_group(
     async def no_ephemeral(*_args, **_kwargs):
         return None
 
+    async def send_message(chat_id: int, text: str, **_kwargs):
+        memory.relocate_prompt.assert_awaited_once()
+        return await _Bot.send_message(bot, chat_id, text)
+
+    bot.send_message = send_message  # type: ignore[method-assign]
     monkeypatch.setattr("yuko.telegram.presenters.send.try_ephemeral", no_ephemeral)
 
     await send_confirmations(
@@ -218,6 +224,9 @@ async def test_group_confirmation_posts_one_ukrainian_notice_when_dm_is_closed(
     assert "Mushishi" not in sink.answers[0]
     assert "favorite" not in sink.answers[0]
     memory.bind_prompt.assert_not_awaited()
+    assert memory.relocate_prompt.await_count == 2
+    memory.relocate_prompt.assert_any_await(_prompt(language="uk", origin_chat_id=-100), 7)
+    memory.relocate_prompt.assert_any_await(_prompt(language="uk", origin_chat_id=-100), -100, 0)
 
 
 @pytest.mark.asyncio

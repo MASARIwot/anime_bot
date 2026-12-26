@@ -216,13 +216,32 @@ class MemoryService:
         """Undo a claim when the public notice never landed."""
         self._group_confirmation_notices.pop(user_id, None)
 
-    async def relocate_prompt(self, prompt: ConfirmationPrompt, chat_id: int) -> None:
-        await self._pending.relocate([prompt.save_action_id, prompt.skip_action_id], chat_id, 0)
+    async def prompt_binding(self, prompt: ConfirmationPrompt) -> tuple[int, int] | None:
+        action = await self._pending.get(prompt.save_action_id)
+        if action is None:
+            return None
+        return action.chat_id, action.thread_id
 
-    async def relocate_screen(self, screen: Screen, chat_id: int) -> None:
+    async def screen_binding(self, screen: Screen) -> tuple[int, int] | None:
+        ids = screen_action_ids(screen)
+        if not ids:
+            return None
+        action = await self._pending.get(ids[0])
+        if action is None:
+            return None
+        return action.chat_id, action.thread_id
+
+    async def relocate_prompt(
+        self, prompt: ConfirmationPrompt, chat_id: int, thread_id: int = 0
+    ) -> None:
+        await self._pending.relocate(
+            [prompt.save_action_id, prompt.skip_action_id], chat_id, thread_id
+        )
+
+    async def relocate_screen(self, screen: Screen, chat_id: int, thread_id: int = 0) -> None:
         ids = screen_action_ids(screen)
         if ids:
-            await self._pending.relocate(ids, chat_id, 0)
+            await self._pending.relocate(ids, chat_id, thread_id)
 
     async def bind_prompt(self, prompt: ConfirmationPrompt, message_id: int) -> None:
         await self._pending.set_prompt_message_id(prompt.save_action_id, message_id)

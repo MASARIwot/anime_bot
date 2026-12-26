@@ -218,6 +218,8 @@ async def send_confirmations(
             if sent is not None:
                 private_prompt = True
             else:
+                binding = await memory.prompt_binding(prompt)
+                await memory.relocate_prompt(prompt, result.user_id)
                 sent = await send_dm_screen(
                     bot,
                     user_id=result.user_id,
@@ -227,8 +229,10 @@ async def send_confirmations(
                 if sent is not None:
                     delivered_chat = result.user_id
                     private_prompt = True
-                    await memory.relocate_prompt(prompt, result.user_id)
-                elif memory.claim_group_confirmation_notice(result.user_id):
+                else:
+                    if binding is not None:
+                        await memory.relocate_prompt(prompt, binding[0], binding[1])
+                if sent is None and memory.claim_group_confirmation_notice(result.user_id):
                     notice = memory.group_confirmation_notice(prompt.language or result.language)
                     try:
                         sent = await send_screen(message, notice, bot_username=bot_username)

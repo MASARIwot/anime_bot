@@ -98,6 +98,9 @@ async def _send_personal(
             document=screen.rich,
         )
         if sent is None and try_dm:
+            binding = await memory.screen_binding(screen) if memory is not None else None
+            if memory is not None:
+                await memory.relocate_screen(screen, user_id)
             sent = await send_dm_screen(
                 bot,
                 user_id=user_id,
@@ -106,8 +109,8 @@ async def _send_personal(
             )
             if sent is not None:
                 delivered_chat = user_id
-                if memory is not None:
-                    await memory.relocate_screen(screen, user_id)
+            elif memory is not None and binding is not None:
+                await memory.relocate_screen(screen, binding[0], binding[1])
         if sent is None:
             # Personal facts stay out of the shared timeline.
             notice = fallback if fallback is not None else screen
@@ -162,6 +165,8 @@ async def _open_memory(
         return
     if include_pending:
         for pending in await memory.pending_confirmation_screens(message.from_user.id, language):
+            binding = await memory.screen_binding(pending)
+            await memory.relocate_screen(pending, message.chat.id)
             sent = await _send_personal(
                 message,
                 bot,
@@ -171,8 +176,8 @@ async def _open_memory(
                 user_id=message.from_user.id,
                 kind="confirmation",
             )
-            if sent is not None:
-                await memory.relocate_screen(pending, message.chat.id)
+            if sent is None and binding is not None:
+                await memory.relocate_screen(pending, binding[0], binding[1])
     # Deep link from a group uses grouped=True so café facts are not "missing" in the DM.
     screen = await memory.memory_screen(
         user_id=message.from_user.id,
