@@ -112,6 +112,7 @@ _BREVITY_NOISE = re.compile(
     r"\b(?:коротко|коротенько|стисло|коротше|briefly|shortly)\b",
     re.IGNORECASE,
 )
+_CLAUSE_SPLIT = re.compile(r"[?!.]+")
 _ASK_NOISE = re.compile(
     r"\b("
     r"yuko|юко|yoko|youko|"
@@ -275,12 +276,32 @@ def _normalized_ask(text: str) -> str:
     return " ".join((text or "").lower().split())
 
 
+def _ask_clauses(text: str) -> tuple[str, ...]:
+    """Split on sentence punctuation so a later clause cannot complete a news phrase."""
+    return tuple(part.strip() for part in _CLAUSE_SPLIT.split(text or "") if part.strip())
+
+
 def _ask_for_unnamed_markers(text: str) -> str:
-    """Ask text with punctuation and brevity fillers removed, for phrase matching."""
+    """One clause with bot names, brevity fillers, and light punctuation removed."""
     cleaned = _BOT_NOISE.sub(" ", text or "")
     cleaned = _BREVITY_NOISE.sub(" ", cleaned)
-    cleaned = re.sub(r"[?!.,:;\"`]+", " ", cleaned)
+    cleaned = re.sub(r"[,:;\"`]+", " ", cleaned)
     return " ".join(cleaned.lower().split())
+
+
+def _clause_looks_like_steam_news(clause: str) -> bool:
+    lower = _normalized_ask(clause)
+    if not lower:
+        return False
+    unnamed = _ask_for_unnamed_markers(clause)
+    if any(marker in unnamed for marker in _UNNAMED_MARKERS):
+        return True
+    has_news = any(marker in lower for marker in _NEWS_MARKERS)
+    if not has_news:
+        return False
+    if any(marker in lower for marker in _STEAM_MARKERS):
+        return True
+    return extract_steam_news_query(clause) is not None
 
 
 def looks_like_steam_news(text: str) -> bool:
@@ -292,16 +313,7 @@ def looks_like_steam_news(text: str) -> bool:
         marker in lower for marker in _STEAM_MARKERS
     ):
         return False
-    unnamed = _ask_for_unnamed_markers(text)
-    if any(marker in unnamed for marker in _UNNAMED_MARKERS):
-        return True
-    has_news = any(marker in lower for marker in _NEWS_MARKERS)
-    if not has_news:
-        return False
-    if any(marker in lower for marker in _STEAM_MARKERS):
-        return True
-    leftover = extract_steam_news_query(text)
-    return leftover is not None
+    return any(_clause_looks_like_steam_news(clause) for clause in _ask_clauses(text))
 
 
 def extract_steam_news_query(text: str) -> str | None:
@@ -321,15 +333,19 @@ def extract_steam_news_query(text: str) -> str | None:
 def parse_steam_news_ask(text: str) -> SteamNewsAsk | None:
     if not looks_like_steam_news(text):
         return None
-    query = extract_steam_news_query(text)
-    lower = _normalized_ask(text)
-    unnamed = _ask_for_unnamed_markers(text)
-    steam_cued = any(marker in lower for marker in _STEAM_MARKERS) or any(
-        marker in unnamed for marker in _UNNAMED_MARKERS
-    )
-    if query is None:
-        return SteamNewsAsk(named=False, query=None, steam_cued=True)
-    return SteamNewsAsk(named=True, query=query, steam_cued=steam_cued)
+    for clause in _ask_clauses(text):
+        if not _clause_looks_like_steam_news(clause):
+            continue
+        query = extract_steam_news_query(clause)
+        lower = _normalized_ask(clause)
+        unnamed = _ask_for_unnamed_markers(clause)
+        steam_cued = any(marker in lower for marker in _STEAM_MARKERS) or any(
+            marker in unnamed for marker in _UNNAMED_MARKERS
+        )
+        if query is None:
+            return SteamNewsAsk(named=False, query=None, steam_cued=True)
+        return SteamNewsAsk(named=True, query=query, steam_cued=steam_cued)
+    return None
 
 
 class SteamNewsClient:

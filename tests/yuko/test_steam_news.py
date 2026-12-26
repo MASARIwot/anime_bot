@@ -300,6 +300,15 @@ def test_steam_news_ask_parsing() -> None:
         assert extract_steam_news_query(brief) is None
     named_new = parse_steam_news_ask("що нового в Hades")
     assert named_new is not None and named_new.named and named_new.query == "Hades"
+    for casual in (
+        "що нового? в іграх нічого не знаю",
+        "Юко, що нового? в іграх нічого не знаю",
+        "що нового? я граю в іграх",
+        "що нового. в іграх",
+        "Юко, що нового? А в іграх?",
+    ):
+        assert parse_steam_news_ask(casual) is None, casual
+        assert not looks_like_steam_news(casual), casual
 
 
 @pytest.mark.asyncio
@@ -691,6 +700,46 @@ async def test_bare_whats_new_stays_ordinary_chat(sessions) -> None:
     assert steam.calls == []
     assert news.seed_calls == []
     assert reply.steam_news_calls == 0
+    assert delivered != HONEST_MISS["uk"]
+    assert delivered == "Та нічого особливого, сиджу в кафе."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Юко, що нового? в іграх нічого не знаю",
+        "Юко, що нового? я граю в іграх",
+    ],
+)
+async def test_casual_whats_new_stays_chat_when_later_clause_mentions_games(
+    sessions, text: str
+) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    steam = FakeSteam()
+    news = FakeSteamNewsSource()
+    tool = SteamNewsTool(steam, news)
+    picker = _picker(sessions, tool)
+    reply = _CasualEagerReply()
+    turns, _reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="none"),
+        reply=reply,
+        steam=steam,
+        steam_news=picker,
+        steam_news_tool=tool,
+        web=FakeWeb(),
+    )
+    result = await turns.handle(turn(text=text, display_name="Оля"))
+    delivered = result.messages[0].text
+    assert result.screen is None
+    assert steam.calls == []
+    assert news.seed_calls == []
+    assert news.app_calls == []
+    assert reply.steam_news_calls == 0
+    assert reply.last_deps is not None
+    assert reply.last_deps.steam_news is None
     assert delivered != HONEST_MISS["uk"]
     assert delivered == "Та нічого особливого, сиджу в кафе."
 

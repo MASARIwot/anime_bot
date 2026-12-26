@@ -87,7 +87,7 @@ Ask in plain language. A photo or poster ask attaches catalog or anime art when 
 ## News
 
 - `/news` — anime currently airing, pick a title for more.
-- Steam news — «новини Steam», «що нового в іграх», or news for a named Steam game. Official headlines only. A brief unnamed ask such as «коротко, що нового в іграх» or «що нового, коротко, в іграх» still opens that board. A casual «що нового?» or «Юко, коротко: що нового?» stays ordinary chat and does not open that board. Ordinary chat such as «Аналіз юко» does not open that board.
+- Steam news — «новини Steam», «що нового в іграх», or news for a named Steam game. Official headlines only. A brief unnamed ask such as «коротко, що нового в іграх» or «що нового, коротко, в іграх» still opens that board. A casual «що нового?» or «Юко, коротко: що нового?» stays ordinary chat and does not open that board, even if a later clause mentions games. Ordinary chat such as «Аналіз юко» does not open that board.
 
 ## Polls and button menus
 
