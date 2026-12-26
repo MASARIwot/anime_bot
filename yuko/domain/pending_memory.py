@@ -45,6 +45,7 @@ _DIMINUTIVES = ("чик", "щик", "ик", "ок", "ек", "єк")
 _PALATAL = str.maketrans({"з": "г", "ц": "к", "с": "х"})
 _VOCATIVE_PALATAL = str.maketrans({"ж": "г", "ч": "к", "ш": "х"})
 _DIGIT_RUN = re.compile(r"\d+")
+_DIGIT_SPAN = re.compile(r"\+?\d(?:[\d\s().-]*\d)?")
 _CYRILLIC_SUFFIXES = frozenset(
     {
         "а",
@@ -370,8 +371,6 @@ def _cyrillic_stems(token: str) -> frozenset[str]:
         found.add(stem)
         if stem[-1] in "зцс":
             found.add(stem[:-1] + stem[-1].translate(_PALATAL))
-    if token.endswith(("же", "че", "ше")) and len(token) >= 4:
-        found.add(token[:-2] + token[-2].translate(_VOCATIVE_PALATAL))
     for stem in tuple(found):
         if "є" in stem:
             found.add(stem.replace("є", "ї"))
@@ -436,6 +435,14 @@ def _nominative_guesses(token: str) -> frozenset[str]:
     return frozenset(found)
 
 
+def _vocative_base(token: str) -> str | None:
+    if token.endswith(("же", "че", "ше")) and len(token) >= 5:
+        base = token[:-2] + token[-2].translate(_VOCATIVE_PALATAL)
+        if len(base) >= 4:
+            return base
+    return None
+
+
 def _cyrillic_cross_stems(token: str) -> frozenset[str]:
     found = set(_cyrillic_stems(token))
     found.update(_nominative_guesses(token))
@@ -443,8 +450,6 @@ def _cyrillic_cross_stems(token: str) -> frozenset[str]:
         for ending in _DIMINUTIVES:
             if stem.endswith(ending) and len(stem) - len(ending) >= _CROSS_MIN:
                 found.add(stem[: -len(ending)])
-        if "і" in stem:
-            found.add(stem.replace("і", "о"))
     return frozenset(found)
 
 
@@ -461,7 +466,7 @@ def _cross_forms(token: str, *, long_only: bool) -> frozenset[str]:
             if not long_only and len(latin) < 2:
                 continue
             found.add(latin)
-            if latin[-1] in "aeiouy" and len(latin) >= 3:
+            if long_only and latin[-1] in "aeiouy" and len(latin) >= _CROSS_MIN:
                 found.add(latin[:-1])
     return frozenset(found)
 
@@ -491,6 +496,8 @@ def _token_matches(fact_token: str, reply_token: str) -> bool:
     fact_script = _script(fact_token)
     reply_script = _script(reply_token)
     if fact_script == "cyrillic" and reply_script == "cyrillic":
+        if _vocative_base(fact_token) == reply_token or _vocative_base(reply_token) == fact_token:
+            return True
         return bool(_cyrillic_stems(fact_token) & _cyrillic_stems(reply_token)) or (
             _diminutive_match(fact_token, reply_token)
             or _diminutive_match(reply_token, fact_token)
@@ -511,16 +518,24 @@ def _digits(text: str) -> str:
     return "".join(_DIGIT_RUN.findall(text or ""))
 
 
+def _digit_sequences(text: str) -> tuple[str, ...]:
+    found: list[str] = []
+    for raw in _DIGIT_SPAN.findall(text or ""):
+        digits = _digits(raw)
+        if len(digits) >= 4 and digits not in found:
+            found.append(digits)
+    return tuple(found)
+
+
 def _digit_leak(field: str, reply: str) -> bool:
-    pending_digits = _digits(field)
-    reply_digits = _digits(reply)
-    if len(pending_digits) >= 4 and (
-        pending_digits == reply_digits or pending_digits in _DIGIT_RUN.findall(reply or "")
-    ):
-        return True
-    if len(pending_digits) >= 7 and len(reply_digits) >= 7:
-        shorter, longer = sorted((pending_digits, reply_digits), key=len)
-        return shorter in longer
+    for pending_digits in _digit_sequences(field):
+        for reply_digits in _digit_sequences(reply):
+            if pending_digits == reply_digits:
+                return True
+            if len(pending_digits) >= 7 and len(reply_digits) >= 7:
+                shorter, longer = sorted((pending_digits, reply_digits), key=len)
+                if longer.endswith(shorter):
+                    return True
     return False
 
 

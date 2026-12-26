@@ -537,6 +537,56 @@ def test_grouped_digits_are_rewritten() -> None:
     )
     assert compact == uk.MEMORY_PENDING_GROUP_REPLY
     assert "1234" not in compact
+    split = "Серія 00011 і 12223."
+    assert (
+        POLICY.fit(
+            split,
+            pending=(("note", "0001112223"),),
+            chat_type="supergroup",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == split
+    )
+    regrouped = POLICY.fit(
+        "Номер 000-111-22-23.",
+        pending=(("note", "0001112223 і 2026"),),
+        chat_type="group",
+        hold=uk.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert regrouped == uk.MEMORY_PENDING_GROUP_REPLY
+
+
+def test_vocative_and_cross_script_false_positives_stay() -> None:
+    verb = "Може, пізніше."
+    assert (
+        POLICY.fit(
+            verb,
+            pending=(("note", "мог"),),
+            chat_type="supergroup",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == verb
+    )
+    ola = "The ola is ready."
+    assert (
+        POLICY.fit(
+            ola,
+            pending=(("name", "Оля"),),
+            chat_type="supergroup",
+            hold=en.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == ola
+    )
+    los = "The los is here."
+    assert (
+        POLICY.fit(
+            los,
+            pending=(("note", "ліс"),),
+            chat_type="group",
+            hold=en.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == los
+    )
 
 
 def test_future_and_mid_sentence_save_claims_are_rewritten() -> None:
