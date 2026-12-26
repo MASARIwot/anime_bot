@@ -150,6 +150,41 @@ _TITLE_CONNECTORS = frozenset(
 )
 _MAX_TITLE_CONTINUATION_WORDS = 5
 _ROMAN_SEQUEL = re.compile(r"^[ivxlcdm]+$", re.IGNORECASE)
+_TITLE_FOLLOW_UP = frozenset(
+    {
+        "дякую",
+        "thanks",
+        "thank",
+        "please",
+        "будь",
+        "ласка",
+        "патч",
+        "patch",
+        "уже",
+        "вже",
+        "already",
+        "вийшов",
+        "вийшла",
+        "вийшло",
+        "вийшли",
+        "вчора",
+        "сьогодні",
+        "today",
+        "yesterday",
+        "out",
+        "is",
+        "are",
+        "was",
+        "гра",
+        "це",
+        "нова",
+        "новий",
+        "розкажи",
+        "далі",
+        "покажи",
+        "скинь",
+    }
+)
 _ASK_NOISE = re.compile(
     r"\b("
     r"yuko|юко|yoko|youko|"
@@ -380,12 +415,53 @@ def _subtitle_prefix_len(words: list[str]) -> int:
     return taken
 
 
+def _is_noise_word(word: str) -> bool:
+    return (
+        _ASK_NOISE.fullmatch(word) is not None
+        or _BREVITY_NOISE.fullmatch(word) is not None
+        or _BOT_NOISE.fullmatch(word) is not None
+    )
+
+
+def _is_sequel_subtitle_word(word: str) -> bool:
+    """True for a real subtitle token after a sequel number."""
+    if not word:
+        return False
+    lower = word.lower()
+    if lower in _TITLE_FOLLOW_UP or _is_noise_word(word):
+        return False
+    if _is_sequel_token(word) or word[0].isupper():
+        return True
+    return any(char.isalnum() for char in word)
+
+
+def _subtitle_after_sequel_len(words: list[str]) -> int:
+    """One-word or lowercase subtitle after a sequel, stopping at later wording."""
+    content = 0
+    taken = 0
+    for word in words:
+        if taken >= _MAX_TITLE_CONTINUATION_WORDS:
+            break
+        if taken > 0 and word.lower() in _TITLE_CONNECTORS:
+            taken += 1
+            continue
+        if not _is_sequel_subtitle_word(word):
+            break
+        content += 1
+        taken += 1
+    if content < 1:
+        return 0
+    while taken > 0 and words[taken - 1].lower() in _TITLE_CONNECTORS:
+        taken -= 1
+    return taken
+
+
 def _continuation_prefix_len(words: list[str]) -> int:
     """How many leading words are a sequel number or multi-word subtitle."""
     if not words:
         return 0
     if _is_sequel_token(words[0]):
-        return 1 + _subtitle_prefix_len(words[1:])
+        return 1 + _subtitle_after_sequel_len(words[1:])
     return _subtitle_prefix_len(words)
 
 
