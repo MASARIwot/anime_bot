@@ -13,13 +13,15 @@ _BOT_NOISE = re.compile(
     r"@?\b(?:yuko|юко|yoko|youko|юка|йоко)(?:_bot)?\b",
     re.IGNORECASE,
 )
-# Compact ask: «меню з персонажами», «меню персонажів», «character menu».
+# Compact ask: «меню з персонажами», «меню всіх персонажів», «menu with characters».
 _CHARACTER_MENU_ASK = re.compile(
     r"(?:"
-    r"(?:меню|menu)\s+(?:з\s+|із\s+|of\s+)?(?:персонаж\w*|characters?)|"
+    r"(?:меню|menu)\s+"
+    r"(?:(?:з|із|зі|для|of|with)\s+)?"
+    r"(?:(?:the|всіх|усіх|all)\s+)?"
+    r"(?:персонаж\w*|characters?)|"
     r"(?:персонаж\w*|characters?)\s+(?:меню|menu)|"
-    r"character\s+menu|"
-    r"menu\s+of\s+characters"
+    r"character\s+menu"
     r")",
     re.IGNORECASE,
 )
@@ -43,15 +45,28 @@ _CAFE_BOARD = re.compile(
     r"(?:кав['’]?ярн|cafe|coffee|/menu\b)",
     re.IGNORECASE,
 )
-_NEGATION = re.compile(
-    r"\b(?:не|ні|немає|don't|do\s+not|dont|never)\b",
+# Refusal sits on the ask itself: «не давай меню», «no character menu».
+# Politeness such as «якщо не важко» and a later contrast stay asks.
+_NEGATION_BEFORE_ASK = re.compile(
+    r"(?:"
+    r"\b(?:не|ні|no|not|never|don't|dont)\b|"
+    r"\bdo\s+not\b"
+    r")"
+    r"(?:\s+(?:"
+    r"треба|потрібно|варто|можна|"
+    r"давай|дай|дайте|покажи|відкрий|"
+    r"give|show|open|send|"
+    r"the|a|an|мені|нам|me|us|please"
+    r"))*"
+    r"\s*$",
     re.IGNORECASE,
 )
 _LORE_OR_CHAT = re.compile(
     r"(?:"
     r"що\s+таке|що\s+це|чому|навіщо|історія|"
-    r"говорили|казали|згадували|"
-    r"what\s+is|why\b|were\s+talking"
+    r"говорили|казали|згадували|обговор\w*|"
+    r"what\s+is|why\b|were\s+talking|"
+    r"discuss(?:ed|ing)?|talking\s+about"
     r")",
     re.IGNORECASE,
 )
@@ -66,7 +81,8 @@ def looks_like_unnamed_character_menu_ask(text: str) -> bool:
         return False
     if len(cleaned.split()) > _MAX_ASK_WORDS:
         return False
-    if not _CHARACTER_MENU_ASK.search(cleaned):
+    match = _CHARACTER_MENU_ASK.search(cleaned)
+    if match is None:
         return False
     if _NAMED_SET.search(cleaned):
         return False
@@ -74,6 +90,8 @@ def looks_like_unnamed_character_menu_ask(text: str) -> bool:
         return False
     if _CAFE_BOARD.search(cleaned):
         return False
-    if _NEGATION.search(cleaned) or _LORE_OR_CHAT.search(cleaned):
+    if _NEGATION_BEFORE_ASK.search(cleaned[: match.start()]):
+        return False
+    if _LORE_OR_CHAT.search(cleaned):
         return False
     return True

@@ -60,11 +60,26 @@ def test_unnamed_character_menu_is_not_cafe_catalog_or_poll() -> None:
     assert not looks_like_unnamed_character_menu_ask("меню з кнопочками")
     assert looks_like_button_menu_ask("меню з кнопочками")
     for phrase in (
+        "menu with characters",
+        "меню всіх персонажів",
+        "меню для персонажів",
+        "дай меню з персонажами, якщо не важко",
+        "меню з персонажами, не напої",
+    ):
+        assert looks_like_unnamed_character_menu_ask(phrase), phrase
+        assert parse_catalog_browse_ask(phrase) is None, phrase
+        assert not looks_like_poll_ask(phrase), phrase
+        assert not looks_like_button_menu_ask(phrase), phrase
+    for phrase in (
         "не давай меню з персонажами",
         "що таке меню з персонажами?",
         "чому в меню немає персонажів?",
         "вчора говорили про меню і персонажів",
         "Юко, не треба меню з персонажами",
+        "ми обговорюємо меню з персонажами",
+        "no character menu",
+        "not the character menu",
+        "don't give me the character menu",
     ):
         assert not looks_like_unnamed_character_menu_ask(phrase), phrase
 
@@ -78,7 +93,7 @@ def test_unnamed_character_menu_stays_silent_in_group_without_address() -> None:
 
 
 def test_group_character_menu_keeps_every_listed_character() -> None:
-    for phrase in LIVE_ASKS:
+    for phrase in (*LIVE_ASKS, "дай меню з персонажами, якщо не важко"):
         length = POLICY.classify(phrase, chat_type="supergroup")
         assert length is ReplyLength.OPEN, phrase
         fitted = POLICY.fit(MULTI_CHARACTER_MENU, ask=phrase, length=length)
