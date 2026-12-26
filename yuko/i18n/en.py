@@ -50,7 +50,7 @@ HELP_GROUP = (
     "/todo is the shared work list. The open list has Take and Done buttons. When an item reaches its due moment, I remind this chat once.\n\n"
     "“google” and a general “find” search the web. “find” with an anime title looks up the anime card. A generic ask such as “find a good anime” searches the web. If the catalog misses, I also search the web.\n\n"
     "Personal commands, including /settings and /memory, are available in the direct chat. /memory shows facts in ordinary language. Memory buttons keep the screen language. Settings buttons keep the screen language.\n"
-    "If a fact still needs Save / Skip, the group reply is “Alright.” with no poster.\n"
+    "If a fact still needs Save / Skip, the group reply is “Alright.” with no poster, caption, or buttons.\n"
     "Mention me, reply to my message, or say my name, and I will answer.\n"
     "To send a message to Support, reply with /report or /moderate."
 )

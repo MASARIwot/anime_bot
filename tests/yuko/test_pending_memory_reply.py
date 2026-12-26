@@ -10,13 +10,16 @@ from aiogram.types import Chat, Message, User
 
 from tests.yuko.fakes import FakeAnime, FakeIntent, FakeReply, ordinary_fact
 from tests.yuko.helpers import build_turns, turn
+from yuko.agents.translate import PassthroughTranslator
 from yuko.domain.pending_memory import PendingMemoryReplyPolicy
 from yuko.domain.turn import OutgoingMessage, RememberCandidate, ReplyDraft, TurnResult
 from yuko.domain.view import ConfirmationPrompt, Screen
 from yuko.i18n import en, uk
 from yuko.repositories.facts import PostgresFactRepository
 from yuko.repositories.messages import PostgresMessageRepository
+from yuko.repositories.pending_actions import PostgresPendingActionRepository
 from yuko.repositories.users import PostgresUserRepository
+from yuko.services.picker import AnimePickerService
 from yuko.services.stickers import StickerCatalog, StickerCooldown
 from yuko.telegram.presenters.send import send_turn_result
 
@@ -101,6 +104,42 @@ def test_direct_chat_keeps_the_model_reply() -> None:
             hold=uk.MEMORY_PENDING_GROUP_REPLY,
         )
         == UA_LEAK
+    )
+
+
+def test_group_pending_confirmation_public_hold_is_the_neutral_line() -> None:
+    assert (
+        POLICY.public_hold(
+            pending=True,
+            chat_type="supergroup",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == uk.MEMORY_PENDING_GROUP_REPLY
+    )
+    assert (
+        POLICY.public_hold(
+            pending=True,
+            chat_type="private",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        is None
+    )
+    assert (
+        POLICY.public_hold(
+            pending=False,
+            chat_type="supergroup",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        is None
+    )
+
+
+def _airing_picker(sessions) -> AnimePickerService:
+    return AnimePickerService(
+        PostgresPendingActionRepository(sessions),
+        FakeAnime(),
+        PassthroughTranslator(),
+        PostgresMessageRepository(sessions),
     )
 
 
@@ -269,6 +308,110 @@ async def test_group_mixed_question_still_uses_the_hold_line(sessions) -> None:
     assert result.messages[0].text == uk.MEMORY_PENDING_GROUP_REPLY
     assert "фіолетов" not in result.messages[0].text
     assert "Паперовий ліхтарик" not in result.messages[0].text
+    assert result.screen is None
+
+
+@pytest.mark.asyncio
+async def test_group_pending_confirmation_omits_the_airing_picker(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    draft = ReplyDraft(
+        text="Зараз виходить Frieren. Колір запитаю окремо.",
+        remember=(
+            RememberCandidate(
+                key="улюблений колір",
+                value="можливо, фіолетовий",
+                sensitivity="uncertain",
+            ),
+        ),
+        language="uk",
+    )
+    turns, _reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="anime_airing"),
+        reply=FakeReply(draft),
+        anime=FakeAnime(),
+    )
+    turns._picker = _airing_picker(sessions)
+    result = await turns.handle(
+        turn(
+            text=(
+                "Юко, запам'ятай: можливо, мій улюблений колір фіолетовий, "
+                "але я ще не впевнений. І що зараз виходить?"
+            )
+        )
+    )
+    assert result.confirmations
+    assert result.messages[0].text == uk.MEMORY_PENDING_GROUP_REPLY
+    assert result.screen is None
+    assert result.poster_title is None
+    assert result.poster_url is None
+    assert result.poster_caption is None
+    assert result.sticker_mood is None
+    history = await PostgresMessageRepository(sessions).recent_for_user(-100, 7)
+    assistant = [row.content for row in history if row.role == "assistant"]
+    assert assistant == [uk.MEMORY_PENDING_GROUP_REPLY]
+
+
+@pytest.mark.asyncio
+async def test_direct_chat_pending_confirmation_can_still_attach_the_airing_picker(
+    sessions,
+) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    draft = ReplyDraft(
+        text="Зараз виходить Frieren. Запитаю, чи зберегти колір.",
+        remember=(
+            RememberCandidate(
+                key="улюблений колір",
+                value="можливо, фіолетовий",
+                sensitivity="uncertain",
+            ),
+        ),
+        language="uk",
+    )
+    turns, _reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="anime_airing"),
+        reply=FakeReply(draft),
+        anime=FakeAnime(),
+    )
+    turns._picker = _airing_picker(sessions)
+    result = await turns.handle(
+        turn(
+            chat_type="private",
+            chat_id=7,
+            text=(
+                "запам'ятай: можливо, мій улюблений колір фіолетовий, "
+                "але я ще не впевнений. І що зараз виходить?"
+            ),
+        )
+    )
+    assert result.confirmations
+    assert "Frieren" in result.messages[0].text
+    assert result.screen is not None
+    assert result.screen.rows
+    assert result.screen.rows[0][0].text == "Frieren"
+
+
+@pytest.mark.asyncio
+async def test_group_airing_ask_without_pending_confirmation_still_returns_the_picker(
+    sessions,
+) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    turns, _reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="anime_airing"),
+        reply=FakeReply(ReplyDraft(text="Зараз виходить Frieren.", language="uk")),
+        anime=FakeAnime(),
+    )
+    turns._picker = _airing_picker(sessions)
+    result = await turns.handle(turn(text="Юко, що зараз виходить?"))
+    assert result.confirmations == ()
+    assert result.screen is not None
+    assert result.screen.rows
+    assert result.screen.rows[0][0].text == "Frieren"
 
 
 @pytest.mark.asyncio
