@@ -180,26 +180,26 @@ def parse_due_text(raw: str | None, now: datetime) -> DueMoment | str | None:
         if matched is None:
             return None
         year_raw = matched.group("year")
-        year = today.year if year_raw is None else int(year_raw)
-        if year < 100:
-            year += 2000
         month = int(matched.group("month"))
         day_num = int(matched.group("day"))
-        try:
-            day = date(year, month, day_num)
-        except ValueError:
-            return None
+        if year_raw is None:
+            day = _next_matching_day(today, month, day_num)
+            if day is None:
+                return None
+        else:
+            year = int(year_raw)
+            if year < 100:
+                year += 2000
+            try:
+                day = date(year, month, day_num)
+            except ValueError:
+                return None
         if matched.group("hour") is not None:
             hour = int(matched.group("hour"))
             minute = int(matched.group("minute"))
             if hour > 23 or minute > 59:
                 return None
             clock = time(hour, minute)
-        if year_raw is None and day < today:
-            try:
-                day = date(year + 1, month, day_num)
-            except ValueError:
-                return None
 
     if clock is None:
         local = datetime.combine(day, time(0, 0), tzinfo=DUE_ZONE)
@@ -240,6 +240,18 @@ def format_due_stamp(item: WorkItem, *, now: datetime | None = None) -> str | No
 def _next_weekday(today: date, weekday: int) -> date:
     delta = (weekday - today.weekday()) % 7
     return today + timedelta(days=delta)
+
+
+def _next_matching_day(today: date, month: int, day_num: int) -> date | None:
+    """Next valid ``month``/``day_num`` on or after ``today``, including leap days."""
+    for year in range(today.year, today.year + 8):
+        try:
+            candidate = date(year, month, day_num)
+        except ValueError:
+            continue
+        if candidate >= today:
+            return candidate
+    return None
 
 
 def dependency_cycle(item_id: int, depends_on_id: int, edges: dict[int, int | None]) -> bool:

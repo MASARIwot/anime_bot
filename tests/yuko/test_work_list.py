@@ -148,6 +148,13 @@ def test_due_parser_covers_date_only_datetime_and_clear() -> None:
     same_day_past_time = parse_due_text("26.12 11:00", FROZEN_NOW)
     assert isinstance(same_day_past_time, DueMoment)
     assert same_day_past_time.at.astimezone(KYIV).date().isoformat() == "2026-12-26"
+    leap = parse_due_text("29.02", FROZEN_NOW)
+    assert isinstance(leap, DueMoment) and not leap.has_time
+    assert leap.at.astimezone(KYIV).date().isoformat() == "2028-02-29"
+    after_leap = parse_due_text("29.02", datetime(2028, 3, 1, 12, 0, tzinfo=KYIV))
+    assert isinstance(after_leap, DueMoment)
+    assert after_leap.at.astimezone(KYIV).date().isoformat() == "2032-02-29"
+    assert parse_due_text("29.02.2026", FROZEN_NOW) is None
     assert parse_due_text("none", FROZEN_NOW) == "clear"
     assert parse_due_text("без дати", FROZEN_NOW) == "clear"
     assert parse_due_text("коли вийде", FROZEN_NOW) is None
