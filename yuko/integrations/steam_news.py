@@ -116,6 +116,7 @@ _SENTENCE_ABBREV = frozenset(
     {"mr", "mrs", "ms", "dr", "st", "vs", "jr", "sr", "etc", "prof"}
 )
 _ACRONYM_DOT = re.compile(r"([^\W\d_])\.(?=[^\W\d_])", re.UNICODE)
+_DOTTED_ACRONYM = re.compile(r"(?<![^\W\d_])(?:[^\W\d_]\.){2,}", re.UNICODE)
 _STEAM_CUE = re.compile(
     r"\b(?:steam|стім|стим|стімі|стимі|стиме|стіму|стиму)\b",
     re.IGNORECASE,
@@ -379,17 +380,55 @@ def _subtitle_prefix_len(words: list[str]) -> int:
     return taken
 
 
+def _continuation_prefix_len(words: list[str]) -> int:
+    """How many leading words are a sequel number or multi-word subtitle."""
+    if not words:
+        return 0
+    if _is_sequel_token(words[0]):
+        return 1 + _subtitle_prefix_len(words[1:])
+    return _subtitle_prefix_len(words)
+
+
 def _looks_like_title_continuation(words: list[str]) -> bool:
     """True when a sequel number or multi-word subtitle starts the tail.
 
     Later request wording does not cancel that prefix. A single capitalized
     follow-up is ordinary prose, not a title continuation.
     """
-    if not words:
-        return False
-    if _is_sequel_token(words[0]):
-        return True
-    return _subtitle_prefix_len(words) > 0
+    return _continuation_prefix_len(words) > 0
+
+
+def _word_spans(text: str, start: int) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    cursor = start
+    length = len(text)
+    while cursor < length:
+        while cursor < length and text[cursor].isspace():
+            cursor += 1
+        if cursor >= length or text[cursor] in "?!.":
+            break
+        if not (text[cursor].isalnum() or text[cursor] in "'’"):
+            cursor += 1
+            continue
+        word_start = cursor
+        while cursor < length and (text[cursor].isalnum() or text[cursor] in "'’"):
+            cursor += 1
+        spans.append((word_start, cursor))
+    return spans
+
+
+def _trim_after_dotted_continuation(text: str) -> str:
+    """Keep a dotted title through its sequel or subtitle, and drop later words."""
+    raw = text or ""
+    match = _DOTTED_ACRONYM.search(raw)
+    if match is None:
+        return raw
+    spans = _word_spans(raw, match.end())
+    words = [raw[start:end] for start, end in spans]
+    keep = _continuation_prefix_len(words)
+    if keep <= 0:
+        return raw
+    return raw[: spans[keep - 1][1]]
 
 
 def _period_ends_sentence(text: str, index: int) -> bool:
@@ -514,7 +553,7 @@ def looks_like_steam_news(text: str) -> bool:
 
 def extract_steam_news_query(text: str) -> str | None:
     """Game name left after stripping news / Steam phrasing. None = unnamed board."""
-    cleaned = _collapse_acronym_dots(text or "")
+    cleaned = _collapse_acronym_dots(_trim_after_dotted_continuation(text or ""))
     cleaned = _BOT_NOISE.sub(" ", cleaned)
     cleaned = _ASK_NOISE.sub(" ", cleaned)
     cleaned = re.sub(r"[?!.,:;\"'`]+", " ", cleaned)

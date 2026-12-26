@@ -327,7 +327,10 @@ def test_steam_news_ask_parsing() -> None:
         ("новини S.T.A.L.K.E.R. Clear Sky", "STALKER Clear Sky"),
         ("новини S.T.A.L.K.E.R. 2 будь ласка", "STALKER 2"),
         ("новини S.T.A.L.K.E.R. Clear Sky будь ласка", "STALKER Clear Sky"),
+        ("новини S.T.A.L.K.E.R. Clear Sky вийшла вчора", "STALKER Clear Sky"),
+        ("новини S.T.A.L.K.E.R. 2 патч уже вийшов", "STALKER 2"),
         ("новини F.E.A.R. Extraction Point please", "FEAR Extraction Point"),
+        ("новини F.E.A.R. Extraction Point the patch is out", "FEAR Extraction Point"),
         ("новини F.E.A.R. Extraction Point", "FEAR Extraction Point"),
         ("новини S.T.A.L.K.E.R. Shadow of Chernobyl", "STALKER Shadow Chernobyl"),
     ):
