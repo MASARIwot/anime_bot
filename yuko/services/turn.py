@@ -731,11 +731,7 @@ class TurnService:
                     else:
                         notice = await self._ops.handler_error(exc)
                     await self._ops.publish(notice)
-                language = choose_language(
-                    normalize_ingest(request) or request.text,
-                    language_code=request.language_code,
-                    chat_type=request.chat_type,
-                )
+                language = await self._fallback_language(request)
                 return TurnResult(
                     kind="fallback",
                     messages=(OutgoingMessage(text=catalog(language).FALLBACK),),
@@ -829,16 +825,35 @@ class TurnService:
             **extra,  # type: ignore[arg-type]
         )
 
+    async def _fallback_language(self, request: TurnRequest) -> str:
+        preferred = None
+        try:
+            user = await self._users.get(request.user_id)
+            preferred = user.preferred_language if user else None
+        except Exception:
+            logger.exception("Could not load saved language for fallback")
+        caption = (request.text or "").strip()
+        return choose_language(
+            caption,
+            preferred=preferred,
+            language_code=request.language_code,
+            chat_type=request.chat_type,
+            unclear=not caption and bool(request.media_marker or request.forward_label),
+        )
+
     async def ingest(self, state: _TurnState) -> TurnResult | None:
         state.steps.append("ingest")
         state.text = normalize_ingest(state.request)
         user = await self._users.get(state.request.user_id)
         state.preferred_language = user.preferred_language if user else None
+        caption = (state.request.text or "").strip()
         state.language = choose_language(
-            state.text or state.request.text,
+            caption,
             preferred=state.preferred_language,
             language_code=state.request.language_code,
             chat_type=state.request.chat_type,
+            unclear=not caption
+            and bool(state.request.media_marker or state.request.forward_label),
         )
         if not state.text:
             return self._result(state, "silence")

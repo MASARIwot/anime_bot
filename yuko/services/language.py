@@ -12,23 +12,37 @@ _INGEST_MEDIA_MARKER = re.compile(
     r"\[(?:photo|video|animation|sticker|document|audio|voice message)\]",
     re.IGNORECASE,
 )
-_INGEST_FORWARD_LABEL = re.compile(
-    r"\[Forwarded(?: from [^\]]+)?\]",
-    re.IGNORECASE,
-)
+_INGEST_FORWARD_PREFIX = re.compile(r"^\[Forwarded(?: from |])", re.IGNORECASE)
 
 
 def conversation_text(text: str) -> str:
     """The person's caption or message, without ingest media markers or a forward label."""
-    sample = text or ""
-    sample = _INGEST_FORWARD_LABEL.sub(" ", sample)
-    sample = _INGEST_MEDIA_MARKER.sub(" ", sample)
-    return " ".join(sample.split())
+    sample = " ".join((text or "").split())
+    if not sample:
+        return ""
+    marker = _INGEST_MEDIA_MARKER.search(sample)
+    if marker:
+        # Ingest puts the media marker immediately before the caption, after any forward label.
+        return sample[marker.end() :].strip()
+    return _strip_leading_forward_label(sample)
+
+
+def _strip_leading_forward_label(sample: str) -> str:
+    """Drop a leading ``[Forwarded…]`` wrapper. Names and titles may contain ``]``."""
+    if not _INGEST_FORWARD_PREFIX.search(sample):
+        return sample
+    last_close = sample.rfind("]")
+    if last_close == -1:
+        return sample
+    # Caption, if any, follows the wrapper's closing bracket. Names may contain ']'.
+    return sample[last_close + 1 :].strip()
 
 
 def _had_ingest_marker(text: str) -> bool:
     sample = text or ""
-    return bool(_INGEST_MEDIA_MARKER.search(sample) or _INGEST_FORWARD_LABEL.search(sample))
+    if _INGEST_MEDIA_MARKER.search(sample):
+        return True
+    return bool(_INGEST_FORWARD_PREFIX.search(" ".join(sample.split())))
 
 
 def detect_language(text: str) -> str | None:
@@ -56,6 +70,7 @@ def choose_language(
     preferred: str | None = None,
     language_code: str | None = None,
     chat_type: str | None = None,
+    unclear: bool = False,
 ) -> str:
     spoken = conversation_text(text)
     # Slash commands like /tasks are Latin tokens; do not let them override UI language.
@@ -69,7 +84,7 @@ def choose_language(
     if _is_slash_command(spoken or text):
         return "uk"
     # A captionless photo, sticker, or forward is unclear. App language is not a saved choice.
-    if _had_ingest_marker(text) and not spoken:
+    if unclear or (_had_ingest_marker(text) and not spoken):
         return "uk"
     code = (language_code or "").lower()
     if code.startswith("en"):
