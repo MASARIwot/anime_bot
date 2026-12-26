@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from enum import Enum
 
+from yuko.domain.character_menu import looks_like_unnamed_character_menu_ask
+
 _BOT_NAME = re.compile(
     r"@?\b(?:yuko|юко|yoko|youko|юка|йоко)(?:_bot)?\b",
     re.IGNORECASE,
@@ -175,6 +177,9 @@ class ReplyLengthPolicy:
         if not body:
             return ReplyLength.OPEN
         if _FULL_ASK.search(body):
+            return ReplyLength.OPEN
+        # A character menu is a real request: keep every listed name, even in a group.
+        if looks_like_unnamed_character_menu_ask(text):
             return ReplyLength.OPEN
         # Groups stay short unless the person asked for a real explanation.
         # Mentioning Steam or news is not a license for a lecture.
