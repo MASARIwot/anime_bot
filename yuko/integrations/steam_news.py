@@ -120,37 +120,35 @@ _STEAM_CUE = re.compile(
     r"\b(?:steam|стім|стим|стімі|стимі|стиме|стіму|стиму)\b",
     re.IGNORECASE,
 )
-_SENTENCE_START = frozenset(
+_TITLE_CONNECTORS = frozenset(
     {
-        "це",
-        "ця",
-        "цей",
-        "ці",
-        "я",
-        "ти",
-        "ми",
-        "ви",
-        "він",
-        "вона",
-        "вони",
-        "розкажи",
-        "покажи",
-        "скажи",
-        "дякую",
-        "будь",
-        "але",
-        "то",
-        "ну",
-        "а",
-        "this",
-        "that",
-        "it",
-        "please",
-        "thanks",
-        "tell",
-        "show",
+        "of",
+        "the",
+        "and",
+        "a",
+        "an",
+        "in",
+        "on",
+        "to",
+        "for",
+        "vs",
+        "de",
+        "і",
+        "й",
+        "та",
+        "в",
+        "у",
+        "на",
+        "з",
+        "зі",
+        "із",
+        "до",
+        "про",
+        "для",
     }
 )
+_MAX_TITLE_CONTINUATION_WORDS = 5
+_ROMAN_SEQUEL = re.compile(r"^[ivxlcdm]+$", re.IGNORECASE)
 _ASK_NOISE = re.compile(
     r"\b("
     r"yuko|юко|yoko|youko|"
@@ -314,13 +312,6 @@ def _normalized_ask(text: str) -> str:
     return " ".join((text or "").lower().split())
 
 
-def _next_word(text: str, index: int) -> str:
-    end = index
-    while end < len(text) and (text[end].isalnum() or text[end] in "'’"):
-        end += 1
-    return text[index:end]
-
-
 def _token_before(text: str, index: int) -> str:
     end = index
     while end > 0 and text[end - 1].isspace():
@@ -329,6 +320,59 @@ def _token_before(text: str, index: int) -> str:
     while start > 0 and (text[start - 1].isalnum() or text[start - 1] in "'’"):
         start -= 1
     return text[start:end]
+
+
+def _following_clause_words(text: str, index: int) -> list[str]:
+    """Words after a period, stopping at later sentence punctuation."""
+    words: list[str] = []
+    cursor = index + 1
+    length = len(text)
+    while cursor < length:
+        while cursor < length and text[cursor].isspace():
+            cursor += 1
+        if cursor >= length or text[cursor] in "?!.":
+            break
+        if not (text[cursor].isalnum() or text[cursor] in "'’"):
+            cursor += 1
+            continue
+        start = cursor
+        while cursor < length and (text[cursor].isalnum() or text[cursor] in "'’"):
+            cursor += 1
+        words.append(text[start:cursor])
+    return words
+
+
+def _is_sequel_token(word: str) -> bool:
+    if not word:
+        return False
+    if word.isdigit():
+        return True
+    return len(word) >= 2 and word.isupper() and _ROMAN_SEQUEL.fullmatch(word) is not None
+
+
+def _is_title_word(word: str) -> bool:
+    if not word:
+        return False
+    if _is_sequel_token(word):
+        return True
+    return word[0].isupper()
+
+
+def _looks_like_title_continuation(words: list[str]) -> bool:
+    """True for a short sequel number or proper subtitle after a dotted title."""
+    if not words or len(words) > _MAX_TITLE_CONTINUATION_WORDS:
+        return False
+    if _is_sequel_token(words[0]):
+        rest = words[1:]
+        return not rest or _looks_like_title_continuation(rest)
+    content = 0
+    for index, word in enumerate(words):
+        if index > 0 and word.lower() in _TITLE_CONNECTORS:
+            continue
+        if not _is_title_word(word):
+            return False
+        content += 1
+    return content > 0
 
 
 def _period_ends_sentence(text: str, index: int) -> bool:
@@ -345,9 +389,12 @@ def _period_ends_sentence(text: str, index: int) -> bool:
         cursor = nxt
         while cursor < len(text) and text[cursor].isspace():
             cursor += 1
-        if cursor >= len(text) or not text[cursor].isalpha():
+        if cursor >= len(text):
             return False
-        return _next_word(text, cursor).lower() in _SENTENCE_START
+        following = _following_clause_words(text, index)
+        if not following:
+            return False
+        return not _looks_like_title_continuation(following)
     if token.lower() in _SENTENCE_ABBREV:
         return False
     if nxt >= len(text) or text[nxt].isspace():

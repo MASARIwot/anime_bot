@@ -318,9 +318,13 @@ def test_steam_news_ask_parsing() -> None:
         ("новини Steam про S.T.A.L.K.E.R.", "STALKER"),
         ("новини S.T.A.L.K.E.R. Це нова гра", "STALKER"),
         ("новини F.E.A.R. Розкажи далі", "FEAR"),
+        ("новини S.T.A.L.K.E.R. Гра вийшла вчора", "STALKER"),
+        ("новини S.T.A.L.K.E.R. Патч уже вийшов", "STALKER"),
+        ("новини F.E.A.R. The patch is out", "FEAR"),
         ("новини S.T.A.L.K.E.R. 2", "STALKER 2"),
         ("новини S.T.A.L.K.E.R. Clear Sky", "STALKER Clear Sky"),
         ("новини F.E.A.R. Extraction Point", "FEAR Extraction Point"),
+        ("новини S.T.A.L.K.E.R. Shadow of Chernobyl", "STALKER Shadow Chernobyl"),
     ):
         ask = parse_steam_news_ask(dotted)
         assert ask is not None and ask.named and ask.query == query, dotted
