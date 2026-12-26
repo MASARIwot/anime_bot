@@ -24,6 +24,7 @@ from yuko.domain.tarot import DealtSpread, looks_like_tarot_spread, parse_tarot_
 from yuko.domain.forecast import ForecastOddsPolicy, gives_percentages
 from yuko.domain.gap import GapKind
 from yuko.domain.news_claim import NewsClaimPolicy
+from yuko.domain.pending_memory import PendingMemoryReplyPolicy
 from yuko.domain.replied import RepliedBotMessage
 from yuko.domain.reply_length import ReplyLength, ReplyLengthPolicy
 from yuko.domain.reply_style import omit_repeated_trailing_emoji
@@ -133,6 +134,7 @@ from yuko.services.stickers import StickerCatalog
 logger = logging.getLogger(__name__)
 _REPLY_LENGTH = ReplyLengthPolicy()
 _NEWS_CLAIM = NewsClaimPolicy()
+_PENDING_MEMORY = PendingMemoryReplyPolicy()
 _FORECAST_ODDS = ForecastOddsPolicy()
 REPLY_SNIPPET_MAX_CHARS = 200
 # A whole three-card spread with question and answer fits well under this.
@@ -1910,16 +1912,6 @@ class TurnService:
             )
             state.draft = draft
         fallback = catalog(state.language).FALLBACK
-        if draft.text and draft.text != fallback:
-            embedding = await self._embed_one(draft.text)
-            await self._messages.add(
-                chat_id=state.request.chat_id,
-                thread_id=state.request.thread_id,
-                user_id=state.request.user_id,
-                role="assistant",
-                content=draft.text,
-                embedding=embedding,
-            )
         if draft.remember:
             prompts = await self._memory.apply(
                 user_id=state.request.user_id,
@@ -1930,6 +1922,17 @@ class TurnService:
                 language=state.language,
             )
             state.confirmations = tuple(prompts)
+            draft = self._hide_pending_memory_reply(state, draft)
+        if draft.text and draft.text != fallback:
+            embedding = await self._embed_one(draft.text)
+            await self._messages.add(
+                chat_id=state.request.chat_id,
+                thread_id=state.request.thread_id,
+                user_id=state.request.user_id,
+                role="assistant",
+                content=draft.text,
+                embedding=embedding,
+            )
         self._clock.mark(state.request.chat_id)
         if (
             draft.text
@@ -1946,6 +1949,23 @@ class TurnService:
             and state.request.chat_type in {"group", "supergroup"}
         ):
             self._note_presence(state)
+
+    def _hide_pending_memory_reply(self, state: _TurnState, draft: ReplyDraft) -> ReplyDraft:
+        """A group reply must not restate a fact that still needs private Save / Skip."""
+        if not state.confirmations or not (draft.text or "").strip():
+            return draft
+        fitted = _PENDING_MEMORY.fit(
+            draft.text,
+            pending=tuple((prompt.key, prompt.value) for prompt in state.confirmations),
+            chat_type=state.request.chat_type,
+            hold=catalog(state.language).MEMORY_PENDING_GROUP_REPLY,
+        )
+        if fitted == draft.text:
+            return draft
+        state.steps.append("pending_memory")
+        rewritten = replace(draft, text=fitted)
+        state.draft = rewritten
+        return rewritten
 
     def _note_presence(self, state: _TurnState) -> None:
         """Open or spend her presence window with the person she just answered."""
