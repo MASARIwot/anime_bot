@@ -28,10 +28,6 @@ def _is_slash_command(text: str) -> bool:
     return (text or "").lstrip().startswith("/")
 
 
-def _is_group_chat(chat_type: str | None) -> bool:
-    return (chat_type or "").lower() in {"group", "supergroup"}
-
-
 def choose_language(
     text: str,
     *,
@@ -45,8 +41,9 @@ def choose_language(
         return detected
     if preferred in {"uk", "en"}:
         return preferred
-    # Café groups are UA-first. Telegram UI language_code=en is not a saved EN choice.
-    if _is_slash_command(text) and _is_group_chat(chat_type):
+    # Slash commands are UA-first in groups and in the direct chat.
+    # Telegram UI language_code=en is not a saved EN choice.
+    if _is_slash_command(text):
         return "uk"
     code = (language_code or "").lower()
     if code.startswith("en"):
@@ -56,12 +53,12 @@ def choose_language(
     return "uk"
 
 
-def memory_callback_language(
+def screen_callback_language(
     *,
     preferred: str | None = None,
     payload_language: str | None = None,
 ) -> str:
-    """Language for Save / Skip / Delete / Forget / page taps on a memory screen.
+    """Language for taps on a personal screen such as memory or /settings.
 
     An explicit saved ``/language`` choice wins. Otherwise the screen keeps the
     language it was shown in. Telegram's UI ``language_code`` is ignored, and
@@ -72,6 +69,10 @@ def memory_callback_language(
     if payload_language in {"uk", "en"}:
         return payload_language
     return "uk"
+
+
+# Memory taps from #214 keep this name; settings taps use the same rule.
+memory_callback_language = screen_callback_language
 
 
 def reference_language(*, preferred: str | None = None, requested: str | None = None) -> str:
