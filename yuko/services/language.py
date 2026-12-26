@@ -56,6 +56,24 @@ def choose_language(
     return "uk"
 
 
+def memory_callback_language(
+    *,
+    preferred: str | None = None,
+    payload_language: str | None = None,
+) -> str:
+    """Language for Save / Skip / Delete / Forget / page taps on a memory screen.
+
+    An explicit saved ``/language`` choice wins. Otherwise the screen keeps the
+    language it was shown in. Telegram's UI ``language_code`` is ignored, and
+    Ukrainian is the default when neither is set.
+    """
+    if preferred in {"uk", "en"}:
+        return preferred
+    if payload_language in {"uk", "en"}:
+        return payload_language
+    return "uk"
+
+
 def reference_language(*, preferred: str | None = None, requested: str | None = None) -> str:
     """Language for published reference pages such as /capabilities.
 
