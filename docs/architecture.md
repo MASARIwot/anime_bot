@@ -2,7 +2,7 @@
 
 Living map for humans and coding agents. Update it when a boundary or composition-root wire changes.
 
-What Yuko can do today (commands, menus, lookups, moderation, memory, café, tarot menu and spreads) is listed in [`capabilities.md`](capabilities.md). `/capabilities` publishes that file to Telegraph in any chat. Update that file in the same change that alters user-visible behavior.
+What Yuko can do today is listed in [`capabilities.md`](capabilities.md). `/capabilities` publishes that file to Telegraph in any chat. Update that file in the same change that alters user-visible behavior.
 
 ## Product intent
 
@@ -278,9 +278,9 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 
 ## Live UX / ops debt (pointer)
 
-Project store checklist (not in git): `docs/yuko-live-ux-debt.md` under the MVS-BOT-20 Project store. Keep it current when live TEST finds UX or egress debt.
+Project store checklist (not in git): `docs/yuko-live-ux-debt.md`. Keep it current when live TEST finds UX or egress debt.
 
-Known themes agents should not re-discover blindly:
+Known themes:
 
 - **`/tasks` keyboard** — one labeled row per task (**UA-first**, e.g. `Пауза · n` / `Скасувати · n`; EN i18n keys stay); tidy status lines (no cluttered `— —`); clear stale force-reply placeholders when listing or advancing setup.
 - **Anime lookup** — rewrite path is AniList only. The public Jikan API was discontinued on 1 Oct 2026; live lookups, `/news`, and posters use AniList.
@@ -293,7 +293,7 @@ Known themes agents should not re-discover blindly:
 - **Steam news** — `/news` stays anime. «новини Steam», «що нового в іграх», and a Steam row on the anime news board open official headlines. Named asks, including dotted titles, use store lookup, then RSS. Seeded unnamed board. Empty or EN-only feeds stay honest. Bare «що нового?» / «коротко: що нового?» stay chat. `steam_news` only for Steam/game news; returned headlines are live evidence. «Аналіз юко» stays ordinary chat. Free-text Steam news must not fall through to DuckDuckGo.
 - **Ambiguous names** — `entity_lookup` chains exact franchise name → Steam → weaker franchise whole-token hit → anime → web; do not build a catalog embedding index for this. A partial catalog token such as Hades → Hades Breaching Drill must not hide the Steam game.
 - **Polls** — a free-text ask such as «зроби опитування» drafts a UA question and 2–6 options from recent chat, then shows Send / Fix / Cancel. A clear «меню з кнопочками» ask uses that same draft menu. Named catalog menus stay on catalog browse. The poll path runs before the reply model. Callback copy follows the draft language (café default Ukrainian unless the user saved English). The native `sendPoll` goes out only after confirm, unless the ask already gave the exact question and options. One open draft per user. A 90-second cooldown blocks an accidental repeat of the same ask or the same draft.
-- **Language** — ~99% real traffic is Ukrainian; prefer UA for user-facing `/tasks` and similar UX examples; keep EN catalogs working. Slash commands in groups use saved `preferred_language`, else UA even when Telegram `language_code=en`. Explicit `/language en` still wins. Watch setup and `/tasks` callbacks keep the watch-flow language the same way poll and menu callbacks keep their draft or board language.
+- **Language** — ~99% real traffic is Ukrainian; prefer UA for user-facing `/tasks` and similar UX examples; keep EN catalogs working. Slash commands in groups use saved `preferred_language`, else UA even when Telegram `language_code=en`. Explicit `/language en` still wins. Watch setup and `/tasks` callbacks keep the watch-flow language the same way poll and menu callbacks keep their draft or board language. Memory Save / Skip / Delete / Forget / page taps keep the screen language unless `/language` is saved; default Ukrainian.
 
 ## Out of scope for drive-by changes
 

@@ -11,7 +11,7 @@ from tests.yuko.helpers import build_turns, turn
 from yuko.agents.deps import AgentDeps
 from yuko.domain.turn import RememberCandidate, ReplyDraft, TurnResult
 from yuko.domain.view import ConfirmationPrompt
-from yuko.i18n import uk
+from yuko.i18n import en, uk
 from yuko.repositories.chats import PostgresChatRepository
 from yuko.repositories.deletable import PostgresDeletableMessageRepository
 from yuko.domain.gap import GapKind
@@ -1198,3 +1198,166 @@ async def test_private_memory_keeps_dm_binding_if_copy_record_fails(sessions) ->
     assert save is not None and save.chat_id == 7
     saved = await _callbacks(sessions).handle(callback_data(prompt.save_action_id, "save"), 7, chat_id=7)
     assert saved.changed is True
+
+
+async def _uk_confirmation(sessions, *, key: str = "paper_dragon", value: str = "Бузко") -> None:
+    memory = _memory(sessions)
+    prompts = await memory.apply(
+        user_id=7,
+        chat_id=7,
+        thread_id=0,
+        candidates=(RememberCandidate(key=key, value=value, sensitivity="uncertain"),),
+        deps=_deps(),
+        language="uk",
+    )
+    assert prompts and prompts[0].language == "uk"
+
+
+@pytest.mark.asyncio
+async def test_ukrainian_skip_stays_ukrainian_when_telegram_language_is_en(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="en")
+    await _uk_confirmation(sessions)
+    skip_id = await _skip_action(sessions, 7, "paper_dragon")
+    skipped = await _callbacks(sessions).handle(
+        callback_data(skip_id, "skip"), 7, language_code="en"
+    )
+    assert skipped.changed is True
+    assert skipped.edit is not None
+    assert skipped.edit.text == uk.MEMORY_SKIPPED
+    assert skipped.edit.text != en.MEMORY_SKIPPED
+    assert skipped.toast == uk.MEMORY_SKIP
+    assert skipped.toast != en.MEMORY_SKIP
+
+
+@pytest.mark.asyncio
+async def test_ukrainian_save_forget_and_toasts_stay_ukrainian_when_telegram_language_is_en(
+    sessions,
+) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="en")
+    await _uk_confirmation(sessions)
+    save_id = await _save_action(sessions, 7, "paper_dragon")
+    saved = await _callbacks(sessions).handle(
+        callback_data(save_id, "save"), 7, language_code="en"
+    )
+    assert saved.changed is True
+    assert saved.edit is not None
+    assert saved.edit.text.startswith("Збережено.")
+    assert "Saved." not in saved.edit.text
+    assert saved.toast == uk.MEMORY_SAVE
+    forget = saved.edit.rows[0][0]
+    assert forget.text == uk.MEMORY_FORGET
+    forgotten = await _callbacks(sessions).handle(
+        forget.callback_data, 7, language_code="en"
+    )
+    assert forgotten.changed is True
+    assert forgotten.edit is not None
+    assert forgotten.edit.text == uk.MEMORY_FORGOTTEN
+    assert forgotten.edit.text != en.MEMORY_FORGOTTEN
+
+
+@pytest.mark.asyncio
+async def test_ukrainian_memory_delete_and_page_stay_ukrainian_when_telegram_language_is_en(
+    sessions,
+) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="en")
+    facts = PostgresFactRepository(sessions)
+    for index in range(6):
+        await facts.upsert(
+            user_id=7,
+            origin_chat_id=7,
+            key=f"lavender_tea_{index}",
+            value="фіолетовий чай Лавандо",
+            sensitivity="ordinary",
+            confirmed=True,
+        )
+    memory = _memory(sessions)
+    screen = await memory.memory_screen(user_id=7, chat_id=7, language="uk")
+    assert uk.MEMORY_TITLE in screen.text
+    page = next(
+        button.callback_data
+        for row in screen.rows
+        for button in row
+        if button.callback_data and button.callback_data.endswith(":page")
+    )
+    paged = await _callbacks(sessions).handle(page, 7, language_code="en")
+    assert paged.changed is True
+    assert paged.edit is not None
+    assert uk.MEMORY_TITLE in paged.edit.text
+    assert en.MEMORY_TITLE not in paged.edit.text
+    assert "Сторінка 2 з 2" in paged.edit.text
+    delete = next(
+        button.callback_data
+        for row in screen.rows
+        for button in row
+        if button.callback_data and button.callback_data.endswith(":del")
+    )
+    deleted = await _callbacks(sessions).handle(delete, 7, language_code="en")
+    assert deleted.changed is True
+    assert deleted.edit is not None
+    assert uk.MEMORY_TITLE in deleted.edit.text
+    assert en.MEMORY_TITLE not in deleted.edit.text
+    assert "Memory in this chat" not in deleted.edit.text
+
+
+@pytest.mark.asyncio
+async def test_english_memory_screen_stays_english_when_telegram_language_is_uk(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="uk")
+    memory = _memory(sessions)
+    prompts = await memory.apply(
+        user_id=7,
+        chat_id=7,
+        thread_id=0,
+        candidates=(
+            RememberCandidate(key="paper_dragon", value="Buzko", sensitivity="uncertain"),
+        ),
+        deps=_deps(),
+        language="en",
+    )
+    assert prompts and prompts[0].language == "en"
+    skip_id = await _skip_action(sessions, 7, "paper_dragon")
+    skipped = await _callbacks(sessions).handle(
+        callback_data(skip_id, "skip"), 7, language_code="uk"
+    )
+    assert skipped.edit is not None
+    assert skipped.edit.text == en.MEMORY_SKIPPED
+    assert skipped.toast == en.MEMORY_SKIP
+
+
+@pytest.mark.asyncio
+async def test_saved_english_updates_ukrainian_memory_screens(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="uk")
+    await users.set_preferred_language(7, "en")
+    await _uk_confirmation(sessions)
+    skip_id = await _skip_action(sessions, 7, "paper_dragon")
+    skipped = await _callbacks(sessions).handle(
+        callback_data(skip_id, "skip"), 7, language_code="uk"
+    )
+    assert skipped.edit is not None
+    assert skipped.edit.text == en.MEMORY_SKIPPED
+    assert skipped.toast == en.MEMORY_SKIP
+
+    facts = PostgresFactRepository(sessions)
+    await facts.upsert(
+        user_id=7,
+        origin_chat_id=7,
+        key="lavender_tea",
+        value="фіолетовий чай Лавандо",
+        sensitivity="ordinary",
+        confirmed=True,
+    )
+    screen = await _memory(sessions).memory_screen(user_id=7, chat_id=7, language="uk")
+    delete = next(
+        button.callback_data
+        for row in screen.rows
+        for button in row
+        if button.callback_data and button.callback_data.endswith(":del")
+    )
+    deleted = await _callbacks(sessions).handle(delete, 7, language_code="uk")
+    assert deleted.edit is not None
+    assert en.MEMORY_TITLE in deleted.edit.text
+    assert uk.MEMORY_TITLE not in deleted.edit.text

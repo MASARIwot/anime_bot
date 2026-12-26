@@ -11,7 +11,13 @@ from yuko.repositories.moderation import PostgresModerationRepository
 from yuko.repositories.ops import PostgresOpsRepository
 from yuko.repositories.users import PostgresUserRepository
 from yuko.services.commands import CommandService
-from yuko.services.language import choose_language, detect_language, reference_language
+from yuko.i18n import en, uk
+from yuko.services.language import (
+    choose_language,
+    detect_language,
+    memory_callback_language,
+    reference_language,
+)
 from yuko.services.privacy import PrivacyService
 from yuko.services.turn import normalize_ingest
 from yuko.telegram.handlers.commands import _language
@@ -59,6 +65,21 @@ def test_slash_commands_use_preferred_not_latin_detect() -> None:
     assert choose_language("/start", preferred="uk", language_code="en", chat_type="supergroup") == "uk"
     # Free-form conversation still detects language over preference.
     assert choose_language("hello there, how are you today", preferred="uk") == "en"
+
+
+def test_memory_callback_language_keeps_screen_unless_saved_choice() -> None:
+    assert memory_callback_language(preferred=None, payload_language="uk") == "uk"
+    assert memory_callback_language(preferred=None, payload_language="en") == "en"
+    assert memory_callback_language(preferred="en", payload_language="uk") == "en"
+    assert memory_callback_language(preferred="uk", payload_language="en") == "uk"
+    assert memory_callback_language(preferred=None, payload_language=None) == "uk"
+
+
+def test_help_says_memory_buttons_keep_the_screen_language() -> None:
+    assert "лишають мову екрана" in uk.HELP_PRIVATE
+    assert "Кнопки пам'яті лишають мову екрана" in uk.HELP_GROUP
+    assert "keep the screen language" in en.HELP_PRIVATE
+    assert "Memory buttons keep the screen language" in en.HELP_GROUP
 
 
 def test_ingest_adds_media_and_forward_markers() -> None:

@@ -21,7 +21,7 @@ HELP_PRIVATE = (
     "Polls: ask me to make a poll — I will show a draft and send it after you confirm.\n"
     "/search query — search the web.\n"
     "/settings — reading, language, and delete my data.\n"
-    "/memory — facts remembered in this chat.\n"
+    "/memory — facts remembered in this chat. Save, Skip, Forget, and Delete keep the screen language.\n"
     "/todo — work list: who is doing what, status, blockers.\n"
     "/privacy — what I store.\n"
     "/language uk or /language en — reply language when the message is unclear.\n"
@@ -44,7 +44,7 @@ HELP_GROUP = (
     "“recommend an anime for tonight”\n\n"
     "Commands:\n"
     "/help, /menu, /news, /search, /todo, /report, /moderate, /privacy, /idea, /docs, /capabilities, /taro\n\n"
-    "Personal commands, including /settings and /memory, are available in the direct chat.\n"
+    "Personal commands, including /settings and /memory, are available in the direct chat. Memory buttons keep the screen language.\n"
     "Mention me, reply to my message, or say my name, and I will answer.\n"
     "To send a message to Support, reply with /report or /moderate."
 )
