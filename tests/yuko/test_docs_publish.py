@@ -15,6 +15,7 @@ from yuko.services.docs_mermaid import extract_mermaid_blocks, mermaid_digest
 from yuko.services.docs_pages import (
     TELEGRAPH_CONTENT_LIMIT,
     linked_page_nodes,
+    next_continuation_path,
     split_telegraph_nodes,
     telegraph_payload_size,
 )
@@ -98,10 +99,14 @@ class FakeTelegraph:
         self.accounts = 0
         self.created: list[dict] = []
         self.edited: list[dict] = []
+        self.pages: dict[str, dict] = {}
         self.fail_edit = False
         self.fail_edit_paths: set[str] = set()
         self.fail_create = False
         self.token = "tok-test"
+
+    def _store_page(self, path: str, title: str, content) -> None:
+        self.pages[path] = {"title": title, "content": content}
 
     async def create_account(self, *, short_name: str, author_name: str = "", author_url: str = ""):
         self.accounts += 1
@@ -138,6 +143,7 @@ class FakeTelegraph:
                 "path": path,
             }
         )
+        self._store_page(path, title, content)
         return page
 
     async def edit_page(
@@ -161,7 +167,19 @@ class FakeTelegraph:
                 "author_name": author_name,
             }
         )
+        self._store_page(path, title, content)
         return TelegraphPage(path=path, url=f"https://telegra.ph/{path}", title=title)
+
+    async def get_page(self, *, path: str, return_content: bool = True):
+        stored = self.pages.get(path)
+        if stored is None:
+            raise TelegraphError("PAGE_NOT_FOUND")
+        return TelegraphPage(
+            path=path,
+            url=f"https://telegra.ph/{path}",
+            title=stored["title"],
+            content=stored["content"] if return_content else None,
+        )
 
 
 def test_markdown_title_and_basic_nodes() -> None:
@@ -732,3 +750,179 @@ async def test_overlapping_publishes_share_one_continuation_page(
         item["path"] for item in client.created if item["path"] != first.path
     }
     assert len(continuation_paths) == 1
+
+
+def _latest_page(client: FakeTelegraph, path: str) -> dict:
+    stored = client.pages.get(path)
+    assert stored is not None
+    return stored
+
+
+def test_help_says_continuation_pages_survive_a_restart() -> None:
+    from yuko.i18n import en, uk
+
+    assert "stay the same after a restart" in en.HELP_PRIVATE
+    assert "після перезапуску вони лишаються тими самими" in uk.HELP_PRIVATE
+
+
+def test_next_continuation_path_reads_the_footer_link() -> None:
+    nodes = [
+        {"tag": "p", "children": ["Body"]},
+        {
+            "tag": "p",
+            "children": [
+                {
+                    "tag": "a",
+                    "attrs": {"href": "https://telegra.ph/Arch-2"},
+                    "children": ["Next page"],
+                }
+            ],
+        },
+    ]
+    assert next_continuation_path(nodes, language="en") == "Arch-2"
+    uk_nodes = [
+        {
+            "tag": "p",
+            "children": [
+                {
+                    "tag": "a",
+                    "attrs": {"href": "https://telegra.ph/Caps-2"},
+                    "children": ["Наступна сторінка"],
+                }
+            ],
+        }
+    ]
+    assert next_continuation_path(uk_nodes, language="uk") == "Caps-2"
+    assert next_continuation_path(nodes, language="uk") is None
+
+
+@pytest.mark.asyncio
+async def test_restart_reuses_architecture_continuation_page(
+    monkeypatch: pytest.MonkeyPatch, settings: ConfigLoader, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("TELEGRAPH_ACCESS_TOKEN", "configured-token")
+    monkeypatch.setenv("TELEGRAPH_DOCS_PATH", "Stable-Arch-Path")
+    configured = ConfigLoader.from_environment(_env_file=None)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    client = FakeTelegraph()
+    first_process = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams()
+    )
+
+    first = await first_process.publish("architecture")
+    continuation = next(item["path"] for item in client.created)
+    created_after_first = len(client.created)
+    first_linked = _latest_page(client, first.path)
+    assert f"https://telegra.ph/{continuation}" in str(first_linked["content"])
+    assert "Next page" in str(first_linked["content"])
+    assert "Previous page" in str(_latest_page(client, continuation)["content"])
+
+    restarted = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams()
+    )
+    edited_before_restart = len(client.edited)
+    again = await restarted.publish("architecture")
+
+    assert again.mode == "edit"
+    assert again.path == first.path
+    assert again.url == first.url
+    assert len(client.created) == created_after_first
+    restart_edits = client.edited[edited_before_restart:]
+    assert continuation in {item["path"] for item in restart_edits}
+    first_after = _latest_page(client, again.path)
+    assert f"https://telegra.ph/{continuation}" in str(first_after["content"])
+    assert "Next page" in str(first_after["content"])
+    second_after = _latest_page(client, continuation)
+    assert "Previous page" in str(second_after["content"])
+    assert f"https://telegra.ph/{again.path}" in str(second_after["content"])
+
+
+@pytest.mark.asyncio
+async def test_restart_retires_continuation_when_document_fits_one_page(
+    monkeypatch: pytest.MonkeyPatch, settings: ConfigLoader, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("TELEGRAPH_ACCESS_TOKEN", "configured-token")
+    monkeypatch.setenv("TELEGRAPH_DOCS_PATH", "Stable-Arch-Path")
+    configured = ConfigLoader.from_environment(_env_file=None)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    client = FakeTelegraph()
+    first_process = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams()
+    )
+    first = await first_process.publish("architecture")
+    continuation = next(item["path"] for item in client.created)
+
+    (tmp_path / "docs" / "architecture.md").write_text(
+        "# Yuko architecture\n\nThe living map now fits on one page.\n",
+        encoding="utf-8",
+    )
+    restarted = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams()
+    )
+    created_before_restart = len(client.created)
+    again = await restarted.publish("architecture")
+
+    assert again.path == first.path
+    assert len(client.created) == created_before_restart
+    first_after = _latest_page(client, again.path)
+    assert "The living map now fits on one page." in str(first_after["content"])
+    assert "Next page" not in str(first_after["content"])
+    retired = _latest_page(client, continuation)
+    assert "This page is no longer part of the document." in str(retired["content"])
+    assert f"https://telegra.ph/{again.path}" in str(retired["content"])
+
+
+@pytest.mark.asyncio
+async def test_restart_reuses_ukrainian_capabilities_continuation_page(
+    monkeypatch: pytest.MonkeyPatch, settings: ConfigLoader, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("TELEGRAPH_ACCESS_TOKEN", "configured-token")
+    monkeypatch.setenv("TELEGRAPH_CAPABILITIES_PATH", "Stable-Caps-Uk")
+    configured = ConfigLoader.from_environment(_env_file=None)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "capabilities.uk.md").write_text(
+        _oversized_markdown(
+            "Що вміє Юко",
+            "Розділ",
+            "Точне речення про можливості Юко. ",
+        ),
+        encoding="utf-8",
+    )
+    client = FakeTelegraph()
+    first_process = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams()
+    )
+
+    first = await first_process.publish("capabilities")
+    continuation = next(item["path"] for item in client.created)
+    created_after_first = len(client.created)
+    assert "Наступна сторінка" in str(_latest_page(client, first.path)["content"])
+
+    restarted = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams()
+    )
+    again = await restarted.publish("capabilities")
+
+    assert again.language == "uk"
+    assert again.path == first.path
+    assert len(client.created) == created_after_first
+    first_after = _latest_page(client, again.path)
+    assert f"https://telegra.ph/{continuation}" in str(first_after["content"])
+    assert "Наступна сторінка" in str(first_after["content"])
+    assert "Попередня сторінка" in str(_latest_page(client, continuation)["content"])

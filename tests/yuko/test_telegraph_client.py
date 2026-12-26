@@ -125,3 +125,42 @@ async def test_create_page_posts_utf8_content_string() -> None:
     assert isinstance(body["content"], str)
     assert json.loads(body["content"]) == content
     assert captured["kwargs"]["headers"]["Content-Type"] == "application/json"
+
+
+@pytest.mark.asyncio
+async def test_get_page_returns_utf8_content() -> None:
+    captured: dict[str, Any] = {}
+    content = [{"tag": "p", "children": ["Наступна сторінка"]}]
+    response = MagicMock()
+    response.status = 200
+    response.json = AsyncMock(
+        return_value={
+            "ok": True,
+            "result": {
+                "path": "Caps-Uk-1",
+                "url": "https://telegra.ph/Caps-Uk-1",
+                "title": "Що вміє Юко",
+                "content": content,
+            },
+        }
+    )
+
+    @asynccontextmanager
+    async def _post(*args: Any, **kwargs: Any):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+        yield response
+
+    session = MagicMock()
+    session.post = _post
+    client = TelegraphClient(api_base="https://api.telegra.ph", session=session)
+    with patch("aiohttp.ClientSession") as ctor:
+        page = await client.get_page(path="Caps-Uk-1", return_content=True)
+        ctor.assert_not_called()
+
+    assert page.path == "Caps-Uk-1"
+    assert page.content == content
+    raw = captured["kwargs"]["data"]
+    body = json.loads(raw.decode("utf-8"))
+    assert body["path"] == "Caps-Uk-1"
+    assert body["return_content"] is True

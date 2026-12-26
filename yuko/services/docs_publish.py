@@ -7,7 +7,9 @@ English (``docs/capabilities.md``); each language has its own Telegraph page.
 When the converted UTF-8 content JSON would exceed Telegraph's 64 KiB cap, the
 same document is published across linked pages. Prefers ``editPage`` when an access token and
 page path are known (stable telegra.ph URL); otherwise creates a page (and
-remembers path/token in-process for later edits).
+remembers path/token in-process for later edits). After a restart, continuation
+paths are recovered from the live first page's next-page links so the same
+pages are edited again.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ from yuko.services.docs_pages import (
     TELEGRAPH_CONTENT_LIMIT,
     continuation_title,
     linked_page_nodes,
+    next_continuation_path,
     retired_page_nodes,
     split_telegraph_nodes,
     telegraph_payload_size,
@@ -136,6 +139,7 @@ class DocsPublishService:
         chunks = split_telegraph_nodes(nodes, language=variant)
         async with self._lock:
             token = await self._ensure_token(author_name=author)
+            await self._recover_continuation_pages(doc_id, variant)
             published = await self._publish_chunks(
                 doc_id=doc_id,
                 language=variant,
@@ -161,6 +165,35 @@ class DocsPublishService:
             doc_id=doc_id,
             language=variant,
         )
+
+    async def _recover_continuation_pages(self, doc_id: str, language: str) -> None:
+        """Reload continuation paths from the live first page after a restart."""
+        first_path = self._paths.get((doc_id, language, 0))
+        if not first_path:
+            return
+        seen = {first_path}
+        path = first_path
+        index = 0
+        while True:
+            try:
+                page = await self._client.get_page(path=path, return_content=True)
+            except TelegraphError as exc:
+                logger.info(
+                    "Telegraph getPage failed for %s/%s page %s (%s)",
+                    doc_id,
+                    language,
+                    index,
+                    exc,
+                )
+                return
+            if index > 0:
+                self._remember_page(doc_id, language, index, page.path, page.url)
+            next_path = next_continuation_path(page.content, language=language)
+            if not next_path or next_path in seen:
+                return
+            seen.add(next_path)
+            index += 1
+            path = next_path
 
     async def _publish_chunks(
         self,
