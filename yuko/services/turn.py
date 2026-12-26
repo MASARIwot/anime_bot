@@ -867,8 +867,13 @@ class TurnService:
         await self.admit(state)
         request = state.request
         if found.kind in {"poll_draft", "poll_fix_reply"} and self._polls is not None:
-            # A named catalog menu or tarot spread is not a poll correction or a cancel.
-            if looks_like_catalog_browse(state.text) or looks_like_tarot_spread(state.text):
+            # A named catalog menu, unnamed character menu, or tarot spread is
+            # not a poll correction or a cancel.
+            if (
+                looks_like_catalog_browse(state.text)
+                or looks_like_unnamed_character_menu_ask(state.text)
+                or looks_like_tarot_spread(state.text)
+            ):
                 await self._polls.drop_open(request)
                 return None
             return await self._polls.handle_reply(request, found, state.language)
@@ -2106,9 +2111,13 @@ class TurnService:
         """Draft or send a poll. Missing asks fall through to ordinary chat."""
         if self._polls is None:
             return None
-        if looks_like_catalog_browse(state.text) or looks_like_tarot_spread(state.text):
-            # Named catalog menus and tarot spreads stay off the poll path,
-            # even if classify says poll_create.
+        if (
+            looks_like_catalog_browse(state.text)
+            or looks_like_unnamed_character_menu_ask(state.text)
+            or looks_like_tarot_spread(state.text)
+        ):
+            # Named catalog menus, unnamed character menus, and tarot spreads
+            # stay off the poll path, even if classify says poll_create.
             return None
         if not looks_like_poll_ask(state.text) and state.intent != "poll_create":
             return None

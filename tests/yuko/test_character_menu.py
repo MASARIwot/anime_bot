@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import pytest
 
-from tests.yuko.fakes import FakeIntent, FakeReply
+from tests.yuko.fakes import FakeIntent, FakePollClient, FakePollDrafter, FakeReply
 from tests.yuko.helpers import build_turns, turn
 from yuko.domain.catalog_browse import parse_catalog_browse_ask
 from yuko.domain.character_menu import looks_like_unnamed_character_menu_ask
 from yuko.domain.reply_length import ReplyLength, ReplyLengthPolicy
 from yuko.domain.turn import ReplyDraft
 from yuko.i18n import catalog
+from yuko.repositories.messages import PostgresMessageRepository
+from yuko.repositories.pending_actions import PostgresPendingActionRepository
 from yuko.repositories.users import PostgresUserRepository
 from yuko.services.gate import decide
-from yuko.services.polls import looks_like_button_menu_ask, looks_like_poll_ask
+from yuko.services.polls import PollService, looks_like_button_menu_ask, looks_like_poll_ask
 
 POLICY = ReplyLengthPolicy()
 
@@ -57,6 +59,14 @@ def test_unnamed_character_menu_is_not_cafe_catalog_or_poll() -> None:
     assert not looks_like_unnamed_character_menu_ask("меню кав'ярні")
     assert not looks_like_unnamed_character_menu_ask("меню з кнопочками")
     assert looks_like_button_menu_ask("меню з кнопочками")
+    for phrase in (
+        "не давай меню з персонажами",
+        "що таке меню з персонажами?",
+        "чому в меню немає персонажів?",
+        "вчора говорили про меню і персонажів",
+        "Юко, не треба меню з персонажами",
+    ):
+        assert not looks_like_unnamed_character_menu_ask(phrase), phrase
 
 
 def test_unnamed_character_menu_stays_silent_in_group_without_address() -> None:
@@ -161,3 +171,57 @@ async def test_group_follow_up_character_menu_after_lookup_asks_which_roster(
     assert "Юйкун" not in delivered
     assert "V60" not in delivered
     assert reply.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_ordinary_chat_with_menu_and_characters_stays_chat(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    ordinary = "Можу розказати, якщо уточниш, про що саме."
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="none"),
+        reply=FakeReply(ReplyDraft(text=ordinary, language="uk")),
+    )
+    result = await turns.handle(
+        turn(
+            chat_type="private",
+            chat_id=7,
+            text="Юко, вчора говорили про меню і персонажів",
+        )
+    )
+    assert result.kind == "reply"
+    assert result.messages[0].text == ordinary
+    assert reply.calls == 1
+    assert "character_menu" not in result.steps
+
+
+@pytest.mark.asyncio
+async def test_character_menu_reply_to_poll_draft_asks_which_roster(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="uk")
+    pending = PostgresPendingActionRepository(sessions)
+    messages = PostgresMessageRepository(sessions)
+    polls = PollService(pending, messages, FakePollDrafter(), client=FakePollClient())
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="none"),
+        reply=FakeReply(ReplyDraft(text=LEAKED_MINI_MENU, language="uk")),
+    )
+    turns._polls = polls
+    drafted = await turns.handle(turn(text="Юко, зроби опитування"))
+    assert drafted.poll_prompt is not None
+    await polls.bind_prompts(drafted.poll_prompt.prompt_ids, 50, drafted.poll_prompt.reply_id, 50)
+    result = await turns.handle(
+        turn(
+            text="меню з персонажами",
+            telegram_message_id=11,
+            reply_to_message_id=50,
+            reply_to_user_id=99,
+        )
+    )
+    assert result.kind == "reply"
+    assert result.messages[0].text == catalog("uk").CHARACTER_MENU_ASK_ROSTER
+    assert reply.calls == 0
+    assert "character_menu" in result.steps
+    assert await pending.list_open_for_owner(7, kind="poll_draft") == []
