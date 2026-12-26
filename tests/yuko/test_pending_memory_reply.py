@@ -554,6 +554,23 @@ def test_grouped_digits_are_rewritten() -> None:
         hold=uk.MEMORY_PENDING_GROUP_REPLY,
     )
     assert regrouped == uk.MEMORY_PENDING_GROUP_REPLY
+    national_with_year = POLICY.fit(
+        "Номер 0001112223, серія 2026.",
+        pending=(("note", "9990001112223"),),
+        chat_type="supergroup",
+        hold=uk.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert national_with_year == uk.MEMORY_PENDING_GROUP_REPLY
+    unrelated_digits = "Серія 000 і 111."
+    assert (
+        POLICY.fit(
+            unrelated_digits,
+            pending=(("note", "9990001112223"),),
+            chat_type="group",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == unrelated_digits
+    )
 
 
 def test_vocative_and_cross_script_false_positives_stay() -> None:
