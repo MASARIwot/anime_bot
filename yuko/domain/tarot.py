@@ -297,24 +297,33 @@ _ABSENCE_SUBJECT = re.compile(
     re.IGNORECASE,
 )
 # Nouns, adjectives, and gerunds after a pronoun are complements:
-# «без її успіху», "without her win", "without her failing".
+# «без її успіху», «без її провального», "without her win".
 # Any other matched outcome is a verb circumstance: «без нього виграватиме».
 _OUTCOME_COMPLEMENT = re.compile(
     r"^(?:"
     r".+ing|"
-    r"провал(?:у|ом|і|а|ів|ам|ами|ах)?|"
+    r"провал(?:у|ом|і|а|ів|ам|ами|ах)?|провальн\w*|"
     r"невдач\w*|невдал\w*|програш\w*|програн\w*|"
-    r"успіх\w*|успішн\w*|виграш\w*|"
-    r"вдал(?:о|ий|а|е|і|ого|ому|им|ім|ою|ій|их|ими)?|"
+    r"успіх\w*|успішн\w*|виграш\w*|вдал\w*|"
     r"failure|loss(?:es)?|success(?:ful)?|unsuccessful|"
     r"win|wins|flop|flops|pass|passes"
     r")$",
+    re.IGNORECASE,
+)
+_VDAL_VERB = re.compile(
+    r"^вдал(?:ося|ось|ась|ася|ися|ись)$",
     re.IGNORECASE,
 )
 _AMBIGUOUS_OUTCOME = re.compile(
     r"^(?:win|wins|flop|flops|pass|passes)$",
     re.IGNORECASE,
 )
+
+
+def _is_outcome_complement(outcome: str) -> bool:
+    if _VDAL_VERB.fullmatch(outcome):
+        return False
+    return _OUTCOME_COMPLEMENT.fullmatch(outcome) is not None
 _NEGATION_FILLER = re.compile(
     r"^(?:"
     r"він|вона|воно|вони|я|ти|ми|ви|мене|мені|мною|тебе|тобі|"
@@ -353,7 +362,7 @@ def _negated_nearby(prefix: str, outcome: str) -> bool:
             if skipped_finite:
                 return False
             if skipped_pronoun:
-                if _OUTCOME_COMPLEMENT.fullmatch(outcome) is None:
+                if not _is_outcome_complement(outcome):
                     return False
                 if skipped_subject and _AMBIGUOUS_OUTCOME.fullmatch(outcome):
                     return False
