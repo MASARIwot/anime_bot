@@ -1,0 +1,313 @@
+"""A group reply must not disclose a fact that still needs private Save / Skip."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from aiogram.types import Chat, Message, User
+
+from tests.yuko.fakes import FakeReply, ordinary_fact
+from tests.yuko.helpers import build_turns, turn
+from yuko.domain.pending_memory import PendingMemoryReplyPolicy
+from yuko.domain.turn import OutgoingMessage, RememberCandidate, ReplyDraft, TurnResult
+from yuko.domain.view import ConfirmationPrompt, Screen
+from yuko.i18n import en, uk
+from yuko.repositories.facts import PostgresFactRepository
+from yuko.repositories.messages import PostgresMessageRepository
+from yuko.repositories.users import PostgresUserRepository
+from yuko.services.stickers import StickerCatalog, StickerCooldown
+from yuko.telegram.presenters.send import send_turn_result
+
+POLICY = PendingMemoryReplyPolicy()
+
+UA_KEY = "паперовий дракончик"
+UA_VALUE = "можливо, його звати Бузко"
+UA_LEAK = (
+    "Запам’ятала як непевну нотатку: можливо, твого паперового дракончика "
+    "звати Бузко. Не фіксуватиму це як остаточне."
+)
+EN_KEY = "paper_dragon"
+EN_VALUE = "maybe named Buzko"
+EN_LEAK = "I remembered that your paper dragon is maybe named Buzko."
+
+
+def _pending_ua() -> tuple[tuple[str, str], ...]:
+    return ((UA_KEY, UA_VALUE),)
+
+
+def _pending_en() -> tuple[tuple[str, str], ...]:
+    return ((EN_KEY, EN_VALUE),)
+
+
+def test_ukrainian_group_leak_is_replaced_without_the_fact() -> None:
+    fitted = POLICY.fit(
+        UA_LEAK,
+        pending=_pending_ua(),
+        chat_type="supergroup",
+        hold=uk.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert fitted == uk.MEMORY_PENDING_GROUP_REPLY
+    assert "Бузко" not in fitted
+    assert "дракончик" not in fitted
+    assert "Запам" not in fitted
+
+
+def test_english_group_leak_is_replaced_without_the_fact() -> None:
+    fitted = POLICY.fit(
+        EN_LEAK,
+        pending=_pending_en(),
+        chat_type="group",
+        hold=en.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert fitted == en.MEMORY_PENDING_GROUP_REPLY
+    assert "Buzko" not in fitted
+    assert "remembered" not in fitted.casefold()
+
+
+def test_group_reply_without_the_pending_fact_stays() -> None:
+    reply = "Гаразд, хай поки полежить у чернетці."
+    assert (
+        POLICY.fit(
+            reply,
+            pending=_pending_ua(),
+            chat_type="supergroup",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == reply
+    )
+
+
+def test_direct_chat_keeps_the_model_reply() -> None:
+    assert (
+        POLICY.fit(
+            UA_LEAK,
+            pending=_pending_ua(),
+            chat_type="private",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == UA_LEAK
+    )
+
+
+def test_ordinary_save_without_pending_keeps_acknowledgement() -> None:
+    reply = "Запам’ятала: твій улюблений тестовий напій — фіолетовий чай Лавандо."
+    assert (
+        POLICY.fit(
+            reply,
+            pending=(),
+            chat_type="supergroup",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == reply
+    )
+
+
+@pytest.mark.asyncio
+async def test_group_uncertain_fact_does_not_leak_in_ukrainian_reply(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    draft = ReplyDraft(
+        text=UA_LEAK,
+        remember=(
+            RememberCandidate(key=UA_KEY, value=UA_VALUE, sensitivity="uncertain"),
+        ),
+        language="uk",
+    )
+    turns, reply, _intent, _vibe = await build_turns(sessions, reply=FakeReply(draft))
+    result = await turns.handle(
+        turn(text="Юко, запам'ятай, будь ласка: можливо, мій паперовий дракончик зветься Бузко.")
+    )
+    assert result.confirmations
+    assert result.messages[0].text == uk.MEMORY_PENDING_GROUP_REPLY
+    public = result.messages[0].text
+    assert UA_KEY not in public
+    assert "Бузко" not in public
+    assert "Запам" not in public
+    stored = await PostgresFactRepository(sessions).get(7, -100, UA_KEY)
+    assert stored is not None and stored.confirmed is False
+    history = await PostgresMessageRepository(sessions).recent_for_user(-100, 7)
+    assistant = [row.content for row in history if row.role == "assistant"]
+    assert assistant == [uk.MEMORY_PENDING_GROUP_REPLY]
+    assert "pending_memory" in result.steps
+    assert reply.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_group_ordinary_fact_can_still_be_acknowledged_in_ukrainian(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    ack = "Запам’ятала: твій улюблений тестовий напій — фіолетовий чай Лавандо."
+    draft = ReplyDraft(
+        text=ack,
+        remember=(ordinary_fact("улюблений напій", "фіолетовий чай Лавандо"),),
+        language="uk",
+    )
+    turns, _reply, _intent, _vibe = await build_turns(sessions, reply=FakeReply(draft))
+    result = await turns.handle(
+        turn(text="Юко, запам'ятай назавжди: мій улюблений тестовий напій — фіолетовий чай Лавандо.")
+    )
+    assert result.confirmations == ()
+    assert result.messages[0].text == ack
+    stored = await PostgresFactRepository(sessions).get(7, -100, "улюблений напій")
+    assert stored is not None and stored.confirmed is True
+
+
+@pytest.mark.asyncio
+async def test_direct_chat_confirmation_keeps_the_ukrainian_reply(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    draft = ReplyDraft(
+        text=UA_LEAK,
+        remember=(
+            RememberCandidate(key=UA_KEY, value=UA_VALUE, sensitivity="uncertain"),
+        ),
+        language="uk",
+    )
+    turns, _reply, _intent, _vibe = await build_turns(sessions, reply=FakeReply(draft))
+    result = await turns.handle(
+        turn(
+            chat_type="private",
+            chat_id=7,
+            text="запам'ятай, будь ласка: можливо, мій паперовий дракончик зветься Бузко.",
+        )
+    )
+    assert result.confirmations
+    assert result.messages[0].text == UA_LEAK
+    assert "pending_memory" not in result.steps
+
+
+class _Sink:
+    def __init__(self, inner: Message) -> None:
+        self._inner = inner
+        self.replies: list[str] = []
+        self.answers: list[str] = []
+        self.chat = inner.chat
+        self.bot = None
+        self.is_topic_message = False
+        self.message_thread_id = None
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+    async def reply(self, text: str, **_kwargs):
+        self.replies.append(text)
+        return _message(message_id=42, text=text, chat=self.chat)
+
+    async def answer(self, text: str, **_kwargs):
+        self.answers.append(text)
+        return _message(message_id=43, text=text, chat=self.chat)
+
+
+class _Bot:
+    def __init__(self) -> None:
+        self.dms: list[tuple[int, str]] = []
+        self.group_sends: list[tuple[int, str]] = []
+
+    async def send_message(self, chat_id: int, text: str, **kwargs):
+        if kwargs.get("ephemeral_message_parameters") is not None:
+            raise RuntimeError("ephemeral unavailable")
+        if chat_id > 0:
+            self.dms.append((chat_id, text))
+            return _message(
+                message_id=77,
+                text=text,
+                chat=Chat(id=chat_id, type="private", first_name="Оля"),
+            )
+        self.group_sends.append((chat_id, text))
+        return _message(message_id=78, text=text, chat=Chat(id=chat_id, type="supergroup"))
+
+    async def send_sticker(self, *_args, **_kwargs):
+        raise RuntimeError("no sticker")
+
+    async def send_chat_action(self, *_args, **_kwargs) -> bool:
+        return True
+
+
+class _Turns:
+    async def record_sent_reply(self, **_kwargs) -> None:
+        return None
+
+
+def _message(**overrides) -> Message:
+    payload = dict(
+        message_id=10,
+        date=datetime(2026, 12, 11, 12, 0, 0),
+        chat=Chat(id=-100, type="supergroup", title="Café"),
+        from_user=User(id=7, is_bot=False, first_name="Оля", language_code="uk"),
+        text="факт",
+    )
+    payload.update(overrides)
+    return Message(**payload)
+
+
+def _memory() -> MagicMock:
+    memory = MagicMock()
+    memory.confirmation_screen.return_value = Screen(
+        text=f"Зберегти це?\n{UA_KEY}: {UA_VALUE}",
+        html=True,
+    )
+    memory.group_confirmation_notice.return_value = Screen(
+        text=uk.MEMORY_GROUP_NOTICE,
+        html=False,
+        deep_link_payload="memory",
+        deep_link_label=uk.MEMORY_OPEN_DM,
+    )
+    memory.claim_group_confirmation_notice.return_value = True
+    memory.release_group_confirmation_notice = MagicMock()
+    memory.relocate_prompt = AsyncMock()
+    memory.prompt_binding = AsyncMock(return_value=(-100, 0))
+    memory.bind_prompt = AsyncMock()
+    memory._pending = MagicMock()
+    memory._pending.set_prompt_message_id = AsyncMock()
+    return memory
+
+
+@pytest.mark.asyncio
+async def test_group_send_keeps_pending_fact_out_of_the_public_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sink = _Sink(_message())
+    bot = _Bot()
+    memory = _memory()
+    prompt = ConfirmationPrompt(
+        key=UA_KEY,
+        value=UA_VALUE,
+        language="uk",
+        origin_chat_id=-100,
+        save_action_id="save:1",
+        skip_action_id="skip:1",
+    )
+
+    async def no_ephemeral(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr("yuko.telegram.presenters.send.try_ephemeral", no_ephemeral)
+
+    await send_turn_result(
+        bot=bot,  # type: ignore[arg-type]
+        message=sink,  # type: ignore[arg-type]
+        result=TurnResult(
+            kind="reply",
+            messages=(OutgoingMessage(text=uk.MEMORY_PENDING_GROUP_REPLY),),
+            chat_id=-100,
+            user_id=7,
+            language="uk",
+            chat_type="supergroup",
+            confirmations=(prompt,),
+        ),
+        catalog=StickerCatalog.load(),
+        cooldown=StickerCooldown(),
+        turns=_Turns(),  # type: ignore[arg-type]
+        memory=memory,
+        bot_username="yuko_bot",
+    )
+
+    public = " ".join(sink.replies + sink.answers + [text for _chat, text in bot.group_sends])
+    assert uk.MEMORY_PENDING_GROUP_REPLY in sink.replies
+    assert UA_KEY not in public
+    assert "Бузко" not in public
+    assert "Запам" not in public
+    assert bot.dms == [(7, f"Зберегти це?\n{UA_KEY}: {UA_VALUE}")]
+    memory.group_confirmation_notice.assert_not_called()

@@ -97,7 +97,7 @@ Ask in plain language. A photo or poster ask attaches catalog or anime art when 
 
 ## Memory, settings, privacy
 
-Facts are chat-scoped. A sensitive fact, an uncertain fact, or a correction waits for that person's Save / Skip. In a group the prompt stays private: a message only that person sees, or the direct chat. The fact itself is not posted in the group. Save, Skip, Forget, Delete, and page taps in the direct chat work for that person; another member cannot use them. If neither private path works, she may post one short deep-link notice per person per day; later prompts that day stay queued for the direct chat (`/start` from that notice, or `/memory` there, which also shows waiting Save / Skip prompts).
+Facts are chat-scoped. A sensitive fact, an uncertain fact, or a correction waits for that person's Save / Skip. In a group the prompt stays private: a message only that person sees, or the direct chat. The fact itself is not posted in the group, and her normal group reply does not repeat it or say it is already saved. An ordinary fact that saves without confirmation can still be acknowledged. Save, Skip, Forget, Delete, and page taps in the direct chat work for that person; another member cannot use them. If neither private path works, she may post one short deep-link notice per person per day; later prompts that day stay queued for the direct chat (`/start` from that notice, or `/memory` there, which also shows waiting Save / Skip prompts).
 
 - `/memory` — facts remembered in this chat
 - `/settings` — reading, language, delete stored data
