@@ -83,11 +83,14 @@ from yuko.services.moderation import (
 )
 from yuko.services.persona import PersonaBuilder
 from yuko.services.poster_ask import (
+    claims_cannot_attach_art,
     claims_official_art,
     franchise_names_mentioned,
     honest_art_reply_text,
     is_filler_poster_query,
     looks_like_send_here_ask,
+    named_catalog_query,
+    recent_art_context,
     recent_catalog_subject,
 )
 from yuko.services.privacy import PrivacyService
@@ -1779,14 +1782,29 @@ class TurnService:
         draft = state.draft
         if draft is None or not (draft.text or "").strip():
             return
-        if self._poster_url_for(state):
-            return
-        if not claims_official_art(draft.text):
-            return
-        cleaned = honest_art_reply_text(
-            draft.text,
-            unavailable=catalog(state.language).POSTER_UNAVAILABLE,
-        )
+        attached = bool(self._poster_url_for(state))
+        if attached:
+            if not claims_cannot_attach_art(draft.text):
+                return
+            cleaned = honest_art_reply_text(
+                draft.text,
+                unavailable="",
+                drop_claims=False,
+            )
+        else:
+            art_turn = (
+                wants_art_attach(state.text)
+                or claims_official_art(draft.text)
+                or claims_cannot_attach_art(draft.text)
+            )
+            if not art_turn:
+                return
+            if not claims_official_art(draft.text) and not claims_cannot_attach_art(draft.text):
+                return
+            cleaned = honest_art_reply_text(
+                draft.text,
+                unavailable=catalog(state.language).POSTER_UNAVAILABLE,
+            )
         if cleaned != draft.text:
             state.steps.append("honest_art")
             state.draft = replace(draft, text=cleaned)
@@ -1973,10 +1991,10 @@ class TurnService:
         if state.intent not in {"web_search", "none", "anime_search"}:
             return
         # Prefer a cleaned title from the user text; web queries often add pinterest/etsy noise.
-        named = franchise_names_mentioned(state.text)
-        query = named[0] if len(named) == 1 else (
-            extract_poster_query(state.text) or (state.query or "").strip()
-        )
+        query = named_catalog_query(
+            state.text,
+            extract_poster_query(state.text) or (state.query or "").strip(),
+        ) or ""
         if is_filler_poster_query(query):
             query = ""
         if not query:
@@ -1997,15 +2015,17 @@ class TurnService:
         """A nameless art follow-up looks up the character already chosen in recent talk."""
         if not wants_art_attach(state.text):
             return
-        named_here = franchise_names_mentioned(state.text)
-        if len(named_here) == 1:
-            if self._catalogs:
+        named_here = named_catalog_query(state.text, extract_poster_query(state.text))
+        if named_here and not is_filler_poster_query(named_here):
+            if franchise_names_mentioned(state.text) and self._catalogs:
                 state.intent = "entity_lookup"
-                state.query = named_here[0]
+                state.query = named_here
             return
         extracted = extract_poster_query(state.text)
         current = (extracted or state.query or "").strip()
         if current and not is_filler_poster_query(current):
+            return
+        if looks_like_send_here_ask(state.text) and not await self._recent_art_context(state):
             return
         subject = await self._recent_catalog_subject(state)
         if not subject:
@@ -2030,6 +2050,16 @@ class TurnService:
             return None
         lines = [row.content for row in rows]
         return recent_catalog_subject(lines, current_text=state.text)
+
+    async def _recent_art_context(self, state: _TurnState) -> bool:
+        try:
+            rows = await self._messages.recent_in_thread(
+                state.request.chat_id, state.request.thread_id, limit=12
+            )
+        except Exception:
+            logger.warning("Failed loading recent lines for send-here art follow-up")
+            return False
+        return recent_art_context([row.content for row in rows], current_text=state.text)
 
     def _should_entity_lookup(self, state: _TurnState) -> bool:
         if state.intent == "entity_lookup":

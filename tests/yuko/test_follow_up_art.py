@@ -16,8 +16,11 @@ from yuko.integrations.franchise import CatalogRegistry
 from yuko.repositories.messages import PostgresMessageRepository
 from yuko.repositories.users import PostgresUserRepository
 from yuko.services.poster_ask import (
+    claims_cannot_attach_art,
     honest_art_reply_text,
     looks_like_send_here_ask,
+    named_catalog_query,
+    recent_art_context,
     recent_catalog_subject,
 )
 from yuko.services.stickers import StickerCatalog, StickerCooldown
@@ -92,6 +95,21 @@ def test_davai_art_is_a_poster_ask_without_looking_up_davai() -> None:
         ["Райдена чи Є Лань. Кого обираєш?"],
         current_text="Давай арт",
     ) is None
+    assert recent_catalog_subject(
+        ["Райдена чи Є Лань. Кого обираєш?", "Обираю Фуріну"],
+        current_text="Давай арт",
+    ) is None
+    assert recent_catalog_subject(
+        ["сьогодні неділя", CHOOSE_YELAN],
+        current_text="Давай арт",
+    ) == "Yelan"
+    assert named_catalog_query("Юко, Є фото Фуріни?", "Фуріни") == "Фуріни"
+    assert named_catalog_query("скинь постер Blade Runner", "Blade Runner") == "Blade Runner"
+    assert named_catalog_query("Юко, Є фото Є Лань?", "Лань") == "Yelan"
+    assert recent_art_context(["Є Лань — гідро лучниця"], current_text="Так скинь сюди") is False
+    assert recent_art_context([TEXT_ONLY_ART], current_text="Так скинь сюди") is True
+    assert claims_cannot_attach_art("Я не можу надіслати файл зараз.") is False
+    assert claims_cannot_attach_art(CANNOT_ATTACH) is True
 
 
 def test_honest_art_reply_drops_false_claim_and_cannot_attach() -> None:
@@ -106,6 +124,18 @@ def test_honest_art_reply_drops_false_claim_and_cannot_attach() -> None:
     )
     assert "не можу прикріпити" not in cannot.lower()
     assert "Ось офіційний арт" not in cannot
+    ordinary = honest_art_reply_text(
+        "Я не можу надіслати файл зараз.",
+        unavailable="Не вдалося підтягнути постер зараз.",
+    )
+    assert ordinary == "Я не можу надіслати файл зараз."
+    kept_claim = honest_art_reply_text(
+        f"{TEXT_ONLY_ART} {CANNOT_ATTACH}",
+        unavailable="",
+        drop_claims=False,
+    )
+    assert "Ось офіційний арт" in kept_claim
+    assert "не можу прикріпити" not in kept_claim.lower()
 
 
 async def _yelan_turns(sessions, drafts: list[ReplyDraft]):
@@ -259,6 +289,59 @@ async def test_text_only_art_claim_is_not_kept_when_no_photo(sessions) -> None:
 
 
 @pytest.mark.asyncio
+async def test_send_here_without_art_talk_does_not_attach(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    turns, _reply, catalog = await _yelan_turns(
+        sessions,
+        [
+            ReplyDraft(text="Обираю Є Лань — гідро лучниця з Ліюе.", language="uk"),
+            ReplyDraft(text="Що саме скинути?", language="uk"),
+        ],
+    )
+    chosen = await turns.handle(
+        turn(
+            chat_type="supergroup",
+            chat_id=-5530821534,
+            text="Юко, сама обери",
+            telegram_message_id=10,
+        )
+    )
+    assert chosen.kind == "reply"
+    looked_up = list(catalog.calls)
+    result = await turns.handle(
+        turn(
+            chat_type="supergroup",
+            chat_id=-5530821534,
+            text="Так скинь сюди !!",
+            telegram_message_id=11,
+        )
+    )
+    assert result.kind == "reply"
+    assert result.poster_url is None
+    assert catalog.calls == looked_up
+
+
+@pytest.mark.asyncio
+async def test_ordinary_cannot_send_file_is_not_rewritten(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    refusal = "Я не можу надіслати файл зараз."
+    turns, _reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="none"),
+        reply=FakeReply(ReplyDraft(text=refusal, language="uk")),
+        catalogs=CatalogRegistry((_YelanResolverCatalog(),)),
+        anime=FakeAnime(miss=True),
+        web=FakeWeb(),
+    )
+    result = await turns.handle(
+        turn(chat_type="private", chat_id=7, text="надішли файл")
+    )
+    assert result.messages[0].text == refusal
+
+
+@pytest.mark.asyncio
 async def test_group_nude_photo_ask_keeps_pg17_refusal(sessions) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")
@@ -348,4 +431,35 @@ async def test_send_strips_text_only_official_art_claim() -> None:
     assert sink.photos == []
     assert sink.replies
     assert "Ось офіційний арт" not in sink.replies[0]
+    assert "не можу прикріпити" not in sink.replies[0].lower()
+
+
+@pytest.mark.asyncio
+async def test_failed_poster_send_strips_cannot_attach_copy() -> None:
+    class _FailPhoto(_Sink):
+        async def answer_photo(self, photo, caption=None, **kwargs):
+            raise RuntimeError("telegram photo failed")
+
+    sink = _FailPhoto(_message())
+    result = TurnResult(
+        kind="reply",
+        messages=(OutgoingMessage(text=CANNOT_ATTACH),),
+        chat_id=7,
+        user_id=7,
+        language="uk",
+        chat_type="private",
+        poster_title="Yelan",
+        poster_url=YELAN_IMAGE,
+    )
+    await send_turn_result(
+        bot=_Bot(),  # type: ignore[arg-type]
+        message=sink,  # type: ignore[arg-type]
+        result=result,
+        catalog=StickerCatalog.load(),
+        cooldown=StickerCooldown(),
+        turns=_Turns(),  # type: ignore[arg-type]
+        poster_lookup=None,
+    )
+    assert sink.photos == []
+    assert sink.replies
     assert "не можу прикріпити" not in sink.replies[0].lower()

@@ -86,15 +86,39 @@ _ART_CLAIM = re.compile(
     r"(?:арт|art|постер|poster)\b"
     r")"
 )
+_ART_OBJECT = r"(?:арт|art|фото|фотк\w*|постер|poster|зображен\w*|картинк\w*|images?|pictures?|photos?)"
 _CANNOT_ATTACH = re.compile(
     r"(?i)(?:"
-    r"не\s+можу\s+(?:прикріпити|надіслати|скинути|підкинути)|"
-    r"cannot\s+(?:attach|send)|"
-    r"can'?t\s+(?:attach|send)|"
-    r"unable\s+to\s+(?:attach|send)"
+    rf"не\s+можу\s+(?:прикріпити|надіслати|скинути|підкинути).{{0,40}}{_ART_OBJECT}|"
+    rf"(?:cannot|can'?t|unable\s+to)\s+(?:attach|send).{{0,40}}{_ART_OBJECT}"
     r")"
 )
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?…])\s+")
+_ART_CONTEXT = re.compile(
+    r"(?i)\b(?:арт|art|фото|фотк\w*|постер|poster|зображен\w*|картинк\w*|"
+    r"images?|pictures?|photos?|офіційн\w*|official|персонаж\w*|героїн\w*|"
+    r"обираю|genshin|геншин|геншін)\b"
+)
+# Aliases that are also ordinary café words. Recent-talk reuse ignores them
+# unless the same line also talks about art or a character.
+_COMMON_WORD_ALIASES = frozenset(
+    {
+        "sunday",
+        "неділя",
+        "неділі",
+        "воскресенье",
+        "сандей",
+        "сандея",
+        "blade",
+        "блейд",
+        "блэйд",
+        "amber",
+        "ембер",
+        "амбер",
+        "броня",
+        "bronya",
+    }
+)
 
 
 def looks_like_send_here_ask(text: str) -> bool:
@@ -125,12 +149,39 @@ def franchise_names_mentioned(text: str) -> tuple[str, ...]:
     return tuple(found)
 
 
+_COMMON_WORD_KEYS = frozenset(normalize_name_key(item) for item in _COMMON_WORD_ALIASES)
+
+
+def _name_is_common_word(name: str) -> bool:
+    return normalize_name_key(name) in _COMMON_WORD_KEYS
+
+
+def recent_art_context(lines: Sequence[str], *, current_text: str = "") -> bool:
+    """True when recent talk asked for, offered, or claimed art."""
+    current = " ".join((current_text or "").split()).casefold()
+    for raw in lines:
+        line = " ".join((raw or "").split()).strip()
+        if not line:
+            continue
+        if current and line.casefold() == current:
+            continue
+        if looks_like_send_here_ask(line):
+            continue
+        if _ART_CONTEXT.search(line) or claims_official_art(line):
+            return True
+    return False
+
+
 def recent_catalog_subject(
     lines: Sequence[str],
     *,
     current_text: str = "",
 ) -> str | None:
-    """Newest recent line that names exactly one catalog character."""
+    """Newest recent line that names exactly one catalog character.
+
+    A newer line that names two characters stops the scan, so an older
+    unique name cannot replace an unresolved choice.
+    """
     current = " ".join((current_text or "").split()).casefold()
     for raw in lines:
         line = " ".join((raw or "").split()).strip()
@@ -141,27 +192,60 @@ def recent_catalog_subject(
         if looks_like_send_here_ask(line):
             continue
         names = franchise_names_mentioned(line)
+        if len(names) > 1:
+            return None
         if len(names) == 1:
-            return names[0]
+            name = names[0]
+            if _name_is_common_word(name) and not _ART_CONTEXT.search(line):
+                continue
+            return name
     return None
 
 
+def named_catalog_query(text: str, extracted: str | None) -> str | None:
+    """Keep a real leftover title; recover a split name such as Є Лань."""
+    leftover = (extracted or "").strip()
+    named = franchise_names_mentioned(text)
+    if leftover and not is_filler_poster_query(leftover):
+        leftover_names = franchise_names_mentioned(leftover)
+        if leftover_names or len(named) != 1:
+            return leftover
+        return named[0]
+    if len(named) == 1:
+        return named[0]
+    return leftover or None
+
+
 def claims_official_art(text: str) -> bool:
-    """True when the reply claims art/poster was shown, or that she cannot attach it."""
-    body = text or ""
-    return bool(_ART_CLAIM.search(body) or _CANNOT_ATTACH.search(body))
+    """True when the reply claims art/poster was shown."""
+    return bool(_ART_CLAIM.search(text or ""))
 
 
-def honest_art_reply_text(text: str, *, unavailable: str) -> str:
+def claims_cannot_attach_art(text: str) -> bool:
+    """True when the reply says she cannot attach or send art."""
+    return bool(_CANNOT_ATTACH.search(text or ""))
+
+
+def honest_art_reply_text(
+    text: str,
+    *,
+    unavailable: str,
+    drop_claims: bool = True,
+) -> str:
     """Drop false art claims and cannot-attach lines when no photo went out."""
-    if not claims_official_art(text):
+    if drop_claims:
+        if not claims_official_art(text) and not claims_cannot_attach_art(text):
+            return text or ""
+    elif not claims_cannot_attach_art(text):
         return text or ""
     kept: list[str] = []
     for sentence in _SENTENCE_SPLIT.split((text or "").strip()):
         piece = sentence.strip()
         if not piece:
             continue
-        if _ART_CLAIM.search(piece) or _CANNOT_ATTACH.search(piece):
+        if drop_claims and _ART_CLAIM.search(piece):
+            continue
+        if _CANNOT_ATTACH.search(piece):
             continue
         if not re.search(r"\w", piece, flags=re.UNICODE):
             continue
