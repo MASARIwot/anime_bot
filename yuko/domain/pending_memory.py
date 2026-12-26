@@ -12,7 +12,28 @@ _APOSTROPHES = "'’ʼ"
 _GROUP_CHATS = frozenset({"group", "supergroup"})
 _MIN_TOKEN = 3
 _VOWEL_ENDINGS = frozenset("аяоеь")
-_LATIN_SUFFIXES = frozenset({"s", "es", "'s"})
+_LATIN_SUFFIXES = frozenset({"s", "es", "'s", "ed", "ing", "ly", "er", "est"})
+_LATIN_MIN_STEM = 4
+_CROSS_MIN = 5
+_DIMINUTIVES = (
+    "еньк",
+    "оньк",
+    "ечк",
+    "очк",
+    "ичк",
+    "чик",
+    "щик",
+    "инк",
+    "усь",
+    "юсь",
+    "ець",
+    "ик",
+    "ок",
+    "ек",
+    "єк",
+    "ця",
+    "це",
+)
 _CYRILLIC_SUFFIXES = frozenset(
     {
         "а",
@@ -247,22 +268,6 @@ def _phrase_pattern(phrase: str) -> re.Pattern[str] | None:
     return re.compile(rf"(?<!{_WORD}){body}(?:'s)?(?!{_WORD})")
 
 
-def _suffixes(token: str) -> frozenset[str]:
-    if _LATIN.fullmatch(token):
-        return _LATIN_SUFFIXES
-    return _CYRILLIC_SUFFIXES
-
-
-def _stems(token: str) -> frozenset[str]:
-    found = {token}
-    for suffix in sorted(_suffixes(token), key=len, reverse=True):
-        if token.endswith(suffix) and len(token) - len(suffix) >= _MIN_TOKEN:
-            found.add(token[: -len(suffix)])
-    if token[-1] in _VOWEL_ENDINGS and len(token) > _MIN_TOKEN:
-        found.add(token[:-1])
-    return frozenset(found)
-
-
 def _latinize(token: str) -> str | None:
     if _LATIN.fullmatch(token):
         return token
@@ -272,23 +277,83 @@ def _latinize(token: str) -> str | None:
     return latin if _LATIN.fullmatch(latin) else None
 
 
-def _forms(token: str) -> frozenset[str]:
+def _add_stem(found: set[str], token: str, suffix: str, minimum: int) -> None:
+    if token.endswith(suffix) and len(token) - len(suffix) >= minimum:
+        found.add(token[: -len(suffix)])
+
+
+def _cyrillic_stems(token: str) -> frozenset[str]:
+    found = {token}
+    changed = True
+    while changed:
+        changed = False
+        for item in tuple(found):
+            before = len(found)
+            for suffix in _DIMINUTIVES:
+                _add_stem(found, item, suffix, _MIN_TOKEN)
+            for suffix in _CYRILLIC_SUFFIXES:
+                minimum = 2 if len(suffix) == 1 else _MIN_TOKEN
+                _add_stem(found, item, suffix, minimum)
+            if item[-1] in _VOWEL_ENDINGS | {"й"} and len(item) >= _MIN_TOKEN:
+                found.add(item[:-1])
+            if len(found) > before:
+                changed = True
+    return frozenset(stem for stem in found if len(stem) >= 2)
+
+
+def _latin_stems(token: str) -> frozenset[str]:
+    found = {token}
+    for suffix in sorted(_LATIN_SUFFIXES, key=len, reverse=True):
+        _add_stem(found, token, suffix, _LATIN_MIN_STEM)
+    if token.endswith("d") and len(token) - 1 >= _LATIN_MIN_STEM and token[-2] == "e":
+        found.add(token[:-1])
+    if token.endswith("r") and len(token) - 1 >= _LATIN_MIN_STEM and token[-2] == "e":
+        found.add(token[:-1])
+    return frozenset(found)
+
+
+def _script(token: str) -> str:
+    if _LATIN.fullmatch(token):
+        return "latin"
+    if _CYRILLIC.fullmatch(token):
+        return "cyrillic"
+    return "other"
+
+
+def _cross_forms(token: str) -> frozenset[str]:
     found: set[str] = set()
-    for stem in _stems(token):
-        found.add(stem)
+    stems = _cyrillic_stems(token) if _script(token) == "cyrillic" else _latin_stems(token)
+    for stem in stems:
         latin = _latinize(stem)
-        if latin and len(latin) >= _MIN_TOKEN:
+        if not latin:
+            continue
+        if len(latin) >= _CROSS_MIN:
             found.add(latin)
-            if latin[-1] in "aeiouy" and len(latin) > _MIN_TOKEN:
-                found.add(latin[:-1])
+        if (
+            _script(token) == "cyrillic"
+            and latin[-1] in "aeiouy"
+            and len(latin) > _CROSS_MIN
+        ):
+            found.add(latin[:-1])
+        if _script(token) == "latin" and latin[-1] in "aeiouy" and len(latin) >= _CROSS_MIN:
+            found.add(latin[:-1])
     return frozenset(found)
 
 
 def _token_matches(fact_token: str, reply_token: str) -> bool:
     reply_token = _bare(reply_token)
+    fact_token = _bare(fact_token)
     if reply_token == fact_token:
         return True
-    return bool(_forms(fact_token) & _forms(reply_token))
+    fact_script = _script(fact_token)
+    reply_script = _script(reply_token)
+    if fact_script == "cyrillic" and reply_script == "cyrillic":
+        return bool(_cyrillic_stems(fact_token) & _cyrillic_stems(reply_token))
+    if fact_script == "latin" and reply_script == "latin":
+        return bool(_latin_stems(fact_token) & _latin_stems(reply_token))
+    if {fact_script, reply_script} == {"latin", "cyrillic"}:
+        return bool(_cross_forms(fact_token) & _cross_forms(reply_token))
+    return False
 
 
 def _contains_phrase(haystack: str, needle: str) -> bool:

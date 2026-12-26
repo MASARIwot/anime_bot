@@ -220,6 +220,87 @@ def test_transliterated_pending_name_is_rewritten() -> None:
     assert "Бузко" not in reverse
 
 
+def test_ukrainian_diminutive_and_short_inflection_are_rewritten() -> None:
+    diminutive = POLICY.fit(
+        "Милий дракончик.",
+        pending=(("toy", "дракон"),),
+        chat_type="supergroup",
+        hold=uk.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert diminutive == uk.MEMORY_PENDING_GROUP_REPLY
+    assert "дракон" not in diminutive
+    short_name = POLICY.fit(
+        "Зустріла Іру.",
+        pending=(("name", "Іра"),),
+        chat_type="supergroup",
+        hold=uk.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert short_name == uk.MEMORY_PENDING_GROUP_REPLY
+    assert "Іру" not in short_name
+    tea = POLICY.fit(
+        "Без чаю ніяк.",
+        pending=(("drink", "чай"),),
+        chat_type="group",
+        hold=uk.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert tea == uk.MEMORY_PENDING_GROUP_REPLY
+    assert "чаю" not in tea
+
+
+def test_derived_english_form_is_rewritten() -> None:
+    fitted = POLICY.fit(
+        "She answered quietly.",
+        pending=(("mood", "quiet"),),
+        chat_type="supergroup",
+        hold=en.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert fitted == en.MEMORY_PENDING_GROUP_REPLY
+    assert "quiet" not in fitted.casefold()
+
+
+def test_english_stem_and_transliteration_collisions_stay() -> None:
+    car = "The car is outside."
+    assert (
+        POLICY.fit(
+            car,
+            pending=(("note", "care"),),
+            chat_type="supergroup",
+            hold=en.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == car
+    )
+    news = "A new ending still works."
+    assert (
+        POLICY.fit(
+            news,
+            pending=(("topic", "news"),),
+            chat_type="group",
+            hold=en.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == news
+    )
+    kit = "The kit is on the table."
+    assert (
+        POLICY.fit(
+            kit,
+            pending=(("pet", "кіт"),),
+            chat_type="supergroup",
+            hold=en.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == kit
+    )
+    port = "The port is closed."
+    assert (
+        POLICY.fit(
+            port,
+            pending=(("place", "порт"),),
+            chat_type="group",
+            hold=en.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == port
+    )
+
+
 def test_function_words_from_a_pending_fact_do_not_rewrite() -> None:
     reply = "Гаразд, хай поки полежить. Поговоримо про аніме."
     assert (
