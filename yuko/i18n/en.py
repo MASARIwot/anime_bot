@@ -25,7 +25,7 @@ HELP_PRIVATE = (
     "/memory — facts remembered in this chat, in ordinary language. Save, Skip, Forget, and Delete keep the screen language.\n"
     "/todo — work list: who is doing what, status, blockers.\n"
     "/privacy — what I store.\n"
-    "/language uk or /language en — reply language when the message is unclear.\n"
+    "/language uk or /language en — reply language when the message is unclear, including a photo, video, animation, or sticker with no caption.\n"
     "/dontreadme — stop reading your messages.\n"
     "/readmeplease — start reading again.\n"
     "/idea text — send feedback.\n"

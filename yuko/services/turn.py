@@ -731,7 +731,11 @@ class TurnService:
                     else:
                         notice = await self._ops.handler_error(exc)
                     await self._ops.publish(notice)
-                language = choose_language(request.text, language_code=request.language_code)
+                language = choose_language(
+                    normalize_ingest(request) or request.text,
+                    language_code=request.language_code,
+                    chat_type=request.chat_type,
+                )
                 return TurnResult(
                     kind="fallback",
                     messages=(OutgoingMessage(text=catalog(language).FALLBACK),),
@@ -834,6 +838,7 @@ class TurnService:
             state.text or state.request.text,
             preferred=state.preferred_language,
             language_code=state.request.language_code,
+            chat_type=state.request.chat_type,
         )
         if not state.text:
             return self._result(state, "silence")

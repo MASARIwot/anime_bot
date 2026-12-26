@@ -5,7 +5,9 @@ from datetime import datetime
 import pytest
 from aiogram.types import Chat, Message, User
 
-from yuko.domain.turn import TurnRequest
+from tests.yuko.fakes import FakeReply
+from tests.yuko.helpers import build_turns, turn
+from yuko.domain.turn import ReplyDraft, TurnRequest
 from yuko.repositories.menu import PostgresMenuRepository
 from yuko.repositories.moderation import PostgresModerationRepository
 from yuko.repositories.ops import PostgresOpsRepository
@@ -14,6 +16,7 @@ from yuko.services.commands import CommandService
 from yuko.i18n import en, uk
 from yuko.services.language import (
     choose_language,
+    conversation_text,
     detect_language,
     memory_callback_language,
     reference_language,
@@ -107,6 +110,42 @@ def test_help_says_settings_buttons_keep_the_screen_language() -> None:
     assert "Settings buttons keep the screen language" in en.HELP_GROUP
 
 
+def test_help_says_captionless_media_uses_saved_language() -> None:
+    assert "без підпису" in uk.HELP_PRIVATE
+    assert "no caption" in en.HELP_PRIVATE
+
+
+def test_ingest_markers_are_not_conversation_language() -> None:
+    assert conversation_text("[photo]") == ""
+    assert conversation_text("[sticker]") == ""
+    assert conversation_text("[animation] Юко") == "Юко"
+    assert conversation_text("[Forwarded from Olya] [photo] що це") == "що це"
+    assert detect_language("[photo]") is None
+    assert detect_language("[video]") is None
+    assert detect_language("[animation]") is None
+    assert detect_language("[sticker]") is None
+    assert detect_language("[photo] що на фото?") == "uk"
+    assert detect_language("[photo] what is in this photo?") == "en"
+    assert detect_language("[animation] Юко") == "uk"
+    assert detect_language("[photo] ок") is None
+
+
+def test_captionless_media_honors_saved_language_and_defaults_ukrainian() -> None:
+    assert choose_language("[photo]", preferred="uk", language_code="en") == "uk"
+    assert choose_language("[sticker]", preferred="uk", language_code="en") == "uk"
+    assert choose_language("[animation] Юко", preferred="uk", language_code="en") == "uk"
+    assert choose_language("[video]", preferred="uk", language_code="en") == "uk"
+    assert choose_language("[photo]", preferred="en", language_code="uk") == "en"
+    assert choose_language("[photo]", preferred=None, language_code="en") == "uk"
+    assert choose_language("[sticker]", preferred=None, language_code="en-US") == "uk"
+    assert choose_language("[Forwarded from Olya] [photo]", preferred=None, language_code="en") == "uk"
+    assert choose_language("[photo] що на фото?", preferred=None, language_code="en") == "uk"
+    assert choose_language("[photo] what is in this photo?", preferred="uk", language_code="uk") == "en"
+    assert choose_language("[photo] ок", preferred="uk", language_code="en") == "uk"
+    # Clear English conversation still wins over a saved Ukrainian choice.
+    assert choose_language("hello there, how are you today", preferred="uk") == "en"
+
+
 def test_ingest_adds_media_and_forward_markers() -> None:
     request = TurnRequest(
         chat_id=1,
@@ -120,6 +159,90 @@ def test_ingest_adds_media_and_forward_markers() -> None:
     assert normalize_ingest(request) == "[Forwarded from Olya] [photo] що це"
     empty = TurnRequest(chat_id=1, user_id=2, chat_type="private", thread_id=0, text="   ")
     assert normalize_ingest(empty) == ""
+    captionless = TurnRequest(
+        chat_id=1,
+        user_id=2,
+        chat_type="private",
+        thread_id=0,
+        text="",
+        media_marker="[photo]",
+    )
+    ingested = normalize_ingest(captionless)
+    assert ingested == "[photo]"
+    assert choose_language(ingested, preferred="uk", language_code="en") == "uk"
+    assert choose_language(ingested, preferred=None, language_code="en") == "uk"
+
+
+@pytest.mark.asyncio
+async def test_private_captionless_photo_replies_in_ukrainian(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="en")
+    await users.set_preferred_language(7, "uk")
+    reply = FakeReply(ReplyDraft(text="Бачу чашку.", language="uk"))
+    turns, reply, _intent, _vibe = await build_turns(sessions, reply=reply)
+    result = await turns.handle(
+        turn(
+            chat_type="private",
+            chat_id=7,
+            text="",
+            media_kind="photo",
+            media_marker="[photo]",
+            media_bytes=b"jpeg-bytes",
+            media_bytes_list=(b"jpeg-bytes",),
+            media_mime="image/jpeg",
+            language_code="en",
+        )
+    )
+    assert result.kind == "reply"
+    assert result.language == "uk"
+    assert reply.last_deps is not None
+    assert reply.last_deps.language == "uk"
+
+
+@pytest.mark.asyncio
+async def test_private_captionless_sticker_defaults_ukrainian_without_saved_language(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="en")
+    reply = FakeReply(ReplyDraft(text="Гарний стікер.", language="uk"))
+    turns, reply, _intent, _vibe = await build_turns(sessions, reply=reply)
+    result = await turns.handle(
+        turn(
+            chat_type="private",
+            chat_id=7,
+            text="",
+            media_kind="sticker",
+            media_marker="[sticker]",
+            language_code="en",
+        )
+    )
+    assert result.kind == "reply"
+    assert result.language == "uk"
+
+
+@pytest.mark.asyncio
+async def test_english_photo_caption_still_replies_in_english(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="uk")
+    await users.set_preferred_language(7, "uk")
+    reply = FakeReply(ReplyDraft(text="A café cup.", language="en"))
+    turns, reply, _intent, _vibe = await build_turns(sessions, reply=reply)
+    result = await turns.handle(
+        turn(
+            chat_type="private",
+            chat_id=7,
+            text="what is in this photo?",
+            media_kind="photo",
+            media_marker="[photo]",
+            media_bytes=b"jpeg-bytes",
+            media_bytes_list=(b"jpeg-bytes",),
+            media_mime="image/jpeg",
+            language_code="uk",
+        )
+    )
+    assert result.kind == "reply"
+    assert result.language == "en"
+    assert reply.last_deps is not None
+    assert reply.last_deps.language == "en"
 
 
 @pytest.mark.asyncio
