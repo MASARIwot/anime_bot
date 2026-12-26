@@ -125,6 +125,8 @@ def test_ingest_markers_are_not_conversation_language() -> None:
         "what is in this photo?"
     )
     assert conversation_text("[Forwarded from Cafe] Room]") == ""
+    assert conversation_text("hello there, how are you [photo]") == "hello there, how are you [photo]"
+    assert conversation_text("привіт, як справи [sticker] сьогодні") == "привіт, як справи [sticker] сьогодні"
     assert detect_language("[photo]") is None
     assert detect_language("[video]") is None
     assert detect_language("[animation]") is None
@@ -169,6 +171,8 @@ def test_captionless_media_honors_saved_language_and_defaults_ukrainian() -> Non
     assert choose_language("[photo] ок", preferred="uk", language_code="en") == "uk"
     # Clear English conversation still wins over a saved Ukrainian choice.
     assert choose_language("hello there, how are you today", preferred="uk") == "en"
+    assert choose_language("hello there, how are you [photo]", preferred="uk") == "en"
+    assert choose_language("привіт, як справи [sticker] сьогодні", preferred="en") == "uk"
 
 
 def test_ingest_adds_media_and_forward_markers() -> None:

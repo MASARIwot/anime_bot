@@ -20,11 +20,12 @@ def conversation_text(text: str) -> str:
     sample = " ".join((text or "").split())
     if not sample:
         return ""
-    marker = _INGEST_MEDIA_MARKER.search(sample)
-    if marker:
-        # Ingest puts the media marker immediately before the caption, after any forward label.
+    sample = _strip_leading_forward_label(sample)
+    marker = _INGEST_MEDIA_MARKER.match(sample)
+    if marker and (marker.end() == len(sample) or sample[marker.end() :].startswith(" ")):
+        # Ingest prepends the media marker; a caption may still mention the same token later.
         return sample[marker.end() :].strip()
-    return _strip_leading_forward_label(sample)
+    return sample
 
 
 def _strip_leading_forward_label(sample: str) -> str:
@@ -39,10 +40,13 @@ def _strip_leading_forward_label(sample: str) -> str:
 
 
 def _had_ingest_marker(text: str) -> bool:
-    sample = text or ""
-    if _INGEST_MEDIA_MARKER.search(sample):
-        return True
-    return bool(_INGEST_FORWARD_PREFIX.search(" ".join(sample.split())))
+    sample = " ".join((text or "").split())
+    if _INGEST_FORWARD_PREFIX.search(sample):
+        sample = _strip_leading_forward_label(sample)
+        if not sample:
+            return True
+    marker = _INGEST_MEDIA_MARKER.match(sample)
+    return bool(marker and (marker.end() == len(sample) or sample[marker.end() :].startswith(" ")))
 
 
 def detect_language(text: str) -> str | None:
