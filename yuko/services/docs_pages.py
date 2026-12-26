@@ -126,6 +126,40 @@ def split_telegraph_nodes(
     return pages or [nodes]
 
 
+def next_continuation_path(
+    nodes: list[TelegraphNode] | None,
+    *,
+    language: str,
+) -> str | None:
+    """Return the Telegraph path linked as the next page, if the footer has one."""
+    if not nodes:
+        return None
+    label = page_copy(language)["next"]
+    href = _labeled_href(nodes, label)
+    if not href:
+        return None
+    return telegraph_path_from_url(href)
+
+
+def telegraph_path_from_url(url: str) -> str | None:
+    """Extract a telegra.ph path from a public page URL or a bare path."""
+    text = (url or "").strip()
+    if not text:
+        return None
+    for prefix in (
+        "https://telegra.ph/",
+        "http://telegra.ph/",
+        "https://www.telegra.ph/",
+        "http://www.telegra.ph/",
+    ):
+        if text.startswith(prefix):
+            path = text[len(prefix) :].split("?", 1)[0].split("#", 1)[0].strip("/")
+            return path or None
+    if "://" in text or text.startswith("/"):
+        return None
+    return text.split("?", 1)[0].split("#", 1)[0].strip("/") or None
+
+
 def linked_page_nodes(
     chunks: list[list[TelegraphNode]],
     urls: list[str],
@@ -155,6 +189,32 @@ def linked_page_nodes(
 
 def _link(href: str, label: str) -> TelegraphNode:
     return {"tag": "a", "attrs": {"href": href}, "children": [label]}
+
+
+def _labeled_href(nodes: list[Any], label: str) -> str | None:
+    """Find the last matching footer link so body text cannot steal the chain."""
+    found: str | None = None
+    for node in nodes:
+        href = _labeled_href_in_node(node, label)
+        if href:
+            found = href
+    return found
+
+
+def _labeled_href_in_node(node: Any, label: str) -> str | None:
+    if not isinstance(node, dict):
+        return None
+    found: str | None = None
+    if str(node.get("tag") or "") == "a":
+        href = str((node.get("attrs") or {}).get("href") or "").strip()
+        if href and _plain_text(node.get("children")) == label:
+            found = href
+    children = node.get("children")
+    if isinstance(children, list):
+        nested = _labeled_href(children, label)
+        if nested:
+            found = nested
+    return found
 
 
 def _nodes_within_budget(nodes: list[TelegraphNode], budget: int) -> list[TelegraphNode]:

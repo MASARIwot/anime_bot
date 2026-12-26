@@ -42,6 +42,7 @@ class TelegraphPage:
     path: str
     url: str
     title: str
+    content: list[TelegraphNode] | None = None
 
 
 class TelegraphClientProtocol(Protocol):
@@ -74,9 +75,16 @@ class TelegraphClientProtocol(Protocol):
         author_url: str = "",
     ) -> TelegraphPage: ...
 
+    async def get_page(
+        self,
+        *,
+        path: str,
+        return_content: bool = True,
+    ) -> TelegraphPage: ...
+
 
 class TelegraphClient:
-    """Thin aiohttp wrapper around createAccount / createPage / editPage."""
+    """Thin aiohttp wrapper around createAccount / createPage / editPage / getPage."""
 
     def __init__(
         self,
@@ -155,6 +163,19 @@ class TelegraphClient:
         result = await self._post(f"editPage/{path}", payload)
         return _page_from_result(result)
 
+    async def get_page(
+        self,
+        *,
+        path: str,
+        return_content: bool = True,
+    ) -> TelegraphPage:
+        payload = {
+            "path": path,
+            "return_content": return_content,
+        }
+        result = await self._post(f"getPage/{path}", payload)
+        return _page_from_result(result, require_content=return_content)
+
     async def _post(self, method: str, payload: dict[str, Any]) -> dict[str, Any]:
         url = f"{self._api_base}/{method}"
         headers = {
@@ -212,10 +233,28 @@ def encode_telegraph_request(payload: dict[str, Any]) -> bytes:
     return json.dumps(body, ensure_ascii=False).encode("utf-8")
 
 
-def _page_from_result(result: dict[str, Any]) -> TelegraphPage:
+def _page_from_result(
+    result: dict[str, Any], *, require_content: bool = False
+) -> TelegraphPage:
     path = str(result.get("path") or "").strip()
     url = str(result.get("url") or "").strip()
     title = str(result.get("title") or "").strip()
     if not path or not url:
         raise TelegraphError("Telegraph page result missing path/url")
-    return TelegraphPage(path=path, url=url, title=title or path)
+    content = _content_from_result(result.get("content"))
+    if require_content and content is None:
+        raise TelegraphError("Telegraph page result missing content")
+    return TelegraphPage(path=path, url=url, title=title or path, content=content)
+
+
+def _content_from_result(raw: Any) -> list[TelegraphNode] | None:
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise TelegraphError("Telegraph page content is not valid JSON") from exc
+    if not isinstance(raw, list):
+        raise TelegraphError("Telegraph page content is not a node list")
+    return raw
