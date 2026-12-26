@@ -122,7 +122,6 @@ from yuko.services.web_ask import (
     WEB_SEARCH_UNAVAILABLE,
     contentful_search_query,
     extract_anime_title_find_query,
-    keeps_classified_anime_find,
     keeps_dedicated_find_intent,
     looks_like_anime_title_find,
     looks_like_current_info_ask,
@@ -1406,14 +1405,6 @@ class TurnService:
                 state.query = classified_title
             else:
                 state.query = extracted_title or classified_title or None
-            return
-        # A classified title card stays a lookup when the line is still a
-        # find+anime title, even if a title word looks like a request cue.
-        if (
-            keeps_classified_anime_find(state.text, state.intent)
-            and not looks_like_steam_ask(state.text)
-            and self._anime is not None
-        ):
             return
         if not (
             search_ask

@@ -66,6 +66,14 @@ def test_search_ask_helpers_ukrainian_follow_up() -> None:
     assert not looks_like_anime_title_find("знайди аніме жанру фентезі")
     assert not looks_like_anime_title_find("знайди аніме що зараз виходить")
     assert not looks_like_anime_title_find("find anime currently airing")
+    assert not looks_like_anime_title_find("find Frieren anime online")
+    assert not looks_like_anime_title_find("where to find Frieren anime")
+    assert not looks_like_anime_title_find("знайди де знайти аніме Фрірен")
+    assert not looks_like_anime_title_find("знайди дивитись аніме Фрірен")
+    assert not looks_like_anime_title_find("знайди дивіться аніме Фрірен")
+    assert not looks_like_anime_title_find("знайди аніме на вихідні")
+    assert not looks_like_anime_title_find("знайди аніме на сьогодні")
+    assert not looks_like_anime_title_find("find anime for the weekend")
     assert contentful_search_query("Погугли") == ""
     assert contentful_search_query("Юко, погугли пружини під пірамідами") == "пружини під пірамідами"
     assert looks_like_current_info_ask("останні відкриття про піраміди")
@@ -407,6 +415,26 @@ async def test_bare_title_find_without_anime_word_stays_on_web_search(sessions) 
 
 
 @pytest.mark.asyncio
+async def test_titleless_anime_find_stays_on_web_search(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    anime = FakeAnime()
+    web = FakeWeb()
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent="anime_search", query="аніме"),
+        reply=FakeReply(ReplyDraft(text="Шукаю джерела.", language="uk")),
+        anime=anime,
+        web=web,
+    )
+    result = await turns.handle(turn(chat_type="private", chat_id=7, text="Юко, знайди аніме"))
+    assert result.kind == "reply"
+    assert web.context_calls
+    assert anime.search_calls == []
+    assert "Live web results" in reply.last_user_text
+
+
+@pytest.mark.asyncio
 async def test_steam_find_ask_still_uses_steam_lookup(sessions) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")
@@ -438,6 +466,10 @@ async def test_steam_find_ask_still_uses_steam_lookup(sessions) -> None:
         "Юко, знайди новини про аніме Фрірен",
         "Юко, знайди де подивитися аніме Фрірен онлайн",
         "Юко, знайди аніме схожі на Фрірен",
+        "find Frieren anime online",
+        "where to find Frieren anime",
+        "знайди дивитись аніме Фрірен",
+        "знайди аніме на вихідні",
     ],
 )
 async def test_broader_anime_find_asks_stay_on_web_search(sessions, text: str) -> None:

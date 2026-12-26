@@ -52,12 +52,13 @@ _BROADER_FIND_RE = re.compile(
     r"(?:"
     r"\bновин\w*|\bnews\b|"
     r"\bінформац\w*|\binformation\b|\binfo\b|"
-    r"\bде\s+(?:по)?дивит\w*|\bwhere\s+(?:can\s+\w+\s+|to\s+)?watch\b|"
-    r"\bподивит\w*|\bдивитися\b|\bwatch\b|"
+    r"\bде\b|\bwhere\b|"
+    r"\bподивит\w*|\bдив[иі]т\w*|\bwatch\b|"
     r"\bонлайн\b|\bстрім\w*|\bstream\w*|"
     r"\bсхож\w*|\bsimilar\b|\blike\b|"
     r"\bрекоменд\w*|\brecommend\w*|\bпорадь\b|"
-    r"\bна\s+вечір\b|\btonight\b|"
+    r"\bна\s+(?:вечір|вихідн\w*|сьогодні|завтра|тижн\w*)|"
+    r"\btonight\b|\bfor\s+(?:tonight|today|the\s+weekend)\b|"
     r"\bопитуван\w*|\bpoll\b|\bголосуван\w*|"
     r"\bстеж\w*|\bслідк\w*|\bfollow\b|"
     r"\bжанр\w*|\bgenre\b|"
@@ -67,6 +68,12 @@ _BROADER_FIND_RE = re.compile(
     re.IGNORECASE,
 )
 _TITLE_ARTICLE_RE = re.compile(r"\b(?:the|a|an)\b", re.IGNORECASE)
+# English “online” after the anime word is a where-to-watch cue.
+# “Sword Art Online anime” keeps Online inside the title.
+_ONLINE_AFTER_ANIME_RE = re.compile(
+    r"\b(?:аніме|anime)\b.*\bonline\b",
+    re.IGNORECASE,
+)
 _DEDICATED_FIND_INTENTS = frozenset(
     {"watch_create", "poll_create", "steam_news", "stock", "anime_airing"}
 )
@@ -129,17 +136,7 @@ def looks_like_anime_title_find(text: str) -> bool:
     leftover = extract_anime_title_find_query(raw)
     if len(leftover) < 2:
         return False
-    return _BROADER_FIND_RE.search(raw) is None
-
-
-def keeps_classified_anime_find(text: str, intent: str) -> bool:
-    """True when classification already chose a title card for a find+anime line."""
-    if intent != "anime_search":
-        return False
-    raw = conversation_text(text or "")
-    if looks_like_explicit_web_search(raw):
-        return False
-    if not _FIND_VERB_RE.search(raw) or not _ANIME_WORD_RE.search(raw):
+    if _ONLINE_AFTER_ANIME_RE.search(raw):
         return False
     return _BROADER_FIND_RE.search(raw) is None
 
