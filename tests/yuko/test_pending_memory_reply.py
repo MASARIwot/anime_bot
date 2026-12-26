@@ -189,6 +189,37 @@ def test_possessive_short_name_is_rewritten() -> None:
     assert "Yui" not in fitted
 
 
+def test_stored_ukrainian_inflection_matches_a_nominative_reply() -> None:
+    fitted = POLICY.fit(
+        "Милий паперовий дракончик, хай зветься Бузко.",
+        pending=(("іграшка", "паперового дракончика звати Бузком"),),
+        chat_type="supergroup",
+        hold=uk.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert fitted == uk.MEMORY_PENDING_GROUP_REPLY
+    assert "Бузко" not in fitted
+    assert "дракончик" not in fitted
+
+
+def test_transliterated_pending_name_is_rewritten() -> None:
+    fitted = POLICY.fit(
+        "Maybe named Buzko.",
+        pending=_pending_ua(),
+        chat_type="supergroup",
+        hold=uk.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert fitted == uk.MEMORY_PENDING_GROUP_REPLY
+    assert "Buzko" not in fitted
+    reverse = POLICY.fit(
+        "Хай зветься Бузко.",
+        pending=(("name", "Buzko"),),
+        chat_type="group",
+        hold=en.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert reverse == en.MEMORY_PENDING_GROUP_REPLY
+    assert "Бузко" not in reverse
+
+
 def test_function_words_from_a_pending_fact_do_not_rewrite() -> None:
     reply = "Гаразд, хай поки полежить. Поговоримо про аніме."
     assert (

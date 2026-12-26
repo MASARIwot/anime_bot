@@ -174,6 +174,45 @@ _SAVED_CLAIM = re.compile(
 
 _TOKEN = re.compile(rf"[\w{_APOSTROPHES}]+", re.UNICODE)
 _LATIN = re.compile(r"^[a-z]+$")
+_CYRILLIC = re.compile(r"^[а-яіїєґ']+$")
+_UA_TO_LATIN = str.maketrans(
+    {
+        "а": "a",
+        "б": "b",
+        "в": "v",
+        "г": "h",
+        "ґ": "g",
+        "д": "d",
+        "е": "e",
+        "є": "ie",
+        "ж": "zh",
+        "з": "z",
+        "и": "y",
+        "і": "i",
+        "ї": "i",
+        "й": "i",
+        "к": "k",
+        "л": "l",
+        "м": "m",
+        "н": "n",
+        "о": "o",
+        "п": "p",
+        "р": "r",
+        "с": "s",
+        "т": "t",
+        "у": "u",
+        "ф": "f",
+        "х": "kh",
+        "ц": "ts",
+        "ч": "ch",
+        "ш": "sh",
+        "щ": "shch",
+        "ь": "",
+        "ю": "iu",
+        "я": "ia",
+        "'": "",
+    }
+)
 
 
 def _fold(text: str) -> str:
@@ -214,25 +253,42 @@ def _suffixes(token: str) -> frozenset[str]:
     return _CYRILLIC_SUFFIXES
 
 
-def _has_known_suffix(base: str, reply_token: str) -> bool:
-    if not reply_token.startswith(base):
-        return False
-    extra = reply_token[len(base) :]
-    return extra in _suffixes(base)
+def _stems(token: str) -> frozenset[str]:
+    found = {token}
+    for suffix in sorted(_suffixes(token), key=len, reverse=True):
+        if token.endswith(suffix) and len(token) - len(suffix) >= _MIN_TOKEN:
+            found.add(token[: -len(suffix)])
+    if token[-1] in _VOWEL_ENDINGS and len(token) > _MIN_TOKEN:
+        found.add(token[:-1])
+    return frozenset(found)
+
+
+def _latinize(token: str) -> str | None:
+    if _LATIN.fullmatch(token):
+        return token
+    if not _CYRILLIC.fullmatch(token):
+        return None
+    latin = token.translate(_UA_TO_LATIN)
+    return latin if _LATIN.fullmatch(latin) else None
+
+
+def _forms(token: str) -> frozenset[str]:
+    found: set[str] = set()
+    for stem in _stems(token):
+        found.add(stem)
+        latin = _latinize(stem)
+        if latin and len(latin) >= _MIN_TOKEN:
+            found.add(latin)
+            if latin[-1] in "aeiouy" and len(latin) > _MIN_TOKEN:
+                found.add(latin[:-1])
+    return frozenset(found)
 
 
 def _token_matches(fact_token: str, reply_token: str) -> bool:
     reply_token = _bare(reply_token)
     if reply_token == fact_token:
         return True
-    if _has_known_suffix(fact_token, reply_token):
-        return True
-    if fact_token[-1] not in _VOWEL_ENDINGS:
-        return False
-    stem = fact_token[:-1]
-    if len(stem) < 3:
-        return False
-    return _has_known_suffix(stem, reply_token)
+    return bool(_forms(fact_token) & _forms(reply_token))
 
 
 def _contains_phrase(haystack: str, needle: str) -> bool:
