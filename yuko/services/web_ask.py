@@ -77,8 +77,13 @@ _TRAILING_TIME_ASK_RE = re.compile(
     r"\s+for\s+(?:the\s+)?(?:weekend|today|tonight)|"
     r"\s+на\s+цих\s+вихідн\w*|"
     r"\s+на\s+(?:сьогодні|вихідн\w*|вечір|завтра)|"
-    r"\s+(?:today|tonight|weekend|сьогодні|завтра)"
+    r"\s+(?:today|tonight|weekend|сьогодні|завтра|вихідн\w*|"
+    r"now|evening|ввечері|зараз)"
     r")+$",
+    re.IGNORECASE,
+)
+_LEADING_TIME_ASK_RE = re.compile(
+    r"^(?:today|tonight|weekend|сьогодні|завтра|вихідн\w*)\s+",
     re.IGNORECASE,
 )
 _TIME_ONLY_LEFTOVER_RE = re.compile(
@@ -87,12 +92,28 @@ _TIME_ONLY_LEFTOVER_RE = re.compile(
     r"for\s+(?:the\s+)?(?:weekend|today|tonight))$",
     re.IGNORECASE,
 )
+_RECOMMENDATION_FILLER = frozenset(
+    {
+        "today",
+        "tonight",
+        "weekend",
+        "this",
+        "now",
+        "evening",
+        "сьогодні",
+        "завтра",
+        "ввечері",
+        "вечір",
+        "зараз",
+        "for",
+        "на",
+        "цих",
+    }
+)
 # Titles whose last word is Online. A trailing watch “online” is extra.
 _ONLINE_TITLE_NAMES = frozenset(
     {
         "sword art online",
-        "sword art online ii",
-        "sword art online 2",
         "gun gale online",
         "sword art online alternative gun gale online",
     }
@@ -141,30 +162,37 @@ def extract_anime_title_find_query(text: str) -> str:
     cleaned = _FIND_PUNCT_RE.sub(" ", cleaned)
     cleaned = " ".join(cleaned.split()).strip()
     cleaned = _TRAILING_TIME_ASK_RE.sub("", cleaned).strip()
+    # «Today's Menu» starts with Today; a leading today on another title is extra.
+    if not re.match(r"^today\s+s\b", cleaned, re.IGNORECASE):
+        stripped = _LEADING_TIME_ASK_RE.sub("", cleaned).strip()
+        if len(stripped) >= 2:
+            cleaned = stripped
     return cleaned[:_MAX_QUERY_CHARS]
 
 
-def _english_online_is_watch_request(raw: str, leftover: str) -> bool:
+def _leftover_is_recommendation_only(leftover: str) -> bool:
+    """True when leftover is only time or recommendation filler, not a title."""
+    words = leftover.casefold().split()
+    return bool(words) and all(
+        word in _RECOMMENDATION_FILLER or word.startswith("вихідн") for word in words
+    )
+
+
+def _english_online_is_watch_request(_raw: str, leftover: str) -> bool:
     """True when English online is a where-to-watch cue, not part of the title.
 
-    Sword Art Online stays a title, including «знайди аніме Sword Art Online».
+    Sword Art Online stays a title, including sequels such as Alicization.
     A trailing online after another title, a bare «find anime online», and
     «Sword Art Online online» are watch asks.
     """
     parts = leftover.split()
     if not parts:
         return False
-    lowered = leftover.casefold()
-    if lowered in _ONLINE_TITLE_NAMES:
+    if leftover.casefold() in _ONLINE_TITLE_NAMES:
         return False
-    if any(part.casefold() == "online" for part in parts):
+    if parts[0].casefold() == "online" or parts[-1].casefold() == "online":
         return True
-    anime = list(_ANIME_WORD_RE.finditer(raw))
-    online = list(re.finditer(r"\bonline\b", raw, re.IGNORECASE))
-    if not anime or not online:
-        return False
-    # «find Sword Art Online anime»: Online sits in the title before the anime word.
-    return online[-1].start() > anime[-1].start()
+    return False
 
 
 def looks_like_anime_title_find(text: str) -> bool:
@@ -185,6 +213,8 @@ def looks_like_anime_title_find(text: str) -> bool:
     if len(leftover) < 2:
         return False
     if _TIME_ONLY_LEFTOVER_RE.fullmatch(leftover):
+        return False
+    if _leftover_is_recommendation_only(leftover):
         return False
     if _english_online_is_watch_request(raw, leftover):
         return False

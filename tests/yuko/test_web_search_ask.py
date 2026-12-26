@@ -51,8 +51,13 @@ def test_search_ask_helpers_ukrainian_follow_up() -> None:
     assert looks_like_anime_title_find("find Frieren anime today")
     assert looks_like_anime_title_find("знайди аніме Фрірен сьогодні")
     assert looks_like_anime_title_find("find anime Today's Menu")
+    assert looks_like_anime_title_find("find anime Sword Art Online Alicization")
+    assert looks_like_anime_title_find("find today Frieren anime")
+    assert looks_like_anime_title_find("знайди сьогодні аніме Фрірен")
     assert extract_anime_title_find_query("Юко знайди Фрірен Аніме") == "Фрірен"
     assert extract_anime_title_find_query("find Frieren anime today") == "Frieren"
+    assert extract_anime_title_find_query("find today Frieren anime") == "Frieren"
+    assert extract_anime_title_find_query("знайди аніме Фрірен вихідні") == "Фрірен"
     assert extract_anime_title_find_query("find the Frieren anime") == "Frieren"
     assert (
         extract_anime_title_find_query("[Forwarded from Olya] Юко знайди Фрірен Аніме")
@@ -90,6 +95,10 @@ def test_search_ask_helpers_ukrainian_follow_up() -> None:
     assert not looks_like_anime_title_find("find Sword Art Online anime online")
     assert not looks_like_anime_title_find("find anime today")
     assert not looks_like_anime_title_find("знайди аніме сьогодні")
+    assert not looks_like_anime_title_find("find anime today now")
+    assert not looks_like_anime_title_find("find anime weekend evening")
+    assert not looks_like_anime_title_find("знайди аніме сьогодні ввечері")
+    assert not looks_like_anime_title_find("find anime now")
     assert contentful_search_query("Погугли") == ""
     assert contentful_search_query("Юко, погугли пружини під пірамідами") == "пружини під пірамідами"
     assert looks_like_current_info_ask("останні відкриття про піраміди")
@@ -523,6 +532,8 @@ async def test_broader_anime_find_asks_stay_on_web_search(sessions, text: str) -
         ("find anime Sword Art Online", "Sword Art Online"),
         ("find Frieren anime today", "Frieren"),
         ("find anime Today's Menu", "Today s Menu"),
+        ("find anime Sword Art Online Alicization", "Sword Art Online Alicization"),
+        ("find today Frieren anime", "Frieren"),
     ],
 )
 async def test_title_words_that_look_like_requests_still_use_lookup(
