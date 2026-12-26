@@ -2,7 +2,7 @@
 
 Living list of what Yuko can do today. Prefer this file over `/help` when they disagree. Module boundaries live in `docs/architecture.md`. The Ukrainian page is `docs/capabilities.uk.md`; update both files in the same change that adds, removes, or changes user-visible behavior.
 
-Open this page in any Telegram chat with `/capabilities`. Yuko publishes it through the same Telegraph path as `/docs` and replies with the first page URL. Telegraph counts each page as UTF-8 content JSON, including Cyrillic, up to 64 KiB. If the page is longer than that, the rest continues on linked pages. The page is Ukrainian unless the person chose English: `/capabilities en` or a saved `/language en` opens this English page, and `/capabilities uk` opens the Ukrainian one. Telegram's app language alone does not switch it. `/docs` publishes the architecture page the same way.
+Open this page in any Telegram chat with `/capabilities`. Yuko publishes it through the same Telegraph path as `/docs` and replies with the first page URL. If the page is longer than Telegraph's 64 KiB cap, the rest continues on linked pages. The page is Ukrainian unless the person chose English: `/capabilities en` or a saved `/language en` opens this English page, and `/capabilities uk` opens the Ukrainian one. Telegram's app language alone does not switch it. `/docs` publishes the architecture page the same way.
 
 ## Who she is
 

@@ -32,7 +32,7 @@ HELP_PRIVATE = (
     "/report — report a message by replying to it.\n"
     "/moderate — send a message to Support (reply to it).\n"
     "/docs — bot architecture on Telegraph. A long document continues on linked pages.\n"
-    "/capabilities — what I can do, on Telegraph. Ukrainian by default, including Cyrillic. A long document continues on linked pages.\n"
+    "/capabilities — what I can do, on Telegraph. A long document continues on linked pages.\n"
     "/taro — a three-card tarot spread."
 )
 HELP_GROUP = (
