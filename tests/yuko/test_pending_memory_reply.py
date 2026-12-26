@@ -301,6 +301,81 @@ def test_english_stem_and_transliteration_collisions_stay() -> None:
     )
 
 
+def test_short_english_plural_is_rewritten() -> None:
+    fitted = POLICY.fit(
+        "Two cats.",
+        pending=(("pet", "cat"),),
+        chat_type="supergroup",
+        hold=en.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert fitted == en.MEMORY_PENDING_GROUP_REPLY
+    assert "cat" not in fitted.casefold()
+
+
+def test_inflected_cross_script_name_is_rewritten() -> None:
+    fitted = POLICY.fit(
+        "Хай зветься Бузком.",
+        pending=(("name", "Buzko"),),
+        chat_type="supergroup",
+        hold=en.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert fitted == en.MEMORY_PENDING_GROUP_REPLY
+    assert "Бузк" not in fitted
+
+
+def test_ukrainian_case_and_short_names_are_rewritten() -> None:
+    cases = (
+        (("name", "Софія"), "Передай Софії."),
+        (("name", "Ольга"), "Передай Ользі."),
+        (("place", "Київ"), "Зустрінемось у Києві."),
+        (("name", "Ян"), "Хай зветься Яном."),
+        (("name", "Іра"), "Ira is here."),
+        (("name", "Оля"), "Olya is here."),
+        (("name", "Юля"), "Yulia is here."),
+    )
+    for pending, reply in cases:
+        fitted = POLICY.fit(
+            reply,
+            pending=(pending,),
+            chat_type="supergroup",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        assert fitted == uk.MEMORY_PENDING_GROUP_REPLY
+
+
+def test_future_ukrainian_saved_claim_is_rewritten() -> None:
+    fitted = POLICY.fit(
+        "Запамʼятаю.",
+        pending=_pending_ua(),
+        chat_type="supergroup",
+        hold=uk.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert fitted == uk.MEMORY_PENDING_GROUP_REPLY
+
+
+def test_diminutive_stems_do_not_rewrite_unrelated_replies() -> None:
+    sun = "Яке сонечко."
+    assert (
+        POLICY.fit(
+            sun,
+            pending=(("note", "сон"),),
+            chat_type="supergroup",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == sun
+    )
+    guy = "Той хлопець пішов."
+    assert (
+        POLICY.fit(
+            guy,
+            pending=(("note", "хлоп"),),
+            chat_type="group",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == guy
+    )
+
+
 def test_function_words_from_a_pending_fact_do_not_rewrite() -> None:
     reply = "Гаразд, хай поки полежить. Поговоримо про аніме."
     assert (

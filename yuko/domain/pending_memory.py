@@ -10,30 +10,19 @@ import re
 
 _APOSTROPHES = "'’ʼ"
 _GROUP_CHATS = frozenset({"group", "supergroup"})
-_MIN_TOKEN = 3
-_VOWEL_ENDINGS = frozenset("аяоеь")
-_LATIN_SUFFIXES = frozenset({"s", "es", "'s", "ed", "ing", "ly", "er", "est"})
+_MIN_TOKEN = 2
+_VOWEL_ENDINGS = frozenset("аяоеьї")
+_LATIN_PLURALS = frozenset({"s", "es", "'s"})
+_LATIN_DERIVED = frozenset({"ed", "ing", "ly", "er", "est"})
 _LATIN_MIN_STEM = 4
+_LATIN_PLURAL_MIN = 3
 _CROSS_MIN = 5
-_DIMINUTIVES = (
-    "еньк",
-    "оньк",
-    "ечк",
-    "очк",
-    "ичк",
-    "чик",
-    "щик",
-    "инк",
-    "усь",
-    "юсь",
-    "ець",
-    "ик",
-    "ок",
-    "ек",
-    "єк",
-    "ця",
-    "це",
+_PLURAL_BLOCK = frozenset({"news", "series", "species"})
+_CROSS_BLOCK = frozenset(
+    {"kit", "son", "sad", "port", "bank", "plan", "park", "tom", "pan", "rot", "list"}
 )
+_DIMINUTIVES = ("чик", "щик", "ик", "ок", "ек", "єк")
+_PALATAL = str.maketrans({"з": "г", "ц": "к", "с": "х"})
 _CYRILLIC_SUFFIXES = frozenset(
     {
         "а",
@@ -41,6 +30,7 @@ _CYRILLIC_SUFFIXES = frozenset(
         "у",
         "ю",
         "і",
+        "ї",
         "и",
         "е",
         "о",
@@ -163,6 +153,48 @@ _STOPWORDS = frozenset(
         "якийсь",
         "якась",
         "якесь",
+        "an",
+        "as",
+        "at",
+        "be",
+        "by",
+        "do",
+        "he",
+        "if",
+        "in",
+        "is",
+        "it",
+        "me",
+        "my",
+        "no",
+        "of",
+        "on",
+        "or",
+        "so",
+        "to",
+        "up",
+        "us",
+        "we",
+        "аж",
+        "би",
+        "бо",
+        "ви",
+        "від",
+        "до",
+        "же",
+        "за",
+        "ми",
+        "на",
+        "не",
+        "ні",
+        "ну",
+        "під",
+        "по",
+        "ти",
+        "то",
+        "це",
+        "цю",
+        "чи",
     }
 )
 
@@ -171,6 +203,10 @@ _SAVED_CLAIM = re.compile(
     rf"(?:"
     rf"(?<!{_WORD})запам'?ятала(?!{_WORD})|"
     rf"(?<!{_WORD})запам'?ятав(?!{_WORD})|"
+    rf"(?<!{_WORD})запам'?ятаю(?!{_WORD})|"
+    rf"(?<!{_WORD})запам'?ятає(?!{_WORD})|"
+    rf"(?<!{_WORD})запам'?ятаємо(?!{_WORD})|"
+    rf"(?<!{_WORD})запам'?ятають(?!{_WORD})|"
     rf"(?<!{_WORD})зберегла(?!{_WORD})|"
     rf"(?<!{_WORD})зберіг(?!{_WORD})|"
     rf"(?<!{_WORD})збережено(?!{_WORD})|"
@@ -196,44 +232,42 @@ _SAVED_CLAIM = re.compile(
 _TOKEN = re.compile(rf"[\w{_APOSTROPHES}]+", re.UNICODE)
 _LATIN = re.compile(r"^[a-z]+$")
 _CYRILLIC = re.compile(r"^[а-яіїєґ']+$")
-_UA_TO_LATIN = str.maketrans(
-    {
-        "а": "a",
-        "б": "b",
-        "в": "v",
-        "г": "h",
-        "ґ": "g",
-        "д": "d",
-        "е": "e",
-        "є": "ie",
-        "ж": "zh",
-        "з": "z",
-        "и": "y",
-        "і": "i",
-        "ї": "i",
-        "й": "i",
-        "к": "k",
-        "л": "l",
-        "м": "m",
-        "н": "n",
-        "о": "o",
-        "п": "p",
-        "р": "r",
-        "с": "s",
-        "т": "t",
-        "у": "u",
-        "ф": "f",
-        "х": "kh",
-        "ц": "ts",
-        "ч": "ch",
-        "ш": "sh",
-        "щ": "shch",
-        "ь": "",
-        "ю": "iu",
-        "я": "ia",
-        "'": "",
-    }
-)
+_UA_LATIN = {
+    "а": ("a",),
+    "б": ("b",),
+    "в": ("v",),
+    "г": ("h", "g"),
+    "ґ": ("g",),
+    "д": ("d",),
+    "е": ("e",),
+    "є": ("ie", "ye"),
+    "ж": ("zh",),
+    "з": ("z",),
+    "и": ("y", "i"),
+    "і": ("i",),
+    "ї": ("i", "yi"),
+    "й": ("i", "y"),
+    "к": ("k",),
+    "л": ("l",),
+    "м": ("m",),
+    "н": ("n",),
+    "о": ("o",),
+    "п": ("p",),
+    "р": ("r",),
+    "с": ("s",),
+    "т": ("t",),
+    "у": ("u",),
+    "ф": ("f",),
+    "х": ("kh", "h"),
+    "ц": ("ts",),
+    "ч": ("ch",),
+    "ш": ("sh",),
+    "щ": ("shch",),
+    "ь": ("",),
+    "ю": ("iu", "yu"),
+    "я": ("ia", "ya"),
+    "'": ("",),
+}
 
 
 def _fold(text: str) -> str:
@@ -268,13 +302,20 @@ def _phrase_pattern(phrase: str) -> re.Pattern[str] | None:
     return re.compile(rf"(?<!{_WORD}){body}(?:'s)?(?!{_WORD})")
 
 
-def _latinize(token: str) -> str | None:
+def _latinizations(token: str) -> frozenset[str]:
     if _LATIN.fullmatch(token):
-        return token
+        return frozenset({token})
     if not _CYRILLIC.fullmatch(token):
-        return None
-    latin = token.translate(_UA_TO_LATIN)
-    return latin if _LATIN.fullmatch(latin) else None
+        return frozenset()
+    forms = {""}
+    for char in token:
+        options = _UA_LATIN.get(char)
+        if not options:
+            return frozenset()
+        forms = {prefix + option for prefix in forms for option in options}
+        if len(forms) > 32:
+            break
+    return frozenset(form for form in forms if form and _LATIN.fullmatch(form))
 
 
 def _add_stem(found: set[str], token: str, suffix: str, minimum: int) -> None:
@@ -284,26 +325,28 @@ def _add_stem(found: set[str], token: str, suffix: str, minimum: int) -> None:
 
 def _cyrillic_stems(token: str) -> frozenset[str]:
     found = {token}
-    changed = True
-    while changed:
-        changed = False
-        for item in tuple(found):
-            before = len(found)
-            for suffix in _DIMINUTIVES:
-                _add_stem(found, item, suffix, _MIN_TOKEN)
-            for suffix in _CYRILLIC_SUFFIXES:
-                minimum = 2 if len(suffix) == 1 else _MIN_TOKEN
-                _add_stem(found, item, suffix, minimum)
-            if item[-1] in _VOWEL_ENDINGS | {"й"} and len(item) >= _MIN_TOKEN:
-                found.add(item[:-1])
-            if len(found) > before:
-                changed = True
+    for suffix in _CYRILLIC_SUFFIXES:
+        minimum = 2 if len(suffix) == 1 else _MIN_TOKEN
+        _add_stem(found, token, suffix, minimum)
+    if token[-1] in _VOWEL_ENDINGS | {"й"} and len(token) >= _MIN_TOKEN:
+        found.add(token[:-1])
+    if token.endswith(("і", "ї")) and len(token) >= 3:
+        stem = token[:-1]
+        found.add(stem)
+        if stem[-1] in "зцс":
+            found.add(stem[:-1] + stem[-1].translate(_PALATAL))
+    for stem in tuple(found):
+        if "є" in stem:
+            found.add(stem.replace("є", "ї"))
     return frozenset(stem for stem in found if len(stem) >= 2)
 
 
 def _latin_stems(token: str) -> frozenset[str]:
     found = {token}
-    for suffix in sorted(_LATIN_SUFFIXES, key=len, reverse=True):
+    if token not in _PLURAL_BLOCK and not token.endswith("ss"):
+        for suffix in _LATIN_PLURALS:
+            _add_stem(found, token, suffix, _LATIN_PLURAL_MIN)
+    for suffix in _LATIN_DERIVED:
         _add_stem(found, token, suffix, _LATIN_MIN_STEM)
     if token.endswith("d") and len(token) - 1 >= _LATIN_MIN_STEM and token[-2] == "e":
         found.add(token[:-1])
@@ -320,24 +363,45 @@ def _script(token: str) -> str:
     return "other"
 
 
-def _cross_forms(token: str) -> frozenset[str]:
+def _diminutive_match(fact_token: str, reply_token: str) -> bool:
+    for stem in _cyrillic_stems(fact_token):
+        if len(stem) < 3 or not reply_token.startswith(stem):
+            continue
+        extra = reply_token[len(stem) :]
+        for ending in _DIMINUTIVES:
+            if extra == ending:
+                return True
+            if extra.startswith(ending) and extra[len(ending) :] in _CYRILLIC_SUFFIXES:
+                return True
+    return False
+
+
+def _cross_forms(token: str, *, long_only: bool) -> frozenset[str]:
     found: set[str] = set()
     stems = _cyrillic_stems(token) if _script(token) == "cyrillic" else _latin_stems(token)
     for stem in stems:
-        latin = _latinize(stem)
-        if not latin:
-            continue
-        if len(latin) >= _CROSS_MIN:
+        for latin in _latinizations(stem):
+            if long_only and len(latin) < 4:
+                continue
+            if not long_only and len(latin) < 2:
+                continue
             found.add(latin)
-        if (
-            _script(token) == "cyrillic"
-            and latin[-1] in "aeiouy"
-            and len(latin) > _CROSS_MIN
-        ):
-            found.add(latin[:-1])
-        if _script(token) == "latin" and latin[-1] in "aeiouy" and len(latin) >= _CROSS_MIN:
-            found.add(latin[:-1])
+            if latin[-1] in "aeiouy" and len(latin) >= 3:
+                found.add(latin[:-1])
     return frozenset(found)
+
+
+def _cross_match(fact_token: str, reply_token: str) -> bool:
+    latin = fact_token if _script(fact_token) == "latin" else reply_token
+    if latin in _CROSS_BLOCK:
+        return False
+    long_only = len(latin) >= _CROSS_MIN
+    if not long_only and len(latin) < 3:
+        return False
+    return bool(
+        _cross_forms(fact_token, long_only=long_only)
+        & _cross_forms(reply_token, long_only=long_only)
+    )
 
 
 def _token_matches(fact_token: str, reply_token: str) -> bool:
@@ -348,11 +412,14 @@ def _token_matches(fact_token: str, reply_token: str) -> bool:
     fact_script = _script(fact_token)
     reply_script = _script(reply_token)
     if fact_script == "cyrillic" and reply_script == "cyrillic":
-        return bool(_cyrillic_stems(fact_token) & _cyrillic_stems(reply_token))
+        return bool(_cyrillic_stems(fact_token) & _cyrillic_stems(reply_token)) or (
+            _diminutive_match(fact_token, reply_token)
+            or _diminutive_match(reply_token, fact_token)
+        )
     if fact_script == "latin" and reply_script == "latin":
         return bool(_latin_stems(fact_token) & _latin_stems(reply_token))
     if {fact_script, reply_script} == {"latin", "cyrillic"}:
-        return bool(_cross_forms(fact_token) & _cross_forms(reply_token))
+        return _cross_match(fact_token, reply_token)
     return False
 
 
