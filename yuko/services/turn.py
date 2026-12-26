@@ -121,7 +121,6 @@ from yuko.services.web_ask import (
     WEB_SEARCH_EMPTY_QUERY,
     WEB_SEARCH_UNAVAILABLE,
     contentful_search_query,
-    extract_anime_title_find_query,
     keeps_dedicated_find_intent,
     looks_like_anime_title_find,
     looks_like_current_info_ask,
@@ -1389,27 +1388,25 @@ class TurnService:
             state.text
         ):
             return
-        # «знайди Фрірен Аніме» is a catalog title, not a web dump.
+        # A title find stays on the catalog only when the classifier already
+        # named a title. Leftover request words are not a catalog query.
         # «погугли» and a general «знайди інформацію про каву» stay on search.
         # Steam still wins later when the same line names Steam or a game.
+        classified_title = (state.query or "").strip()
         if (
             title_find
             and not looks_like_steam_ask(state.text)
             and self._anime is not None
+            and state.intent == "anime_search"
+            and classified_title
         ):
-            classified_as_anime = state.intent == "anime_search"
-            classified_title = (state.query or "").strip()
-            extracted_title = extract_anime_title_find_query(state.text)
-            state.intent = "anime_search"
-            if classified_as_anime and classified_title:
-                state.query = classified_title
-            else:
-                state.query = extracted_title or classified_title or None
+            state.query = classified_title
             return
         if not (
             search_ask
             or classified_web
             or weak_fallback
+            or title_find
             or (state.intent == "none" and current_info)
         ):
             return
@@ -1501,6 +1498,14 @@ class TurnService:
         body = (block or "").strip() or "[Web search found no clear results]"
         state.tool_context = f"{body}\n{WEB_GROUNDING_NOTE}"
 
+    async def _fallback_anime_miss_to_web(self, state: _TurnState) -> None:
+        """A catalog miss still searches the web instead of skipping both."""
+        state.intent = "web_search"
+        resolved = await self._resolve_web_query(state)
+        if resolved:
+            state.query = resolved
+        await self._prefetch_web(state)
+
     async def run_tools(self, state: _TurnState) -> None:
         state.steps.append("run_tools")
         today = datetime.now().strftime("%B %Y")
@@ -1549,6 +1554,12 @@ class TurnService:
                         f"{poster_note}"
                     )
                     state.anime_context = state.tool_context
+                else:
+                    await timed(
+                        self._metrics,
+                        MetricName.TOOL_WEB,
+                        self._fallback_anime_miss_to_web(state),
+                    )
             elif (
                 state.intent == "steam_news"
                 and self._steam_news_tool is not None

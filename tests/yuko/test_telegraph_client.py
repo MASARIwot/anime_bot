@@ -11,7 +11,12 @@ import pytest
 
 from yuko.integrations.telegraph import TelegraphClient, encode_telegraph_request
 from yuko.services.docs_markdown import markdown_title_and_nodes
-from yuko.services.docs_pages import TELEGRAPH_CONTENT_LIMIT, telegraph_payload_size
+from yuko.services.docs_pages import (
+    TELEGRAPH_CONTENT_LIMIT,
+    linked_page_nodes,
+    split_telegraph_nodes,
+    telegraph_payload_size,
+)
 from yuko.services.docs_publish import REPO_ROOT
 
 
@@ -38,23 +43,41 @@ def test_encode_telegraph_request_keeps_cyrillic_unescaped() -> None:
 def test_ukrainian_capabilities_utf8_fits_but_escaped_json_does_not() -> None:
     markdown = (REPO_ROOT / "docs" / "capabilities.uk.md").read_text(encoding="utf-8")
     _title, nodes = markdown_title_and_nodes(markdown)
-    utf8 = telegraph_payload_size(nodes)
     escaped = len(json.dumps(nodes, ensure_ascii=True).encode("utf-8"))
-    assert utf8 < TELEGRAPH_CONTENT_LIMIT
     assert escaped >= TELEGRAPH_CONTENT_LIMIT
+    pages = _published_pages(nodes, language="uk")
+    assert pages
+    published_text = "".join(
+        body["content"]
+        for body in (_encoded_page(page, title="Що вміє Юко") for page in pages)
+    )
+    assert "Юко вміє сьогодні" in published_text
+    for page in pages:
+        utf8 = telegraph_payload_size(page)
+        assert utf8 < TELEGRAPH_CONTENT_LIMIT
+        body = _encoded_page(page, title="Що вміє Юко")
+        assert isinstance(body["content"], str)
+        assert len(body["content"].encode("utf-8")) == utf8
+
+
+def _published_pages(nodes: list, *, language: str) -> list[list]:
+    chunks = split_telegraph_nodes(nodes, language=language)
+    if len(chunks) == 1:
+        return chunks
+    urls = [f"https://telegra.ph/Doc-{index + 1}" for index in range(len(chunks))]
+    return linked_page_nodes(chunks, urls, language=language)
+
+
+def _encoded_page(page: list, *, title: str) -> dict:
     encoded = encode_telegraph_request(
         {
             "access_token": "tok",
-            "title": "Що вміє Юко",
-            "content": nodes,
+            "title": title,
+            "content": page,
             "return_content": False,
         }
     )
-    body = json.loads(encoded.decode("utf-8"))
-    assert isinstance(body["content"], str)
-    assert "Юко вміє сьогодні" in body["content"]
-    assert len(body["content"].encode("utf-8")) == utf8
-    assert len(encoded) < TELEGRAPH_CONTENT_LIMIT + 512
+    return json.loads(encoded.decode("utf-8"))
 
 
 @pytest.mark.asyncio
