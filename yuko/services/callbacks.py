@@ -63,6 +63,7 @@ class CallbackService:
         tarot_spread: object | None = None,
         tarot_analysis: TarotAnalysisService | None = None,
         turns: object | None = None,
+        work: object | None = None,
     ) -> None:
         self._pending = pending
         self._memory = memory
@@ -78,6 +79,7 @@ class CallbackService:
         self._tarot_spread = tarot_spread
         self._tarot_analysis = tarot_analysis
         self._turns = turns
+        self._work = work
 
     def note_callback_arrival(
         self,
@@ -221,6 +223,8 @@ class CallbackService:
                         "task_pause",
                         "task_resume",
                         "task_cancel",
+                        "todo_take",
+                        "todo_done",
                         REPLY_RETRY_KIND,
                     },
                 )
@@ -398,6 +402,22 @@ class CallbackService:
                 language=spread_language,
                 message_id=message_id,
                 prompt_message_id=action.prompt_message_id,
+            )
+        if action.kind in {"todo_take", "todo_done"} and self._work is not None:
+            if thread_id and action.thread_id != thread_id:
+                return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
+            todo_language = str(action.payload.get("language") or language)
+            if todo_language not in {"uk", "en"}:
+                todo_language = language
+            return await self._work.handle_callback(
+                kind=action.kind,
+                verb=verb,
+                payload=action.payload,
+                actor_id=actor_id,
+                language=todo_language,
+                chat_id=where_chat,
+                thread_id=where_thread,
+                action_id=action.id,
             )
         return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
 

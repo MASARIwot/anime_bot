@@ -113,9 +113,9 @@ She also keeps chat-scoped summaries of important talks, including an open group
 
 ## Work list
 
-`/todo` is the shared work list. It is separate from watch tasks (`/tasks`). In a group the list is visible to everyone in that chat and shows who is doing what. Anyone in the chat can read it. Only the creator and the assignee can change an item. A private title is not posted on the shared list.
+`/todo` is the shared work list. It is separate from watch tasks (`/tasks`). In a group the list is visible to everyone in that chat and shows who is doing what. Anyone in the chat can read it. Anyone in the chat can take an item. Other changes stay with the creator and the assignee. A private title is not posted on the shared list.
 
-`/todo add Замовити молоко` adds an item. The creator is the assignee until someone reassigns it. `/todo` lists open, doing, and blocked items with status and assignee. `/todo 3 doing`, `/todo 3 progress …`, `/todo 3 block …`, `/todo 3 assign @olha` (or a reply to that person), `/todo 3 depends 2`, `/todo 3 due tomorrow`, `/todo 3 due 27.12`, `/todo 3 due 27.12 18:00`, `/todo 3 due none`, `/todo 3 done`, and `/todo 3 cancel` update one item. `/todo done` shows recently closed items.
+`/todo add Замовити молоко` adds an item. The creator is the assignee until someone reassigns it. `/todo` lists open, doing, and blocked items with status and assignee, plus **Take · n** and **Done · n** on the first 50 open items. Take assigns the tapper. Done uses the same close path as `/todo 3 done`, including the warning when other items still wait. A second tap, or a tap on an item that is already closed, is refused. `/todo 3 doing`, `/todo 3 progress …`, `/todo 3 block …`, `/todo 3 assign @olha` (or a reply to that person), `/todo 3 depends 2`, `/todo 3 due tomorrow`, `/todo 3 due 27.12`, `/todo 3 due 27.12 18:00`, `/todo 3 due none`, `/todo 3 done`, and `/todo 3 cancel` update one item. `/todo done` shows recently closed items.
 
 A due date is optional. Times are Europe/Kyiv. A date without a clock time is due that Kyiv day; a date with a time is due at that Kyiv moment. A `DD.MM` date with no year uses the next such day, so `05.01` in late December means 5 January of the next year. The list line and `/todo 3` show the date. An open, doing, or blocked item past due is marked overdue. Only the creator and the assignee can set or clear the date. Closing or cancelling keeps the stored date. An unclear date gets a short hint.
 
@@ -145,7 +145,7 @@ Ask her to watch, follow, or periodically check a subject. She clarifies an uncl
 | `/memory` | Facts in this chat |
 | `/settings` | Reading, language, delete data; taps keep the screen language |
 | `/tasks` | Watch tasks |
-| `/todo` | Shared work list: add, assign, status, blocker, dependency, due date, one due reminder, close |
+| `/todo` | Shared work list: add, assign, status, blocker, dependency, due date, one due reminder, Take and Done buttons, close |
 | `/report` | Report a message (reply) |
 | `/moderate` | Send a member's message to Support (reply) |
 | `/docs` | Architecture on Telegraph (any chat); linked pages when the document is long |

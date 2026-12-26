@@ -5,10 +5,10 @@ from __future__ import annotations
 import html
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from yuko.domain.turn import Mention
-from yuko.domain.view import Screen
+from yuko.domain.view import Button, CallbackOutcome, Screen
 from yuko.domain.work import (
     CLOSED_STATUSES,
     GROUP_TYPES,
@@ -30,10 +30,16 @@ from yuko.domain.work import (
 )
 from yuko.i18n import catalog
 from yuko.repositories.chats import ChatRepository
+from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.repositories.users import UserRepository
 from yuko.repositories.work_items import WorkItemRepository
+from yuko.services.memory import callback_data
 
 CLOSED_LIST_LIMIT = 10
+OPEN_BUTTON_LIMIT = 50
+ACTION_TTL = timedelta(days=1)
+TODO_TAKE_KIND = "todo_take"
+TODO_DONE_KIND = "todo_done"
 
 
 def escape(value: str) -> str:
@@ -50,6 +56,7 @@ class WorkContext:
     reply_to_user_id: int | None = None
     mentions: tuple[Mention, ...] = ()
     bot_id: int = 0
+    public_view: bool = False
 
 
 class WorkService:
@@ -59,11 +66,13 @@ class WorkService:
         users: UserRepository,
         chats: ChatRepository,
         clock: Callable[[], datetime] | None = None,
+        pending: PendingActionRepository | None = None,
     ) -> None:
         self._items = items
         self._users = users
         self._chats = chats
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._pending = pending
 
     async def handle_command(self, raw_args: str | None, context: WorkContext) -> Screen:
         return await self.apply(parse_todo_command(raw_args), context)
@@ -131,9 +140,14 @@ class WorkService:
         if not chosen:
             return Screen(text=f"<b>{title}</b>\n\n{empty}")
         lines = [f"<b>{title}</b>", ""]
+        rows: list[tuple[Button, ...]] = []
         for item in chosen:
             lines.append(await self._line(item, context))
-        return Screen(text="\n".join(lines))
+            if not closed and len(rows) < OPEN_BUTTON_LIMIT:
+                row = await self._list_buttons(item, context)
+                if row:
+                    rows.append(row)
+        return Screen(text="\n".join(lines), rows=tuple(rows))
 
     async def _create(self, ask: WorkAsk, context: WorkContext) -> Screen:
         strings = catalog(context.language)
@@ -262,7 +276,154 @@ class WorkService:
         now = datetime.now(timezone.utc)
         updated = await self._items.save(replace(item, status=status, closed_at=now))
         detail = await self._detail(updated, context)
-        waiting = [
+        waiting = await self._waiting_on(item, context)
+        key = strings.TODO_CLOSED if status == "done" else strings.TODO_CANCELLED
+        text = key.format(detail=detail)
+        if waiting:
+            names = ", ".join(f"#{row.id}" for row in waiting)
+            text = f"{text}\n{strings.TODO_STILL_WAITING.format(items=names)}"
+        return Screen(text=text)
+
+    async def handle_callback(
+        self,
+        *,
+        kind: str,
+        verb: str,
+        payload: dict,
+        actor_id: int,
+        language: str,
+        chat_id: int,
+        thread_id: int,
+        action_id: str,
+    ) -> CallbackOutcome:
+        strings = catalog(language)
+        if self._pending is None:
+            return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
+        expected = {"take": TODO_TAKE_KIND, "done": TODO_DONE_KIND}.get(verb)
+        if expected is None or kind != expected:
+            return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
+        try:
+            item_id = int(payload.get("item_id") or 0)
+        except (TypeError, ValueError):
+            item_id = 0
+        context = WorkContext(
+            user_id=actor_id,
+            chat_id=chat_id,
+            thread_id=thread_id,
+            chat_type="private" if chat_id > 0 else "supergroup",
+            language=language,
+            public_view=chat_id < 0,
+        )
+        item = await self._visible_item(item_id, context) if item_id else None
+        if item is None:
+            return CallbackOutcome(toast=strings.TODO_MISSING, alert=True)
+        if item.status not in OPEN_STATUSES:
+            await self._pending.consume(action_id)
+            listed = await self.list_screen(context, closed=False)
+            return CallbackOutcome(
+                edit=listed,
+                changed=True,
+                toast=strings.TODO_ALREADY_CLOSED,
+                alert=True,
+            )
+        if verb == "done" and not can_edit(item, actor_id):
+            return CallbackOutcome(toast=strings.TODO_FORBIDDEN, alert=True)
+        if verb == "take" and not await self._tapper_can_take(actor_id, context):
+            return CallbackOutcome(toast=strings.TODO_ASSIGNEE_UNKNOWN, alert=True)
+        consumed = await self._pending.consume(action_id)
+        if consumed is None:
+            return CallbackOutcome(toast=strings.CALLBACK_EXPIRED, alert=True)
+        fresh = await self._visible_item(item_id, context)
+        if fresh is None:
+            return CallbackOutcome(toast=strings.TODO_MISSING, alert=True)
+        if fresh.status not in OPEN_STATUSES:
+            listed = await self.list_screen(context, closed=False)
+            return CallbackOutcome(
+                edit=listed,
+                changed=True,
+                toast=strings.TODO_ALREADY_CLOSED,
+                alert=True,
+            )
+        if verb == "done" and not can_edit(fresh, actor_id):
+            return CallbackOutcome(toast=strings.TODO_FORBIDDEN, alert=True)
+        if verb == "take":
+            return await self._take_from_button(fresh, context)
+        return await self._done_from_button(fresh, context)
+
+    async def _take_from_button(self, item: WorkItem, context: WorkContext) -> CallbackOutcome:
+        strings = catalog(context.language)
+        if item.assignee_user_id == context.user_id and item.status == "doing":
+            listed = await self.list_screen(context, closed=False)
+            return CallbackOutcome(edit=listed, changed=True, toast=strings.TODO_ALREADY_YOURS)
+        updated = await self._items.take_if_open(item.id, context.user_id)
+        if updated is None:
+            listed = await self.list_screen(context, closed=False)
+            return CallbackOutcome(
+                edit=listed,
+                changed=True,
+                toast=strings.TODO_ALREADY_CLOSED,
+                alert=True,
+            )
+        listed = await self.list_screen(context, closed=False)
+        name = await self._person_label(updated.assignee_user_id, context)
+        notice = strings.TODO_TAKEN.format(id=updated.id, name=escape(name))
+        return CallbackOutcome(
+            edit=Screen(text=f"{notice}\n\n{listed.text}", rows=listed.rows, html=listed.html),
+            changed=True,
+            toast=strings.TODO_TAKEN_TOAST,
+        )
+
+    async def _done_from_button(self, item: WorkItem, context: WorkContext) -> CallbackOutcome:
+        strings = catalog(context.language)
+        waiting = await self._waiting_on(item, context)
+        updated = await self._items.close_if_open(item.id, datetime.now(timezone.utc))
+        if updated is None:
+            listed = await self.list_screen(context, closed=False)
+            return CallbackOutcome(
+                edit=listed,
+                changed=True,
+                toast=strings.TODO_ALREADY_CLOSED,
+                alert=True,
+            )
+        listed = await self.list_screen(context, closed=False)
+        text = f"{strings.TODO_DONE_NOTICE.format(id=item.id)}\n\n{listed.text}"
+        if waiting:
+            names = ", ".join(f"#{row.id}" for row in waiting)
+            text = f"{text}\n{strings.TODO_STILL_WAITING.format(items=names)}"
+        return CallbackOutcome(
+            edit=Screen(text=text, rows=listed.rows, html=listed.html),
+            changed=True,
+            toast=strings.TODO_DONE_TOAST,
+        )
+
+    async def _list_buttons(
+        self, item: WorkItem, context: WorkContext
+    ) -> tuple[Button, ...] | None:
+        if self._pending is None:
+            return None
+        strings = catalog(context.language)
+        expires = self._clock() + ACTION_TTL
+        take = await self._pending.add(
+            kind=TODO_TAKE_KIND,
+            chat_id=context.chat_id,
+            thread_id=context.thread_id,
+            expires_at=expires,
+            payload={"item_id": item.id, "language": context.language},
+        )
+        done = await self._pending.add(
+            kind=TODO_DONE_KIND,
+            chat_id=context.chat_id,
+            thread_id=context.thread_id,
+            expires_at=expires,
+            payload={"item_id": item.id, "language": context.language},
+        )
+        return (
+            Button(strings.TODO_TAKE_N.format(n=item.id), callback_data(take.id, "take")),
+            Button(strings.TODO_DONE_N.format(n=item.id), callback_data(done.id, "done")),
+        )
+
+    async def _waiting_on(self, item: WorkItem, context: WorkContext) -> list[WorkItem]:
+        return [
             row
             for row in await self._items.dependents_of(item.id)
             if row.chat_id == context.chat_id
@@ -270,12 +431,6 @@ class WorkService:
             and row.status in OPEN_STATUSES
             and can_view(row, context.user_id)
         ]
-        key = strings.TODO_CLOSED if status == "done" else strings.TODO_CANCELLED
-        text = key.format(detail=detail)
-        if waiting:
-            names = ", ".join(f"#{row.id}" for row in waiting)
-            text = f"{text}\n{strings.TODO_STILL_WAITING.format(items=names)}"
-        return Screen(text=text)
 
     async def _visible_item(self, item_id: int, context: WorkContext) -> WorkItem | None:
         item = await self._items.get(item_id)
@@ -365,7 +520,7 @@ class WorkService:
         strings = catalog(context.language)
         if user_id is None:
             return strings.TODO_UNASSIGNED
-        if user_id == context.user_id:
+        if user_id == context.user_id and not context.public_view:
             return strings.TODO_YOU
         user = await self._users.get(user_id)
         if user and user.first_name:
@@ -428,3 +583,10 @@ class WorkService:
         if context.chat_type == "private":
             return user_id == context.chat_id or user_id == context.user_id
         return await self._chats.get_member(context.chat_id, user_id) is not None
+
+    async def _tapper_can_take(self, user_id: int, context: WorkContext) -> bool:
+        """A tap in this chat is enough. Membership is otherwise stored only after a message."""
+        if context.chat_type == "private":
+            return await self._assignee_in_chat(user_id, context)
+        await self._chats.touch_member(context.chat_id, user_id)
+        return True
