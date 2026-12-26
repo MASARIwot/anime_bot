@@ -726,3 +726,32 @@ async def test_turn_analiz_yuko_does_not_prefetch_yukong(sessions, intent: str, 
     assert "Yukong" not in reply.last_user_text
     assert "Юйкун" not in reply.last_user_text
     assert "Honkai: Star Rail" not in reply.last_user_text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("intent", ["entity_lookup", "game_search", "none"])
+async def test_turn_who_is_yukong_still_looks_up_yukong(sessions, intent: str) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    _ScriptedSession.responses = {
+        "/avatar/1207": (200, _detail(_yukong_detail())),
+        **_base_responses(_YUKONG_ROW, _KAFKA_ROW),
+    }
+    _ScriptedSession.heads = {}
+    catalog = StarRailCatalogClient(base_url="https://yatta.test/api/v2/en")
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        intent=FakeIntent(intent=intent, query="Yukong" if intent != "none" else None),
+        reply=FakeReply(ReplyDraft(text="Юйкун — героїня Гармонії.", language="uk")),
+        catalogs=CatalogRegistry((catalog,)),
+        anime=FakeAnime(miss=True),
+        web=FakeWeb(miss=True),
+    )
+    with patch("yuko.integrations.starrail.aiohttp.ClientSession", _ScriptedSession):
+        result = await turns.handle(
+            turn(chat_type="private", chat_id=7, text="Юко, хто така Юйкун")
+        )
+    assert result.kind == "reply"
+    assert "Yukong" in reply.last_user_text
+    assert "Honkai: Star Rail" in reply.last_user_text
+    assert "Harmony" in reply.last_user_text

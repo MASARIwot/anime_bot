@@ -45,6 +45,7 @@ class FakeReply:
         self.last_system = ""
         self.last_images: tuple = ()
         self.last_image_mime = None
+        self.last_deps: AgentDeps | None = None
 
     async def generate(self, **kwargs) -> ReplyDraft:
         self.calls += 1
@@ -52,6 +53,8 @@ class FakeReply:
         self.last_system = str(kwargs.get("system") or "")
         self.last_images = tuple(kwargs.get("images") or ())
         self.last_image_mime = kwargs.get("image_mime")
+        deps = kwargs.get("deps")
+        self.last_deps = deps if isinstance(deps, AgentDeps) else None
         if self.error:
             raise self.error
         return self.draft

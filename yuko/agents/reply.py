@@ -15,7 +15,8 @@ _STEAM_NEWS_GUIDE = (
     "If the user asks for Steam news, what is new in games, or news about a named Steam game, "
     "call the steam_news tool. Pass the game name when they named one; omit it for the general board. "
     "Use only the headlines the tool returns. If the feed is empty, missing, or English-only, say so. "
-    "Do not invent posts."
+    "Do not invent posts. A line about Yuko herself, including «Аналіз юко», stays ordinary "
+    "conversation and leaves the unnamed Steam board unfetched."
 )
 _STOCK_GUIDE = (
     "If the user asks for an anime or game stock price, a ticker, the MVS-Index, or the daily stock digest, "
