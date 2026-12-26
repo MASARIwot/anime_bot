@@ -42,6 +42,7 @@ class _Commands:
 class _Memory:
     def __init__(self) -> None:
         self.opened = 0
+        self.relocated: list[tuple[str, int]] = []
 
     async def memory_screen(self, **_kwargs) -> Screen:
         self.opened += 1
@@ -59,8 +60,8 @@ class _Memory:
     async def pending_confirmation_screens(self, *_args, **_kwargs):
         return []
 
-    async def relocate_screen(self, *_args, **_kwargs) -> None:
-        return None
+    async def relocate_screen(self, screen, chat_id) -> None:
+        self.relocated.append((screen.text, chat_id))
 
 
 class _Bot:
@@ -104,6 +105,26 @@ async def test_private_memory_shows_queued_ukrainian_confirmation() -> None:
     await cmd_memory(message, _Commands(), bot, None, memory, None)  # type: ignore[arg-type]
     assert message.answers[0] == "Зберегти це?\nhealth_note: алергія"
     assert message.answers[1] == "Пам'ять у цьому чаті: матча"
+    assert memory.relocated == [("Зберегти це?\nhealth_note: алергія", 7)]
+
+
+@pytest.mark.asyncio
+async def test_failed_private_memory_send_does_not_relocate_pending_prompt() -> None:
+    bot = BotIdentity(id=99, username="mvsyukobot")
+    memory = _Memory()
+
+    async def pending(*_args, **_kwargs):
+        return [Screen(text="Зберегти це?\nhealth_note: алергія")]
+
+    memory.pending_confirmation_screens = pending  # type: ignore[method-assign]
+    message = _ReplyMessage(text="/memory")
+
+    async def fail_answer(text: str, **_kwargs):
+        return None
+
+    message.answer = fail_answer  # type: ignore[method-assign]
+    await cmd_memory(message, _Commands(), bot, None, memory, None)  # type: ignore[arg-type]
+    assert memory.relocated == []
 
 
 @pytest.mark.asyncio

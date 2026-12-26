@@ -82,7 +82,7 @@ async def _send_personal(
     fallback: Screen | None = None,
     try_dm: bool = False,
     memory: MemoryService | None = None,
-) -> None:
+) -> Message | None:
     group = str(message.chat.type) in {"group", "supergroup"}
     delivered_chat = message.chat.id
     sent: Message | None = None
@@ -122,6 +122,7 @@ async def _send_personal(
             user_id=user_id,
             kind=kind,
         )
+    return sent
 
 
 async def _open_memory(
@@ -161,8 +162,7 @@ async def _open_memory(
         return
     if include_pending:
         for pending in await memory.pending_confirmation_screens(message.from_user.id, language):
-            await memory.relocate_screen(pending, message.chat.id)
-            await _send_personal(
+            sent = await _send_personal(
                 message,
                 bot,
                 pending,
@@ -171,6 +171,8 @@ async def _open_memory(
                 user_id=message.from_user.id,
                 kind="confirmation",
             )
+            if sent is not None:
+                await memory.relocate_screen(pending, message.chat.id)
     # Deep link from a group uses grouped=True so café facts are not "missing" in the DM.
     screen = await memory.memory_screen(
         user_id=message.from_user.id,
