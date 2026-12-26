@@ -54,8 +54,11 @@ _DIGEST_ASK = re.compile(
     r"\b(?:digest|дайджест|дайджесту|дайджестом|дайджесті)\b"
 )
 _PRODUCT_DIGEST = re.compile(
-    r"\b(?:щоденний дайджест|daily digest|дайджест дня|покажи дайджест)\b"
+    r"\b(?:щоденн\w*\s+дайджест\w*|daily digest|"
+    r"дайджест\w*\s+дня|покаж\w*\s+дайджест\w*|"
+    r"що в дайджест\w*\s+дня)\b"
 )
+_NEWS_DIGEST = re.compile(r"\b(?:новин\w*|news|steam|стім|стим|аніме|anime)\b")
 _STOCK_SHARE_ASK = re.compile(
     r"\b(?:stocks?|акці(?:я|ї|ю|єю|ях|ям|ями|й)|tickers?|тікер(?:а|у|ом|і|и|ів)?)\b"
 )
@@ -72,11 +75,11 @@ _LATIN_NAME = re.compile(r"[A-Za-z]{2,}")
 _STEAM_ASK = re.compile(r"\b(?:steam|стім|стим)\b")
 _IN_STOCK = re.compile(r"\b(?:in|out of)\s+stocks?\b")
 _DOLLAR_TICKER = re.compile(
-    r"\$([A-Za-z]{1,5}(?:\.[A-Za-z])?|\d{4}\.[Tt])\b"
+    r"\$([A-Za-z]{1,5}(?:\.[A-Za-z])?|\d{4}\.[Tt])(?![A-Za-z0-9]|\.[A-Za-z])"
 )
 _JP_TICKER = re.compile(r"\b\d{4}\.[Tt]\b")
 _TICKER_TOKEN = re.compile(
-    r"(?<![A-Za-z0-9])\$?\(?([A-Za-z]{2,5}(?:\.[A-Za-z])?|\d{4}\.[Tt])\)?(?![A-Za-z0-9])"
+    r"(?<![A-Za-z0-9])\$?\(?([A-Z]{2,5}(?:\.[A-Z])?|\d{4}\.[Tt])\)?(?![A-Za-z0-9]|\.[A-Za-z])"
 )
 _ASK_NOISE = re.compile(
     r"\b(?:юко|yuko|youko|яка|який|які|якою|скільки|what(?:'s| is)?|the|of|for|"
@@ -125,7 +128,7 @@ def looks_like_stock(text: str) -> bool:
         return True
     if _STOCK_SHARE_ASK.search(lower) and not _availability_only(lower):
         return True
-    if _DOLLAR_TICKER.search(raw) or _known_ticker_ask(raw):
+    if _dollar_ticker_ask(raw) or _known_ticker_ask(raw):
         return True
     if _DIGEST_ASK.search(lower) and _digest_is_stock_ask(lower):
         return True
@@ -152,17 +155,29 @@ def _availability_only(lower: str) -> bool:
 
 
 def _digest_is_stock_ask(lower: str) -> bool:
-    if _PRODUCT_DIGEST.search(lower):
+    stockish = bool(
+        _STOCK_SHARE_ASK.search(lower) or _MVS_ASK.search(lower) or _INDEX_ASK.search(lower)
+    )
+    if stockish:
         return True
-    if _STOCK_SHARE_ASK.search(lower) or _MVS_ASK.search(lower) or _INDEX_ASK.search(lower):
-        return True
+    if _NEWS_DIGEST.search(lower):
+        return False
+    return bool(_PRODUCT_DIGEST.search(lower))
+
+
+def _dollar_ticker_ask(text: str) -> bool:
+    for match in _DOLLAR_TICKER.finditer(text or ""):
+        if match.group(1).upper() in KNOWN_STOCK_TICKERS:
+            return True
     return False
 
 
 def _known_ticker_ask(text: str) -> bool:
     for match in _TICKER_TOKEN.finditer(text or ""):
-        token = match.group(1).upper()
-        if token in KNOWN_STOCK_TICKERS:
+        token = match.group(1)
+        if token.upper() in KNOWN_STOCK_TICKERS and (
+            token[-1].isdigit() or token.isupper() or token.upper().endswith(".T")
+        ):
             return True
     jp = _JP_TICKER.search(text or "")
     return bool(jp and jp.group(0).upper() in KNOWN_STOCK_TICKERS)
