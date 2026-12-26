@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+import asyncio
 import re
 from pathlib import Path
 
@@ -11,6 +11,12 @@ import pytest
 from yuko.integrations.telegraph import TelegraphAccount, TelegraphError, TelegraphPage
 from yuko.services.docs_markdown import markdown_title_and_nodes
 from yuko.services.docs_mermaid import extract_mermaid_blocks, mermaid_digest
+from yuko.services.docs_pages import (
+    TELEGRAPH_CONTENT_LIMIT,
+    linked_page_nodes,
+    split_telegraph_nodes,
+    telegraph_payload_size,
+)
 from yuko.services.docs_publish import DOC_CATALOG, DocsPublishService, REPO_ROOT
 from yuko.services.language import detect_language
 from yuko.settings import ConfigLoader
@@ -60,9 +66,11 @@ def test_capabilities_pages_stay_in_step() -> None:
 def test_ukrainian_capabilities_page_reads_ukrainian() -> None:
     markdown = _capabilities("uk")
     title, nodes = markdown_title_and_nodes(markdown)
-    payload = json.dumps(nodes, ensure_ascii=False).encode("utf-8")
+    pages = _linked_pages(nodes, language="uk")
     assert title.startswith("Що вміє Юко")
-    assert len(payload) < 64 * 1024
+    assert pages
+    for page in pages:
+        assert telegraph_payload_size(page) < TELEGRAPH_CONTENT_LIMIT
     assert detect_language(markdown) == "uk"
     for english_heading in ("## Who she is", "## Commands", "## Lookups", "| What it does |"):
         assert english_heading not in markdown
@@ -90,6 +98,8 @@ class FakeTelegraph:
         self.created: list[dict] = []
         self.edited: list[dict] = []
         self.fail_edit = False
+        self.fail_edit_paths: set[str] = set()
+        self.fail_create = False
         self.token = "tok-test"
 
     async def create_account(self, *, short_name: str, author_name: str = "", author_url: str = ""):
@@ -110,6 +120,8 @@ class FakeTelegraph:
         author_name: str = "",
         author_url: str = "",
     ):
+        if self.fail_create:
+            raise TelegraphError("CREATE_FAILED")
         path = f"Doc-{len(self.created) + 1}"
         page = TelegraphPage(
             path=path,
@@ -137,7 +149,7 @@ class FakeTelegraph:
         author_name: str = "",
         author_url: str = "",
     ):
-        if self.fail_edit:
+        if self.fail_edit or path in self.fail_edit_paths:
             raise TelegraphError("PAGE_NOT_FOUND")
         self.edited.append(
             {
@@ -197,20 +209,33 @@ def test_mermaid_with_image_url_becomes_figure() -> None:
     assert image["attrs"]["src"] == url
 
 
+def _linked_pages(nodes: list, *, language: str) -> list[list]:
+    chunks = split_telegraph_nodes(nodes, language=language)
+    if len(chunks) == 1:
+        return chunks
+    urls = [f"https://telegra.ph/Doc-{index + 1}" for index in range(len(chunks))]
+    return linked_page_nodes(chunks, urls, language=language)
+
+
+def _assert_pages_under_cap(pages: list[list]) -> None:
+    assert pages
+    for page in pages:
+        assert telegraph_payload_size(page) < TELEGRAPH_CONTENT_LIMIT
+
+
 def test_capabilities_telegraph_payload_stays_under_64kb() -> None:
     markdown = (REPO_ROOT / "docs" / "capabilities.md").read_text(encoding="utf-8")
     title, nodes = markdown_title_and_nodes(markdown)
-    payload = json.dumps(nodes, ensure_ascii=False).encode("utf-8")
+    pages = _linked_pages(nodes, language="en")
     assert title.startswith("Yuko capabilities")
-    assert payload
-    assert len(payload) < 64 * 1024
+    _assert_pages_under_cap(pages)
     assert "/capabilities" in markdown
     assert "/taro" in markdown
     assert "tarot spread" in markdown
     assert "розклади карти таро" in markdown.lower()
 
 
-def test_architecture_telegraph_payload_stays_under_64kb() -> None:
+def test_architecture_telegraph_pages_stay_under_64kb() -> None:
     markdown = (REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
     blocks = extract_mermaid_blocks(markdown)
     urls = {
@@ -218,16 +243,46 @@ def test_architecture_telegraph_payload_stays_under_64kb() -> None:
         for block in blocks
     }
     _title, nodes = markdown_title_and_nodes(markdown, diagram_urls=urls)
-    payload = json.dumps(nodes, ensure_ascii=False).encode("utf-8")
-    assert len(payload) < 64 * 1024
-    figures = [node for node in nodes if isinstance(node, dict) and node.get("tag") == "figure"]
+    pages = _linked_pages(nodes, language="en")
+    _assert_pages_under_cap(pages)
+    figures = [
+        node
+        for page in pages
+        for node in page
+        if isinstance(node, dict) and node.get("tag") == "figure"
+    ]
     assert len(figures) == 3
     assert not any(
         isinstance(node, dict)
         and node.get("tag") == "pre"
         and "flowchart" in str(node.get("children"))
-        for node in nodes
+        for page in pages
+        for node in page
     )
+
+
+def test_architecture_source_can_grow_past_one_telegraph_page() -> None:
+    markdown = (REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
+    grown = markdown + "\n\n## Extra living note\n\n" + ("Accurate architecture sentence. " * 400)
+    _title, nodes = markdown_title_and_nodes(grown)
+    assert telegraph_payload_size(nodes) >= TELEGRAPH_CONTENT_LIMIT
+    pages = _linked_pages(nodes, language="en")
+    assert len(pages) >= 2
+    _assert_pages_under_cap(pages)
+    assert "Accurate architecture sentence." in str(pages[-1])
+    assert "Next page" in str(pages[0])
+    assert "Previous page" in str(pages[1])
+
+
+def test_ukrainian_capabilities_source_can_grow_past_one_telegraph_page() -> None:
+    markdown = (REPO_ROOT / "docs" / "capabilities.uk.md").read_text(encoding="utf-8")
+    grown = markdown + "\n\n## Додаткова нотатка\n\n" + ("Точне речення про можливості. " * 400)
+    _title, nodes = markdown_title_and_nodes(grown)
+    pages = _linked_pages(nodes, language="uk")
+    assert len(pages) >= 2
+    _assert_pages_under_cap(pages)
+    assert "Наступна сторінка" in str(pages[0])
+    assert "Попередня сторінка" in str(pages[1])
 
 
 @pytest.mark.asyncio
@@ -446,3 +501,182 @@ async def test_publish_english_capabilities_without_path_creates_its_own_page(
     assert again.mode == "edit"
     assert again.path == english.path
     assert [item["path"] for item in client.edited] == [english.path]
+
+
+def _oversized_markdown(title: str, heading: str, sentence: str) -> str:
+    sections = [
+        f"## {heading} {index}\n\n{sentence * 80}"
+        for index in range(24)
+    ]
+    return f"# {title}\n\n" + "\n\n".join(sections)
+
+
+@pytest.mark.asyncio
+async def test_publish_splits_oversized_architecture_across_linked_pages(
+    settings: ConfigLoader, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    client = FakeTelegraph()
+    docs = DocsPublishService(settings, client, repo_root=tmp_path, diagrams=_NoDiagrams())
+
+    result = await docs.publish("architecture")
+
+    assert result.url.startswith("https://telegra.ph/")
+    assert result.path in {item["path"] for item in client.created}
+    assert len(client.created) >= 2
+    first_linked = next(
+        item for item in reversed(client.edited) if item["path"] == result.path
+    )
+    assert telegraph_payload_size(first_linked["content"]) < TELEGRAPH_CONTENT_LIMIT
+    assert "Next page" in str(first_linked["content"])
+    continuation = next(item for item in client.created if item["path"] != result.path)
+    second_linked = next(
+        item for item in reversed(client.edited) if item["path"] == continuation["path"]
+    )
+    assert telegraph_payload_size(second_linked["content"]) < TELEGRAPH_CONTENT_LIMIT
+    assert "Previous page" in str(second_linked["content"])
+    published = "".join(str(item["content"]) for item in client.created)
+    assert "living map keeps this accurate sentence" in published
+
+    again = await docs.publish("architecture")
+    assert again.mode == "edit"
+    assert again.path == result.path
+    assert again.url == result.url
+
+
+@pytest.mark.asyncio
+async def test_publish_splits_oversized_ukrainian_capabilities(
+    settings: ConfigLoader, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "capabilities.uk.md").write_text(
+        _oversized_markdown(
+            "Що вміє Юко",
+            "Розділ",
+            "Точне речення про можливості Юко. ",
+        ),
+        encoding="utf-8",
+    )
+    client = FakeTelegraph()
+    docs = DocsPublishService(settings, client, repo_root=tmp_path, diagrams=_NoDiagrams())
+
+    result = await docs.publish("capabilities")
+
+    assert result.language == "uk"
+    assert result.url.startswith("https://telegra.ph/")
+    assert len(client.created) >= 2
+    first_linked = next(
+        item for item in reversed(client.edited) if item["path"] == result.path
+    )
+    assert "Наступна сторінка" in str(first_linked["content"])
+    assert telegraph_payload_size(first_linked["content"]) < TELEGRAPH_CONTENT_LIMIT
+
+
+@pytest.mark.asyncio
+async def test_failed_split_republish_keeps_the_stable_first_page(
+    monkeypatch: pytest.MonkeyPatch, settings: ConfigLoader, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("TELEGRAPH_ACCESS_TOKEN", "configured-token")
+    monkeypatch.setenv("TELEGRAPH_DOCS_PATH", "Stable-Arch-Path")
+    configured = ConfigLoader.from_environment(_env_file=None)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    client = FakeTelegraph()
+    docs = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams()
+    )
+
+    first = await docs.publish("architecture")
+    assert first.path == "Stable-Arch-Path"
+    continuation = next(item["path"] for item in client.created)
+    stable_before = next(
+        item for item in reversed(client.edited) if item["path"] == "Stable-Arch-Path"
+    )
+    assert "Next page" in str(stable_before["content"])
+
+    client.fail_edit_paths.add(continuation)
+    client.fail_create = True
+    with pytest.raises(TelegraphError):
+        await docs.publish("architecture")
+
+    stable_after = next(
+        item for item in reversed(client.edited) if item["path"] == "Stable-Arch-Path"
+    )
+    assert stable_after["content"] == stable_before["content"]
+    assert "Next page" in str(stable_after["content"])
+
+
+@pytest.mark.asyncio
+async def test_replaced_continuation_page_relinks_navigation(
+    settings: ConfigLoader, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    client = FakeTelegraph()
+    docs = DocsPublishService(settings, client, repo_root=tmp_path, diagrams=_NoDiagrams())
+
+    first = await docs.publish("architecture")
+    continuation = next(item["path"] for item in client.created if item["path"] != first.path)
+    client.fail_edit_paths.add(continuation)
+
+    again = await docs.publish("architecture")
+    replacement = next(
+        item["path"]
+        for item in client.created
+        if item["path"] not in {first.path, continuation}
+    )
+    first_linked = next(
+        item for item in reversed(client.edited) if item["path"] == again.path
+    )
+    assert f"https://telegra.ph/{replacement}" in str(first_linked["content"])
+    assert f"https://telegra.ph/{continuation}" not in str(first_linked["content"])
+
+
+@pytest.mark.asyncio
+async def test_overlapping_publishes_share_one_continuation_page(
+    settings: ConfigLoader, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    client = FakeTelegraph()
+    docs = DocsPublishService(settings, client, repo_root=tmp_path, diagrams=_NoDiagrams())
+
+    first, second = await asyncio.gather(
+        docs.publish("architecture"),
+        docs.publish("architecture"),
+    )
+
+    assert first.path == second.path
+    continuation_paths = {
+        item["path"] for item in client.created if item["path"] != first.path
+    }
+    assert len(continuation_paths) == 1

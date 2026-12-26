@@ -52,7 +52,6 @@ def markdown_title_and_nodes(
     nodes = _parse_blocks(lines[body_start:], diagram_urls=diagram_urls or {})
     if not nodes:
         nodes = [{"tag": "p", "children": ["(empty document)"]}]
-    # Telegraph content limit ~64KB; keep a safety trim on node count via JSON size later.
     return title[:256], nodes
 
 

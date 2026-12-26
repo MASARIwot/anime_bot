@@ -31,8 +31,8 @@ HELP_PRIVATE = (
     "/idea text — send feedback.\n"
     "/report — report a message by replying to it.\n"
     "/moderate — send a message to Support (reply to it).\n"
-    "/docs — bot architecture on Telegraph.\n"
-    "/capabilities — what I can do, on Telegraph.\n"
+    "/docs — bot architecture on Telegraph. A long document continues on linked pages.\n"
+    "/capabilities — what I can do, on Telegraph. A long document continues on linked pages.\n"
     "/taro — a three-card tarot spread."
 )
 HELP_GROUP = (

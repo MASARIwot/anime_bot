@@ -4,13 +4,15 @@ Always reads the current file from disk on each call so a deploy that updates
 ``docs/architecture.md`` or the capabilities pages is reflected immediately.
 Capabilities ship in Ukrainian (``docs/capabilities.uk.md``, the default) and
 English (``docs/capabilities.md``); each language has its own Telegraph page.
-Prefers ``editPage`` when an access token and page path are known (stable
-telegra.ph URL); otherwise creates a page (and remembers path/token in-process
-for later edits).
+When the converted page would exceed Telegraph's 64 KiB cap, the same document
+is published across linked pages. Prefers ``editPage`` when an access token and
+page path are known (stable telegra.ph URL); otherwise creates a page (and
+remembers path/token in-process for later edits).
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,9 +24,19 @@ from yuko.integrations.telegraph import (
     TelegraphClient,
     TelegraphClientProtocol,
     TelegraphError,
+    TelegraphNode,
+    TelegraphPage,
 )
 from yuko.services.docs_diagrams import DocsDiagramService, DocsDiagramServiceProtocol
 from yuko.services.docs_markdown import markdown_title_and_nodes
+from yuko.services.docs_pages import (
+    TELEGRAPH_CONTENT_LIMIT,
+    continuation_title,
+    linked_page_nodes,
+    retired_page_nodes,
+    split_telegraph_nodes,
+    telegraph_payload_size,
+)
 from yuko.settings import ConfigLoader
 
 logger = logging.getLogger(__name__)
@@ -32,6 +44,7 @@ logger = logging.getLogger(__name__)
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_AUTHOR = "Yuko"
 DEFAULT_SHORT_NAME = "YukoDocs"
+_PUBLIC_PAGE_BASE = "https://telegra.ph"
 
 # Public catalog: id → language → relative path under the repo root.
 # The first language listed is the default variant for that doc.
@@ -75,7 +88,9 @@ class DocsPublishService:
         )
         self._repo_root = (repo_root or REPO_ROOT).resolve()
         self._token = (config.telegraph_access_token or "").strip() or None
-        self._paths: dict[tuple[str, str], str] = {}
+        self._paths: dict[tuple[str, str, int], str] = {}
+        self._urls: dict[tuple[str, str, int], str] = {}
+        self._lock = asyncio.Lock()
         configured = (
             ("architecture", "en", config.telegraph_docs_path),
             ("capabilities", "uk", config.telegraph_capabilities_path),
@@ -84,7 +99,7 @@ class DocsPublishService:
         for doc_id, language, raw_path in configured:
             page_path = (raw_path or "").strip()
             if page_path:
-                self._paths[(doc_id, language)] = page_path
+                self._remember_page(doc_id, language, 0, page_path, _public_url(page_path))
 
     @staticmethod
     def variant(doc_id: str, language: str | None = None) -> str:
@@ -106,9 +121,8 @@ class DocsPublishService:
     async def publish(
         self, doc_id: str = "architecture", language: str | None = None
     ) -> DocsPublishResult:
-        """Read Markdown from disk and create or edit that variant's Telegraph page."""
+        """Read Markdown from disk and create or edit that variant's Telegraph page(s)."""
         variant = self.variant(doc_id, language)
-        page_key = (doc_id, variant)
         source = self.resolve_path(doc_id, variant)
         markdown = source.read_text(encoding="utf-8")
         fallback = source.stem.replace("_", " ").replace("-", " ").title()
@@ -119,48 +133,243 @@ class DocsPublishService:
             diagram_urls=diagram_urls,
         )
         author = (self._config.telegraph_author_name or DEFAULT_AUTHOR).strip() or DEFAULT_AUTHOR
+        chunks = split_telegraph_nodes(nodes, language=variant)
+        async with self._lock:
+            token = await self._ensure_token(author_name=author)
+            published = await self._publish_chunks(
+                doc_id=doc_id,
+                language=variant,
+                title=title,
+                chunks=chunks,
+                token=token,
+                author=author,
+            )
+            await self._retire_extra_pages(
+                doc_id=doc_id,
+                language=variant,
+                keep=len(published),
+                first_url=published[0][0].url,
+                token=token,
+                author=author,
+            )
+        first_page, first_mode = published[0]
+        return DocsPublishResult(
+            url=first_page.url,
+            path=first_page.path,
+            title=first_page.title or title,
+            mode=first_mode,
+            doc_id=doc_id,
+            language=variant,
+        )
 
-        token = await self._ensure_token(author_name=author)
+    async def _publish_chunks(
+        self,
+        *,
+        doc_id: str,
+        language: str,
+        title: str,
+        chunks: list[list[TelegraphNode]],
+        token: str,
+        author: str,
+    ) -> list[tuple[TelegraphPage, str]]:
+        if len(chunks) == 1:
+            page, mode = await self._upsert_page(
+                doc_id=doc_id,
+                language=language,
+                page_index=0,
+                title=title,
+                content=chunks[0],
+                token=token,
+                author=author,
+            )
+            return [(page, mode)]
+
+        first_key = (doc_id, language, 0)
+        first_existed = first_key in self._paths
+        pages: list[tuple[TelegraphPage, str] | None] = [None] * len(chunks)
+        # Continuation pages first so a later failure cannot truncate a live first page.
+        for index in range(1, len(chunks)):
+            pages[index] = await self._upsert_page(
+                doc_id=doc_id,
+                language=language,
+                page_index=index,
+                title=continuation_title(title, index, len(chunks)),
+                content=chunks[index],
+                token=token,
+                author=author,
+            )
+        if not first_existed:
+            pages[0] = await self._upsert_page(
+                doc_id=doc_id,
+                language=language,
+                page_index=0,
+                title=title,
+                content=chunks[0],
+                token=token,
+                author=author,
+            )
+        return await self._write_linked_pages(
+            doc_id=doc_id,
+            language=language,
+            title=title,
+            chunks=chunks,
+            pages=pages,
+            first_existed=first_existed,
+            token=token,
+            author=author,
+        )
+
+    async def _write_linked_pages(
+        self,
+        *,
+        doc_id: str,
+        language: str,
+        title: str,
+        chunks: list[list[TelegraphNode]],
+        pages: list[tuple[TelegraphPage, str] | None],
+        first_existed: bool,
+        token: str,
+        author: str,
+    ) -> list[tuple[TelegraphPage, str]]:
+        urls = self._known_urls(doc_id, language, len(chunks), pages)
+        first_mode = "edit" if first_existed else (pages[0][1] if pages[0] else "create")
+        written: list[tuple[TelegraphPage, str] | None] = [None] * len(chunks)
+        for _attempt in range(2):
+            linked = linked_page_nodes(chunks, urls, language=language)
+            for content in linked:
+                if telegraph_payload_size(content) >= TELEGRAPH_CONTENT_LIMIT:
+                    raise TelegraphError("linked Telegraph page exceeds the 64 KiB cap")
+            changed = False
+            # Continuations first; rewrite the stable first page last.
+            for index in [*range(1, len(chunks)), 0]:
+                page, mode = await self._upsert_page(
+                    doc_id=doc_id,
+                    language=language,
+                    page_index=index,
+                    title=continuation_title(title, index, len(chunks)),
+                    content=linked[index],
+                    token=token,
+                    author=author,
+                )
+                written[index] = (page, first_mode if index == 0 else mode)
+                if page.url != urls[index]:
+                    urls[index] = page.url
+                    changed = True
+            if not changed:
+                return [item for item in written if item is not None]
+        raise TelegraphError("Telegraph page URLs changed while linking pages")
+
+    def _known_urls(
+        self,
+        doc_id: str,
+        language: str,
+        page_count: int,
+        pages: list[tuple[TelegraphPage, str] | None],
+    ) -> list[str]:
+        urls: list[str] = []
+        for index in range(page_count):
+            published = pages[index]
+            if published is not None:
+                urls.append(published[0].url)
+                continue
+            remembered = self._urls.get((doc_id, language, index))
+            if remembered:
+                urls.append(remembered)
+                continue
+            path = self._paths.get((doc_id, language, index))
+            if not path:
+                raise TelegraphError(f"missing Telegraph URL for page {index}")
+            urls.append(_public_url(path))
+        return urls
+
+    async def _retire_extra_pages(
+        self,
+        *,
+        doc_id: str,
+        language: str,
+        keep: int,
+        first_url: str,
+        token: str,
+        author: str,
+    ) -> None:
+        extra_indexes = sorted(
+            index
+            for stored_id, stored_language, index in self._paths
+            if stored_id == doc_id and stored_language == language and index >= keep
+        )
+        stub = retired_page_nodes(language=language, first_url=first_url)
+        stub_title = continuation_title("Docs", keep, keep + 1)
+        for index in extra_indexes:
+            path = self._paths.get((doc_id, language, index))
+            if not path:
+                continue
+            try:
+                await self._client.edit_page(
+                    access_token=token,
+                    path=path,
+                    title=stub_title,
+                    content=stub,
+                    author_name=author,
+                )
+            except TelegraphError as exc:
+                logger.info(
+                    "Telegraph retire failed for %s/%s page %s (%s)",
+                    doc_id,
+                    language,
+                    index,
+                    exc,
+                )
+            self._paths.pop((doc_id, language, index), None)
+            self._urls.pop((doc_id, language, index), None)
+
+    async def _upsert_page(
+        self,
+        *,
+        doc_id: str,
+        language: str,
+        page_index: int,
+        title: str,
+        content: list[TelegraphNode],
+        token: str,
+        author: str,
+    ) -> tuple[TelegraphPage, str]:
+        page_key = (doc_id, language, page_index)
         known_path = self._paths.get(page_key)
-
         if known_path:
             try:
                 page = await self._client.edit_page(
                     access_token=token,
                     path=known_path,
                     title=title,
-                    content=nodes,
+                    content=content,
                     author_name=author,
                 )
-                self._paths[page_key] = page.path
-                return DocsPublishResult(
-                    url=page.url,
-                    path=page.path,
-                    title=page.title or title,
-                    mode="edit",
-                    doc_id=doc_id,
-                    language=variant,
-                )
+                self._remember_page(doc_id, language, page_index, page.path, page.url)
+                return page, "edit"
             except TelegraphError as exc:
                 logger.info(
-                    "Telegraph edit failed for %s/%s (%s); creating a new page", doc_id, variant, exc
+                    "Telegraph edit failed for %s/%s page %s (%s); creating a new page",
+                    doc_id,
+                    language,
+                    page_index,
+                    exc,
                 )
 
         page = await self._client.create_page(
             access_token=token,
             title=title,
-            content=nodes,
+            content=content,
             author_name=author,
         )
-        self._paths[page_key] = page.path
-        return DocsPublishResult(
-            url=page.url,
-            path=page.path,
-            title=page.title or title,
-            mode="create",
-            doc_id=doc_id,
-            language=variant,
-        )
+        self._remember_page(doc_id, language, page_index, page.path, page.url)
+        return page, "create"
+
+    def _remember_page(
+        self, doc_id: str, language: str, page_index: int, path: str, url: str
+    ) -> None:
+        key = (doc_id, language, page_index)
+        self._paths[key] = path
+        self._urls[key] = url
 
     async def _ensure_token(self, *, author_name: str) -> str:
         if self._token:
@@ -171,3 +380,7 @@ class DocsPublishService:
         )
         self._token = account.access_token
         return self._token
+
+
+def _public_url(path: str) -> str:
+    return f"{_PUBLIC_PAGE_BASE}/{path.lstrip('/')}"
