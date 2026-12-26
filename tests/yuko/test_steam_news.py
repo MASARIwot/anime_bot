@@ -288,6 +288,16 @@ def test_steam_news_ask_parsing() -> None:
     assert not looks_like_steam_news("що нового?")
     games = parse_steam_news_ask("що нового в іграх")
     assert games == SteamNewsAsk(named=False, query=None, steam_cued=True)
+    for brief in (
+        "коротко, що нового в іграх",
+        "Юко, коротко, що нового в іграх",
+        "що нового, коротко, в іграх",
+        "що нового коротко в іграх",
+        "що нового в іграх, коротко",
+    ):
+        ask = parse_steam_news_ask(brief)
+        assert ask == SteamNewsAsk(named=False, query=None, steam_cued=True), brief
+        assert extract_steam_news_query(brief) is None
     named_new = parse_steam_news_ask("що нового в Hades")
     assert named_new is not None and named_new.named and named_new.query == "Hades"
 
@@ -686,7 +696,15 @@ async def test_bare_whats_new_stays_ordinary_chat(sessions) -> None:
 
 
 @pytest.mark.asyncio
-async def test_whats_new_in_games_still_opens_unnamed_board(sessions) -> None:
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Юко, що нового в іграх",
+        "Юко, коротко, що нового в іграх",
+        "Юко, що нового, коротко, в іграх",
+    ],
+)
+async def test_whats_new_in_games_still_opens_unnamed_board(sessions, text: str) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")
     news = FakeSteamNewsSource()
@@ -701,7 +719,7 @@ async def test_whats_new_in_games_still_opens_unnamed_board(sessions) -> None:
         steam_news_tool=tool,
         web=FakeWeb(),
     )
-    result = await turns.handle(turn(text="Юко, що нового в іграх", display_name="Оля"))
+    result = await turns.handle(turn(text=text, display_name="Оля"))
     assert result.screen is not None
     assert "Що нового в іграх" in result.screen.text
     assert reply.calls == 0

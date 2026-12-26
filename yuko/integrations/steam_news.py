@@ -108,6 +108,10 @@ _UNNAMED_MARKERS = (
 _ANIME_MARKERS = ("аніме", "anime", "манга", "manga")
 _STEAM_MARKERS = ("steam", "стім", "стим")
 _BOT_NOISE = re.compile(r"\b(yuko|юко|yoko|youko|юка|йоко)\b", re.IGNORECASE)
+_BREVITY_NOISE = re.compile(
+    r"\b(?:коротко|коротенько|стисло|коротше|briefly|shortly)\b",
+    re.IGNORECASE,
+)
 _ASK_NOISE = re.compile(
     r"\b("
     r"yuko|юко|yoko|youko|"
@@ -271,6 +275,14 @@ def _normalized_ask(text: str) -> str:
     return " ".join((text or "").lower().split())
 
 
+def _ask_for_unnamed_markers(text: str) -> str:
+    """Ask text with punctuation and brevity fillers removed, for phrase matching."""
+    cleaned = _BOT_NOISE.sub(" ", text or "")
+    cleaned = _BREVITY_NOISE.sub(" ", cleaned)
+    cleaned = re.sub(r"[?!.,:;\"`]+", " ", cleaned)
+    return " ".join(cleaned.lower().split())
+
+
 def looks_like_steam_news(text: str) -> bool:
     """True for Steam / game news asks, not anime ``/news`` or bare «новини»."""
     lower = _normalized_ask(text)
@@ -280,7 +292,8 @@ def looks_like_steam_news(text: str) -> bool:
         marker in lower for marker in _STEAM_MARKERS
     ):
         return False
-    if any(marker in lower for marker in _UNNAMED_MARKERS):
+    unnamed = _ask_for_unnamed_markers(text)
+    if any(marker in unnamed for marker in _UNNAMED_MARKERS):
         return True
     has_news = any(marker in lower for marker in _NEWS_MARKERS)
     if not has_news:
@@ -310,8 +323,9 @@ def parse_steam_news_ask(text: str) -> SteamNewsAsk | None:
         return None
     query = extract_steam_news_query(text)
     lower = _normalized_ask(text)
+    unnamed = _ask_for_unnamed_markers(text)
     steam_cued = any(marker in lower for marker in _STEAM_MARKERS) or any(
-        marker in lower for marker in _UNNAMED_MARKERS
+        marker in unnamed for marker in _UNNAMED_MARKERS
     )
     if query is None:
         return SteamNewsAsk(named=False, query=None, steam_cued=True)
