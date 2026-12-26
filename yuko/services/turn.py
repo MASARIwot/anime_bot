@@ -82,6 +82,17 @@ from yuko.services.moderation import (
     should_auto_nudge,
 )
 from yuko.services.persona import PersonaBuilder
+from yuko.services.poster_ask import (
+    claims_cannot_attach_art,
+    claims_official_art,
+    franchise_names_mentioned,
+    honest_art_reply_text,
+    is_filler_poster_query,
+    looks_like_send_here_ask,
+    named_catalog_query,
+    recent_art_context,
+    recent_catalog_subject,
+)
 from yuko.services.privacy import PrivacyService
 from yuko.services.recall import RecallService
 from yuko.services.polls import (
@@ -216,7 +227,8 @@ _POSTER_QUERY_NOISE = re.compile(
     r"show|send|me|the|a|an|of|for|please|будь\s*ласка|"
     r"find|look|up|search|google|пошукай|погугли|знайди|"
     r"is|are|there|any|have|got|є|"
-    r"official|офіційн\w*|anime|аніме|manga|манга"
+    r"official|офіційн\w*|anime|аніме|manga|манга|"
+    r"давай|давайте|так|ну"
     r")\b",
     re.IGNORECASE,
 )
@@ -421,6 +433,11 @@ def wants_poster_ask(text: str) -> bool:
     return _POSTER_ASK_RE.search(lower) is not None
 
 
+def wants_art_attach(text: str) -> bool:
+    """True for a poster/art ask, or a short send-here follow-up after recent art talk."""
+    return wants_poster_ask(text) or looks_like_send_here_ask(text)
+
+
 def extract_poster_query(text: str) -> str | None:
     """Best-effort anime title from a poster/photo ask."""
     cleaned = _BOT_NOISE.sub(" ", text or "")
@@ -494,7 +511,7 @@ def resolve_franchise_poster(
     franchise_hit: object | None,
 ) -> tuple[str | None, str | None]:
     """Attach franchise catalog media (e.g. Genshin from gsi) like anime posters."""
-    if franchise_hit is None or not wants_poster_ask(text):
+    if franchise_hit is None or not wants_art_attach(text):
         return None, None
     image_url = getattr(franchise_hit, "image_url", None)
     name = getattr(franchise_hit, "name", None)
@@ -686,6 +703,7 @@ class TurnService:
             await self._refuse_forecast_odds(state)
             await self._soften_group_trailing_emoji(state)
         await self._settle_failed_reply(state)
+        self._honest_art_reply(state)
         await self.persist(state)
         return self.present(state)
 
@@ -1187,7 +1205,8 @@ class TurnService:
             state.intent = "steam_search"
             state.query = extract_steam_query(state.text) or state.query
         # Poster/photo asks must use anime lookup media, not web shopping links.
-        self._prefer_anime_for_poster_ask(state)
+        await self._prefer_anime_for_poster_ask(state)
+        await self._reuse_recent_art_subject(state)
         # Ambiguous / “tell me about X”: franchise → Steam → anime → web.
         if self._should_entity_lookup(state):
             state.intent = "entity_lookup"
@@ -1196,7 +1215,8 @@ class TurnService:
                 or extract_entity_query(state.text, franchise_keywords=FRANCHISE_KEYWORDS)
             )
         # Re-assert after entity_lookup: visual asks still prefer anime posters.
-        self._prefer_anime_for_poster_ask(state)
+        await self._prefer_anime_for_poster_ask(state)
+        await self._reuse_recent_art_subject(state)
         if state.intent == "watch_create":
             self._clock.mark(request.chat_id)
             if self._watch is not None:
@@ -1732,6 +1752,80 @@ class TurnService:
         state.steps.append("reply_length")
         state.draft = replace(draft, text=fitted)
 
+    def _poster_url_for(self, state: _TurnState) -> str | None:
+        draft = state.draft or ReplyDraft(text="")
+        poster_title = resolve_poster_title(
+            state.text,
+            anime_image=draft.anime_image,
+            anime_context=state.anime_context,
+            anime_hit=state.anime_hit,
+        )
+        poster_url = (
+            poster_image_from_hit(poster_title, state.anime_hit, state.airing_shows)
+            if poster_title
+            else None
+        )
+        if not poster_url:
+            _title, franchise_url = resolve_franchise_poster(
+                state.text, state.franchise_hit
+            )
+            poster_url = franchise_url
+        if not poster_url:
+            _title, steam_url = resolve_steam_poster(state.steam_hit)
+            poster_url = steam_url
+        if looks_like_look_again(state.text) or draft.text in _ALREADY_SAID.values():
+            return None
+        return poster_url
+
+    def _honest_art_reply(self, state: _TurnState) -> None:
+        """Keep a text-only art claim or cannot-attach line off the chat."""
+        draft = state.draft
+        if draft is None or not (draft.text or "").strip():
+            return
+        attached = bool(self._poster_url_for(state))
+        if attached:
+            if not claims_cannot_attach_art(draft.text):
+                return
+            cleaned = honest_art_reply_text(
+                draft.text,
+                unavailable="",
+                drop_claims=False,
+            )
+            if not (cleaned or "").strip():
+                cleaned = self._attached_art_fallback(state)
+        else:
+            art_turn = (
+                wants_art_attach(state.text)
+                or claims_official_art(draft.text)
+                or claims_cannot_attach_art(draft.text)
+            )
+            if not art_turn:
+                return
+            if not claims_official_art(draft.text) and not claims_cannot_attach_art(draft.text):
+                return
+            cleaned = honest_art_reply_text(
+                draft.text,
+                unavailable=catalog(state.language).POSTER_UNAVAILABLE,
+            )
+        if cleaned != draft.text:
+            state.steps.append("honest_art")
+            state.draft = replace(draft, text=cleaned)
+
+    def _attached_art_fallback(self, state: _TurnState) -> str:
+        """Keep a short confirmation when cannot-attach copy was the whole reply."""
+        title, _url = resolve_franchise_poster(state.text, state.franchise_hit)
+        caption = ""
+        if title:
+            source = getattr(state.franchise_hit, "franchise_id", None)
+            caption = default_cafe_display_names().caption_name(
+                title,
+                language=state.language,
+                source=str(source) if source else None,
+            )
+        if state.language == "en":
+            return f"Here is {caption}." if caption else "Here."
+        return f"Ось {caption}." if caption else "Ось."
+
     async def persist(self, state: _TurnState) -> None:
         state.steps.append("persist")
         draft = state.draft or ReplyDraft(text="")
@@ -1842,11 +1936,12 @@ class TurnService:
             poster_title = None
             poster_url = None
             poster_caption = None
-        kind = "fallback" if draft.text == catalog(state.language).FALLBACK else "reply"
+        reply_text = (state.draft or draft).text
+        kind = "fallback" if reply_text == catalog(state.language).FALLBACK else "reply"
         return self._result(
             state,
             kind,
-            (OutgoingMessage(text=draft.text, sticker_mood=mood),),
+            (OutgoingMessage(text=reply_text, sticker_mood=mood),),
             sticker_mood=mood,
             poster_title=poster_title,
             poster_url=poster_url,
@@ -1899,21 +1994,26 @@ class TurnService:
             return True
         return extract_catalog_query(text, franchise_keywords=FRANCHISE_KEYWORDS) is not None
 
-    def _prefer_anime_for_poster_ask(self, state: _TurnState) -> None:
+    async def _prefer_anime_for_poster_ask(self, state: _TurnState) -> None:
         """Route poster/photo asks toward lookup that can attach media (not shopping links).
 
         Prefer entity_lookup (franchise → anime → web) when catalogs are wired so Genshin
         character photos attach from catalog media; plain anime_search when no catalogs.
         Never clobber an existing entity_lookup / game_search intent.
         """
-        if not wants_poster_ask(state.text):
+        if not wants_art_attach(state.text):
             return
         if state.intent in {"entity_lookup", "game_search", "steam_search"}:
             return
         if state.intent not in {"web_search", "none", "anime_search"}:
             return
         # Prefer a cleaned title from the user text; web queries often add pinterest/etsy noise.
-        query = extract_poster_query(state.text) or (state.query or "").strip()
+        query = named_catalog_query(
+            state.text,
+            extract_poster_query(state.text) or (state.query or "").strip(),
+        ) or ""
+        if is_filler_poster_query(query):
+            query = ""
         if not query:
             return
         # Skip override when the ask is clearly a franchise catalog entity (e.g. Genshin art).
@@ -1927,6 +2027,56 @@ class TurnService:
             return
         state.intent = "anime_search"
         state.query = query
+
+    async def _reuse_recent_art_subject(self, state: _TurnState) -> None:
+        """A nameless art follow-up looks up the character already chosen in recent talk."""
+        if not wants_art_attach(state.text):
+            return
+        named_here = named_catalog_query(state.text, extract_poster_query(state.text))
+        if named_here and not is_filler_poster_query(named_here):
+            if franchise_names_mentioned(state.text) and self._catalogs:
+                state.intent = "entity_lookup"
+                state.query = named_here
+            return
+        extracted = extract_poster_query(state.text)
+        current = (extracted or state.query or "").strip()
+        if current and not is_filler_poster_query(current):
+            return
+        if looks_like_send_here_ask(state.text) and not await self._recent_art_context(state):
+            return
+        subject = await self._recent_catalog_subject(state)
+        if not subject:
+            if is_filler_poster_query(state.query):
+                state.query = None
+            return
+        if self._catalogs:
+            state.intent = "entity_lookup"
+            state.query = subject
+            return
+        if self._anime is not None:
+            state.intent = "anime_search"
+            state.query = subject
+
+    async def _recent_catalog_subject(self, state: _TurnState) -> str | None:
+        try:
+            rows = await self._messages.recent_in_thread(
+                state.request.chat_id, state.request.thread_id, limit=12
+            )
+        except Exception:
+            logger.warning("Failed loading recent lines for art follow-up")
+            return None
+        lines = [row.content for row in rows]
+        return recent_catalog_subject(lines, current_text=state.text)
+
+    async def _recent_art_context(self, state: _TurnState) -> bool:
+        try:
+            rows = await self._messages.recent_in_thread(
+                state.request.chat_id, state.request.thread_id, limit=12
+            )
+        except Exception:
+            logger.warning("Failed loading recent lines for send-here art follow-up")
+            return False
+        return recent_art_context([row.content for row in rows], current_text=state.text)
 
     def _should_entity_lookup(self, state: _TurnState) -> bool:
         if state.intent == "entity_lookup":

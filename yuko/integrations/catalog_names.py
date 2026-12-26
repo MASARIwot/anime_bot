@@ -478,6 +478,47 @@ class CatalogNameResolver:
                 return hit
         return None
 
+    def canonical_name(self, query: str) -> str | None:
+        """Latin catalog name for an alias, inflected UA form, or the Latin name itself."""
+        hit = self.alias(query)
+        if hit:
+            return hit
+        raw = strip_catalog_query_punct(query) or (query or "").strip()
+        key = normalize_name_key(raw)
+        if not key:
+            return None
+        return self._latin_canonical.get(key)
+
+    def mentioned_names(self, text: str) -> tuple[str, ...]:
+        """Canonical catalog names that appear as whole words in ``text``."""
+        tokens = catalog_match_tokens(text)
+        if not tokens:
+            return ()
+        found: list[str] = []
+        seen: set[str] = set()
+        index = 0
+        while index < len(tokens):
+            matched_span = 0
+            matched_name = ""
+            for span in (3, 2, 1):
+                if index + span > len(tokens):
+                    continue
+                phrase = " ".join(tokens[index : index + span])
+                name = self.canonical_name(phrase)
+                if name:
+                    matched_span = span
+                    matched_name = name
+                    break
+            if matched_name:
+                key = normalize_name_key(matched_name)
+                if key not in seen:
+                    seen.add(key)
+                    found.append(matched_name)
+                index += matched_span
+                continue
+            index += 1
+        return tuple(found)
+
     def candidates(self, query: str) -> tuple[str, ...]:
         """Deduped search forms: alias → case-lemma → translit → original → Latin variants."""
         raw = strip_catalog_query_punct(query) or (query or "").strip()
