@@ -6,7 +6,7 @@ Open this page in any Telegram chat with `/capabilities`. Yuko publishes it thro
 
 ## Who she is
 
-Yuko is a multi-chat anime café Telegram bot. She speaks Ukrainian and English. Live traffic is mostly Ukrainian; slash commands in groups and in the direct chat default to Ukrainian unless the user saved English. Telegram's app language alone does not switch those commands.
+Yuko is a multi-chat anime café Telegram bot. She speaks Ukrainian and English. Live traffic is mostly Ukrainian; slash commands in groups and in the direct chat default to Ukrainian unless the user saved English. Telegram's app language alone does not switch those commands. She picks the reply language from the caption or text you wrote. A photo, video, animation, or sticker with no caption is unclear: a saved `/language uk` or `/language en` wins, otherwise she answers in Ukrainian. Telegram's app language alone does not switch that reply. A clearly English caption still gets English.
 
 She answers every private message. In groups she answers when someone names her, @mentions her, replies to her, or asks a directed café question (recommend a drink, search, news, poll, named catalog menu, tarot spread, or a follow-up deal after a recent spread). A directed keyword counts only as a whole word: «порадь», search, news, poll. Words that only contain those letters stay quiet: newspaper, research, pollen. Ordinary unnamed chatter stays quiet.
 
@@ -31,7 +31,7 @@ If a reply model call fails or hits its deadline, she sends «Хвилинку, 
 ## Talk and media
 
 - Casual chat about the café, anime, games, and the room.
-- Photos, short videos, and animations. She can look at the picture or a few video frames. She downloads the media only for a turn she answers. A photo posted without calling her is not downloaded, but a later «Юко, що на фото?», «Юко, що на цьому фото?», or «на фото ти» in the same chat still fetches and reads it. A reply to that photo, including «Юко це ти» on the picture, still looks at it. «Юко це ти» with no photo or video on the current turn stays ordinary chat and does not reload an older cached photo or clip. If she has not seen a picture on this turn, she does not invent what it shows and does not claim that a photo failed to load.
+- Photos, short videos, animations, and stickers. A captionless one is unclear for language: saved `/language` wins, otherwise Ukrainian. She can look at the picture or a few video frames. She downloads the media only for a turn she answers. A photo posted without calling her is not downloaded, but a later «Юко, що на фото?», «Юко, що на цьому фото?», or «на фото ти» in the same chat still fetches and reads it. A reply to that photo, including «Юко це ти» on the picture, still looks at it. «Юко це ти» with no photo or video on the current turn stays ordinary chat and does not reload an older cached photo or clip. If she has not seen a picture on this turn, she does not invent what it shows and does not claim that a photo failed to load.
 - A hello or a thanks gets a quiet reaction (🤗 / 🙏).
 - An ordinary new member gets one short Ukrainian Yuko hello and a hint to say her name.
 - She does not chat with other bots.
@@ -102,7 +102,7 @@ Facts are chat-scoped. Confirmation, Save, `/memory`, and the grouped facts in `
 - `/memory` — facts remembered in this chat, shown in ordinary language
 - `/settings` — reading, language, delete stored data. Reading and delete taps keep the screen language, including the toast. Ukrainian is the default. A saved `/language uk` or `/language en` still wins. Telegram's app language alone does not switch the screen. Українська and English still set that language.
 - `/privacy` — what she stores
-- `/language uk` or `/language en` — reply language when the message is unclear
+- `/language uk` or `/language en` — reply language when the message is unclear, including a photo, video, animation, or sticker with no caption
 - `/dontreadme` / `/readmeplease` — stop or resume reading that person's messages
 
 `/memory`, `/settings`, and `/tasks` are personal. In a group they stay private to that person: a message only they see, or the direct chat. If both private paths fail, `/memory` points to the direct chat with a listing notice, not the confirmation line.
@@ -136,7 +136,7 @@ Ask her to watch, follow, or periodically check a subject. She clarifies an uncl
 | `/search <query>` | Web search with sources, plus one grounded Yuko sentence when the snippets support it |
 | `/idea <text>` | Feedback to the café team |
 | `/privacy` | What she stores |
-| `/language uk` / `/language en` | Saved reply language |
+| `/language uk` / `/language en` | Saved reply language when the message is unclear, including captionless media |
 | `/dontreadme` / `/readmeplease` | Reading opt-out / opt-in |
 | `/memory` | Facts in this chat |
 | `/settings` | Reading, language, delete data; taps keep the screen language |
