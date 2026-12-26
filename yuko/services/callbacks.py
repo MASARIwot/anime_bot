@@ -11,7 +11,7 @@ from yuko.domain.view import CallbackOutcome
 from yuko.i18n import catalog
 from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.repositories.users import UserRepository
-from yuko.services.language import choose_language, memory_callback_language
+from yuko.services.language import choose_language, screen_callback_language
 from yuko.services.memory import MemoryService
 from yuko.services.menu import MenuService
 from yuko.services.catalog_browse import CatalogBrowseService
@@ -167,15 +167,15 @@ class CallbackService:
             return payload_language
         return choose_language("", preferred=preferred, language_code=language_code)
 
-    async def _memory_language(self, user_id: int, payload_language: str | None) -> str:
-        """Keep a memory screen's language across taps unless /language was saved.
+    async def _screen_language(self, user_id: int, payload_language: str | None) -> str:
+        """Keep a personal screen's language across taps unless /language was saved.
 
         Telegram ``language_code`` is not a saved choice: most Ukrainian members
         run an English client. Default to Ukrainian when the screen stored none.
         """
         user = await self._users.get(user_id)
         preferred = user.preferred_language if user else None
-        return memory_callback_language(preferred=preferred, payload_language=payload_language)
+        return screen_callback_language(preferred=preferred, payload_language=payload_language)
 
     async def handle(
         self,
@@ -196,8 +196,8 @@ class CallbackService:
         language = "uk"
         if action is not None:
             payload_language = str(action.payload.get("language") or "") or None
-            if action.kind in {"confirm_fact", "forget_fact", "memory_page"}:
-                language = await self._memory_language(actor_id, payload_language)
+            if action.kind in {"confirm_fact", "forget_fact", "memory_page", "settings_action"}:
+                language = await self._screen_language(actor_id, payload_language)
             else:
                 language = await self._language(
                     actor_id,

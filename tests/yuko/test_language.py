@@ -17,6 +17,7 @@ from yuko.services.language import (
     detect_language,
     memory_callback_language,
     reference_language,
+    screen_callback_language,
 )
 from yuko.services.privacy import PrivacyService
 from yuko.services.turn import normalize_ingest
@@ -41,9 +42,11 @@ def test_slash_commands_use_preferred_not_latin_detect() -> None:
     assert choose_language("/news@melvoice_bot", preferred=None, language_code=None) == "uk"
     assert choose_language("/language uk", preferred="uk") == "uk"
     assert choose_language("/help", preferred=None, language_code=None) == "uk"
-    # Private slash commands may still follow Telegram UI language when unset.
-    assert choose_language("/help", preferred=None, language_code="en") == "en"
-    assert choose_language("/help", preferred=None, language_code="en", chat_type="private") == "en"
+    # Slash commands default UA in groups and in the direct chat when unset.
+    assert choose_language("/help", preferred=None, language_code="en") == "uk"
+    assert choose_language("/help", preferred=None, language_code="en", chat_type="private") == "uk"
+    assert choose_language("/settings", preferred=None, language_code="en", chat_type="private") == "uk"
+    assert choose_language("/memory", preferred=None, language_code="en", chat_type="private") == "uk"
     # Groups: unset preferred_language defaults UA, even if Telegram language_code=en.
     assert (
         choose_language(
@@ -73,6 +76,8 @@ def test_memory_callback_language_keeps_screen_unless_saved_choice() -> None:
     assert memory_callback_language(preferred="en", payload_language="uk") == "en"
     assert memory_callback_language(preferred="uk", payload_language="en") == "uk"
     assert memory_callback_language(preferred=None, payload_language=None) == "uk"
+    assert screen_callback_language(preferred=None, payload_language="uk") == "uk"
+    assert screen_callback_language(preferred="en", payload_language="uk") == "en"
 
 
 def test_help_mentions_asking_what_is_on_a_photo() -> None:
@@ -93,6 +98,13 @@ def test_help_says_memory_buttons_keep_the_screen_language() -> None:
     assert "Memory buttons keep the screen language" in en.HELP_GROUP
     assert "ordinary language" in en.HELP_GROUP
     assert "Alright." in en.HELP_GROUP
+
+
+def test_help_says_settings_buttons_keep_the_screen_language() -> None:
+    assert "Кнопки налаштувань лишають мову екрана" in uk.HELP_PRIVATE
+    assert "Кнопки налаштувань лишають мову екрана" in uk.HELP_GROUP
+    assert "Settings buttons keep the screen language" in en.HELP_PRIVATE
+    assert "Settings buttons keep the screen language" in en.HELP_GROUP
 
 
 def test_ingest_adds_media_and_forward_markers() -> None:
@@ -147,12 +159,16 @@ async def test_group_slash_defaults_ua_when_preferred_unset(sessions) -> None:
     assert await commands.language_for(7, "/start", "en", chat_type="supergroup") == "uk"
     assert await commands.language_for(7, "/idea mb55", "en", chat_type="group") == "uk"
     assert await commands.language_for(7, "/moderate", "en", chat_type="supergroup") == "uk"
-    # DM still follows Telegram EN when the user has not saved a language.
-    assert await commands.language_for(7, "/help", "en", chat_type="private") == "en"
+    # Direct chat slash commands also default UA when the user has not saved a language.
+    assert await commands.language_for(7, "/help", "en", chat_type="private") == "uk"
+    assert await commands.language_for(7, "/settings", "en", chat_type="private") == "uk"
+    assert await commands.language_for(7, "/memory", "en", chat_type="private") == "uk"
     await users.set_preferred_language(7, "en")
     assert await commands.language_for(7, "/news@melvoice_bot", "uk", chat_type="supergroup") == "en"
+    assert await commands.language_for(7, "/help", "uk", chat_type="private") == "en"
     await users.set_preferred_language(7, "uk")
     assert await commands.language_for(7, "/start", "en", chat_type="supergroup") == "uk"
+    assert await commands.language_for(7, "/settings", "en", chat_type="private") == "uk"
 
 
 @pytest.mark.asyncio
@@ -181,9 +197,10 @@ async def test_group_command_handler_passes_chat_type_for_ua_default(sessions) -
         from_user=User(id=7, is_bot=False, first_name="Оля", language_code="en"),
         text="/help",
     )
-    assert await _language(commands, dm) == "en"
+    assert await _language(commands, dm) == "uk"
     await users.set_preferred_language(7, "en")
     assert await _language(commands, cafe) == "en"
+    assert await _language(commands, dm) == "en"
 
 
 def test_reference_pages_default_to_ukrainian() -> None:

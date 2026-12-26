@@ -1363,3 +1363,138 @@ async def test_saved_english_updates_ukrainian_memory_screens(sessions) -> None:
     assert deleted.edit is not None
     assert en.MEMORY_TITLE in deleted.edit.text
     assert uk.MEMORY_TITLE not in deleted.edit.text
+
+
+def _settings_button(screen, *, suffix: str) -> str:
+    data = next(
+        button.callback_data
+        for row in screen.rows
+        for button in row
+        if button.callback_data and button.callback_data.endswith(suffix)
+    )
+    assert data is not None
+    return data
+
+
+@pytest.mark.asyncio
+async def test_ukrainian_settings_toggle_stays_ukrainian_when_telegram_language_is_en(
+    sessions,
+) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="en")
+    screen = await _privacy(sessions).settings_screen(7, "uk", -100)
+    assert "Налаштування" in screen.text
+    toggled = await _callbacks(sessions).handle(
+        _settings_button(screen, suffix=":opt"), 7, language_code="en"
+    )
+    assert toggled.changed is True
+    assert toggled.edit is not None
+    assert "Налаштування" in toggled.edit.text
+    assert "Settings" not in toggled.edit.text
+    assert "Читання:" in toggled.edit.text
+    assert "Reading:" not in toggled.edit.text
+
+
+@pytest.mark.asyncio
+async def test_ukrainian_settings_delete_ask_stays_ukrainian_when_telegram_language_is_en(
+    sessions,
+) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="en")
+    screen = await _privacy(sessions).settings_screen(7, "uk", -100)
+    asked = await _callbacks(sessions).handle(
+        _settings_button(screen, suffix=":ask"), 7, language_code="en"
+    )
+    assert asked.changed is True
+    assert asked.edit is not None
+    assert asked.edit.text == uk.SETTINGS_DELETE_ASK
+    assert asked.edit.text != en.SETTINGS_DELETE_ASK
+    cancelled = await _callbacks(sessions).handle(
+        _settings_button(asked.edit, suffix=":no"), 7, language_code="en"
+    )
+    assert cancelled.edit is not None
+    assert "Налаштування" in cancelled.edit.text
+    asked_again = await _callbacks(sessions).handle(
+        _settings_button(cancelled.edit, suffix=":ask"), 7, language_code="en"
+    )
+    assert asked_again.edit is not None
+    confirmed = await _callbacks(sessions).handle(
+        _settings_button(asked_again.edit, suffix=":yes"), 7, language_code="en"
+    )
+    assert confirmed.edit is not None
+    assert confirmed.edit.text == uk.SETTINGS_DELETED
+    assert confirmed.toast == uk.SETTINGS_DELETED
+    assert confirmed.toast != en.SETTINGS_DELETED
+
+
+@pytest.mark.asyncio
+async def test_saved_english_updates_ukrainian_settings_screens(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="uk")
+    await users.set_preferred_language(7, "en")
+    screen = await _privacy(sessions).settings_screen(7, "uk", -100)
+    toggled = await _callbacks(sessions).handle(
+        _settings_button(screen, suffix=":opt"), 7, language_code="uk"
+    )
+    assert toggled.edit is not None
+    assert "Settings" in toggled.edit.text
+    assert "Налаштування" not in toggled.edit.text
+    asked = await _callbacks(sessions).handle(
+        _settings_button(toggled.edit, suffix=":ask"), 7, language_code="uk"
+    )
+    assert asked.edit is not None
+    assert asked.edit.text == en.SETTINGS_DELETE_ASK
+
+
+@pytest.mark.asyncio
+async def test_english_settings_screen_stays_english_when_telegram_language_is_uk(
+    sessions,
+) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="uk")
+    screen = await _privacy(sessions).settings_screen(7, "en", 7)
+    toggled = await _callbacks(sessions).handle(
+        _settings_button(screen, suffix=":opt"), 7, language_code="uk"
+    )
+    assert toggled.edit is not None
+    assert "Settings" in toggled.edit.text
+    assert "Reading:" in toggled.edit.text
+    assert "Налаштування" not in toggled.edit.text
+
+
+@pytest.mark.asyncio
+async def test_settings_language_buttons_still_switch_the_screen(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="en")
+    screen = await _privacy(sessions).settings_screen(7, "uk", 7)
+    switched = await _callbacks(sessions).handle(
+        _settings_button(screen, suffix=":en"), 7, language_code="en"
+    )
+    assert switched.edit is not None
+    assert "Settings" in switched.edit.text
+    assert switched.toast == en.LANGUAGE_SET.format(language="en")
+    user = await users.get(7)
+    assert user is not None and user.preferred_language == "en"
+    back = await _callbacks(sessions).handle(
+        _settings_button(switched.edit, suffix=":uk"), 7, language_code="en"
+    )
+    assert back.edit is not None
+    assert "Налаштування" in back.edit.text
+    user = await users.get(7)
+    assert user is not None and user.preferred_language == "uk"
+
+
+@pytest.mark.asyncio
+async def test_rejected_english_settings_tap_keeps_ukrainian_screen_language(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="en")
+    await users.upsert(user_id=8, first_name="Іра", language_code="en")
+    screen = await _privacy(sessions).settings_screen(7, "uk", 7)
+    stranger = await _callbacks(sessions).handle(
+        _settings_button(screen, suffix=":en"), 8, language_code="en"
+    )
+    assert stranger.changed is False
+    assert stranger.toast == uk.CALLBACK_NOT_YOURS
+    assert stranger.toast != en.CALLBACK_NOT_YOURS
+    owner = await users.get(7)
+    assert owner is not None and owner.preferred_language is None

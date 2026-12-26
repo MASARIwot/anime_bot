@@ -6,7 +6,7 @@ Open this page in any Telegram chat with `/capabilities`. Yuko publishes it thro
 
 ## Who she is
 
-Yuko is a multi-chat anime café Telegram bot. She speaks Ukrainian and English. Live traffic is mostly Ukrainian; slash commands in groups default to Ukrainian unless the user saved English.
+Yuko is a multi-chat anime café Telegram bot. She speaks Ukrainian and English. Live traffic is mostly Ukrainian; slash commands in groups and in the direct chat default to Ukrainian unless the user saved English. Telegram's app language alone does not switch those commands.
 
 She answers every private message. In groups she answers when someone names her, @mentions her, replies to her, or asks a directed café question (recommend a drink, search, news, poll, named catalog menu, tarot spread, or a follow-up deal after a recent spread). A directed keyword counts only as a whole word: «порадь», search, news, poll. Words that only contain those letters stay quiet: newspaper, research, pollen. Ordinary unnamed chatter stays quiet.
 
@@ -100,7 +100,7 @@ Ask in plain language. A photo or poster ask attaches catalog or anime art when 
 Facts are chat-scoped. Confirmation, Save, `/memory`, and the grouped facts in `/settings` show the fact in ordinary language. A Ukrainian screen uses a Ukrainian label or only the fact text. An English screen uses a readable English label or only the fact text. Internal keys such as `possible_favorite_anime` stay hidden, including for facts already saved. A sensitive fact, an uncertain fact, or a correction waits for that person's Save / Skip. In a group the prompt stays private: a message only that person sees, or the direct chat. The fact itself is not posted in the group. When a group turn queues Save / Skip, she answers with «Гаразд.» or "Alright.", with no poster or caption, and she does not say the fact is already saved. That short reply is used even when the same message also asked something else. An ordinary fact that saves without confirmation can still be acknowledged. Direct-chat replies stay as they are. Save, Skip, Forget, Delete, and page taps in the direct chat work for that person; another member cannot use them. Those taps keep the language of the screen, including the toast. Ukrainian is the default. A saved `/language uk` or `/language en` still wins. Telegram's app language alone does not switch the screen. If neither private path works, she may post one short deep-link notice per person per day; later prompts that day stay queued for the direct chat (`/start` from that notice, or `/memory` there, which also shows waiting Save / Skip prompts).
 
 - `/memory` — facts remembered in this chat, shown in ordinary language
-- `/settings` — reading, language, delete stored data
+- `/settings` — reading, language, delete stored data. Reading and delete taps keep the screen language, including the toast. Ukrainian is the default. A saved `/language uk` or `/language en` still wins. Telegram's app language alone does not switch the screen. Українська and English still set that language.
 - `/privacy` — what she stores
 - `/language uk` or `/language en` — reply language when the message is unclear
 - `/dontreadme` / `/readmeplease` — stop or resume reading that person's messages
@@ -139,7 +139,7 @@ Ask her to watch, follow, or periodically check a subject. She clarifies an uncl
 | `/language uk` / `/language en` | Saved reply language |
 | `/dontreadme` / `/readmeplease` | Reading opt-out / opt-in |
 | `/memory` | Facts in this chat |
-| `/settings` | Reading, language, delete data |
+| `/settings` | Reading, language, delete data; taps keep the screen language |
 | `/tasks` | Watch tasks |
 | `/todo` | Shared work list: add, assign, status, blocker, dependency, close |
 | `/report` | Report a message (reply) |
