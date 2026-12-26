@@ -313,3 +313,29 @@ _STEP_PACES: dict[tuple[str, bool], Pace] = {
 def step_pace(key: str, reversed_: bool) -> Pace:
     """The pace of this card's step on this side."""
     return _STEP_PACES.get((key, reversed_), Pace.STEADY)
+
+
+# How a motif leans on a favorable yes/no outcome, upright then reversed.
+# +1 supports a good result, -1 supports a bad one, 0 is mixed or not a verdict.
+MOTIF_YES_NO: dict[str, tuple[int, int]] = {
+    "start": (1, -1),
+    "pause": (0, 0),
+    "care": (1, -1),
+    "order": (1, 0),
+    "choice": (0, 0),
+    "motion": (1, -1),
+    "change": (0, 0),
+    "hope": (1, 0),
+    "fog": (-1, -1),
+    "conflict": (-1, 0),
+    "burden": (-1, -1),
+    "bind": (-1, -1),
+    "plenty": (1, 0),
+    "clarity": (1, 0),
+}
+
+
+def motif_yes_no(motif: str, reversed_: bool) -> int:
+    """This motif's lean on a favorable outcome, on this side."""
+    pair = MOTIF_YES_NO.get(motif, (0, 0))
+    return pair[1] if reversed_ else pair[0]

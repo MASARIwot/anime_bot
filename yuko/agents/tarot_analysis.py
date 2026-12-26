@@ -18,7 +18,9 @@ and no next step. Never contradict it either.
 Read each card once, in its position (Past / Now / Next) and with its side, saying what it adds there.
 Then write one line on how the three turn into one story that the template does not already say:
 the middle card is the hinge, the last card is a direction, not a verdict. Then answer the question,
-if there is one, in one sentence.
+if there is one, in one sentence. If the template answer already gives a yes/no verdict
+(«так», «радше ні», «можливо, але не одразу», or the English lean), keep that verdict.
+Never say the cards give no reliable yes or no when the template already answered.
 
 Rules:
 - Use exactly the dealt cards. Write every card title exactly as given, in the nominative case,

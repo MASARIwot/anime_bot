@@ -86,3 +86,47 @@ class TarotCardMentions:
 
 def _normalized(text: str) -> str:
     return (text or "").translate(_APOSTROPHES).strip()
+
+
+_CAPTION_VERDICT = re.compile(
+    r"(?:Відповідь|Answer)[^\n:]*:\s*"
+    r"(так|радше ні|можливо, але не одразу|yes|rather no|maybe, but not right away)\b",
+    re.IGNORECASE,
+)
+_REFUSES_YES_NO = re.compile(
+    r"(?:"
+    r"не дають надійної відповіді|"
+    r"немає надійної відповіді|"
+    r"не дають відповіді\s*[«\"']?так[»\"']?\s*чи\s*[«\"']?ні|"
+    r"не можна сказати ні так ні ні|"
+    r"no reliable (?:yes(?:\s*/\s*|\s+or\s+)no|answer)|"
+    r"cannot (?:give|offer) a reliable|"
+    r"can't (?:give|offer) a reliable|"
+    r"neither yes nor no"
+    r")",
+    re.IGNORECASE,
+)
+_HARD_YES = re.compile(r"(?<![\w])(?:так|yes)(?![\w])", re.IGNORECASE)
+_HARD_NO = re.compile(r"(?<![\w])(?:радше ні|rather no)(?![\w])", re.IGNORECASE)
+
+
+def caption_yes_no_verdict(answer: str) -> str | None:
+    """The yes/no lean printed on the spread caption, if the answer line has one."""
+    match = _CAPTION_VERDICT.search(answer or "")
+    return None if match is None else match.group(1).casefold()
+
+
+def contradicts_caption_verdict(text: str, caption_answer: str) -> bool:
+    """True when a later reading refuses or reverses the caption's yes/no."""
+    verdict = caption_yes_no_verdict(caption_answer)
+    if verdict is None:
+        return False
+    body = text or ""
+    if _REFUSES_YES_NO.search(body):
+        return True
+    if verdict in {"так", "yes"} and _HARD_NO.search(body):
+        return True
+    if verdict in {"радше ні", "rather no"} and _HARD_YES.search(body):
+        # «так» is common in Ukrainian prose; only a printed answer lean counts.
+        return bool(re.search(r"(?:відповідь|answer)\b.{0,48}(?<![\w])(?:так|yes)(?![\w])", body, re.I))
+    return False

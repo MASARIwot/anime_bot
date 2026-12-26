@@ -8,6 +8,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
+from enum import StrEnum
 
 from yuko.domain.forecast import asks_for_odds
 
@@ -189,6 +190,14 @@ class TarotSpreadAsk:
         return " ".join(re.findall(r"\w+", self.raw_text.casefold()))
 
 
+class YesNoPolarity(StrEnum):
+    """What a yes/no question is asking the cards to support."""
+
+    FAVORABLE = "favorable"
+    UNFAVORABLE = "unfavorable"
+    NEUTRAL = "neutral"
+
+
 @dataclass(frozen=True, slots=True)
 class TarotQuestion:
     """What the asker wants answered, quoted back next to the reading."""
@@ -199,6 +208,11 @@ class TarotQuestion:
     @property
     def collective(self) -> bool:
         return is_collective_question(self.text)
+
+    @property
+    def polarity(self) -> YesNoPolarity:
+        """Whether a yes/no ask names a good outcome, a bad one, or neither."""
+        return yes_no_polarity(self.text)
 
 
 # «в Україні», «у Львові», "in Ukraine": a capitalized place after a preposition.
@@ -222,6 +236,58 @@ _PERSONAL = re.compile(
     r")(?![\w'’ʼ])",
     re.IGNORECASE,
 )
+
+
+# A yes/no ask about a bad result: failure, a loss, a flop.
+_UNFAVORABLE_OUTCOME = re.compile(
+    r"(?<![\w'’ʼ])(?:"
+    r"провал\w*|невдач\w*|програ\w*|зірв\w*|"
+    r"fail(?:s|ed|ure|ing)?|flop(?:s|ped)?|lose|loses|losing|lost"
+    r")(?![\w'’ʼ])",
+    re.IGNORECASE,
+)
+# A yes/no ask about a good result: success, passing, working out.
+_FAVORABLE_OUTCOME = re.compile(
+    r"(?<![\w'’ʼ])(?:"
+    r"успіх\w*|вдаст\w*|вдал\w*|зда(?:м|си|сть|мо|сте|дуть)|"
+    r"вийд\w*|вигра\w*|пройд\w*|"
+    r"succeed(?:s|ed|ing)?|success(?:ful)?|pass(?:es|ed|ing)?|win(?:s|ning)?"
+    r")(?![\w'’ʼ])",
+    re.IGNORECASE,
+)
+_NEGATION_BEFORE = re.compile(
+    r"(?<![\w'’ʼ])(?:не|not|n't)(?![\w'’ʼ])\s*$",
+    re.IGNORECASE,
+)
+
+
+def _outcome_hit(pattern: re.Pattern[str], text: str) -> bool | None:
+    """True when the stem is present, False when it is negated, None when absent."""
+    match = pattern.search(text)
+    if match is None:
+        return None
+    return _NEGATION_BEFORE.search(text[: match.start()]) is None
+
+
+def yes_no_polarity(text: str) -> YesNoPolarity:
+    """Read whether a yes/no question asks about a good result or a bad one.
+
+    «чи він провалиться чи ні» is unfavorable; «чи він матиме успіх» and
+    «чи здам я іспит» are favorable. «чи не провалиться» flips to favorable.
+    A question with both or neither stays neutral.
+    """
+    cleaned = text or ""
+    unfavorable = _outcome_hit(_UNFAVORABLE_OUTCOME, cleaned)
+    favorable = _outcome_hit(_FAVORABLE_OUTCOME, cleaned)
+    if unfavorable is True and favorable is not True:
+        return YesNoPolarity.UNFAVORABLE
+    if favorable is True and unfavorable is not True:
+        return YesNoPolarity.FAVORABLE
+    if unfavorable is False and favorable is not True:
+        return YesNoPolarity.FAVORABLE
+    if favorable is False and unfavorable is not True:
+        return YesNoPolarity.UNFAVORABLE
+    return YesNoPolarity.NEUTRAL
 
 
 def is_collective_question(text: str) -> bool:

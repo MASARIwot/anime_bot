@@ -21,6 +21,7 @@ from yuko.data.tarot_reading import (
     PACE_LEAN_UK,
     SPREAD_CUES,
     SpreadCue,
+    motif_yes_no,
     paces_clash,
     step_pace,
 )
@@ -33,6 +34,7 @@ from yuko.domain.tarot import (
     DealtSpread,
     TarotAnalysisInput,
     TarotQuestion,
+    YesNoPolarity,
 )
 
 _POSITIONS_UK = {
@@ -213,7 +215,7 @@ class TarotReader:
             return ""
         outcome = dealt[-1]
         lean = (
-            self._yes_no(dealt, english=english)
+            self._yes_no(dealt, question, english=english)
             if question.yes_no
             else self.lean(outcome, english=english)
         )
@@ -379,12 +381,29 @@ class TarotReader:
             return "Major Arcana" if english else "Старший аркан"
         return (_SUITS_EN if english else _SUITS_UK).get(suit, suit)
 
-    def _yes_no(self, dealt: tuple[DealtCard, ...], *, english: bool) -> str:
-        upright = sum(1 for hit in dealt if not hit.reversed)
-        outcome_up = not dealt[-1].reversed
-        if outcome_up and upright * 2 > len(dealt):
+    def _yes_no(
+        self,
+        dealt: tuple[DealtCard, ...],
+        question: TarotQuestion,
+        *,
+        english: bool,
+    ) -> str:
+        """A yes/no lean from the card meanings and the question, not the upright count.
+
+        Each card scores +1, 0, or -1 from its motif and side. A question about
+        a bad result («чи він провалиться») flips that score, so care and
+        invitation do not answer «так» to a failure ask.
+        """
+        score = 0
+        for hit in dealt:
+            cue = SPREAD_CUES.get(hit.key)
+            if cue is not None:
+                score += motif_yes_no(cue.motif, hit.reversed)
+        if question.polarity is YesNoPolarity.UNFAVORABLE:
+            score = -score
+        if score * 2 > len(dealt):
             return "yes" if english else "так"
-        if not outcome_up and upright * 2 < len(dealt):
+        if score * 2 < -len(dealt):
             return "rather no" if english else "радше ні"
         return "maybe, but not right away" if english else "можливо, але не одразу"
 
