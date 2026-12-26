@@ -32,38 +32,62 @@ _PRICE_WORDS = frozenset(
         "tickers",
     }
 )
-_INDEX_ASK_MARKERS = (
-    "mvs-index",
-    "mvs index",
-    "індекс",
-    "індексу",
+_MVS_ASK = re.compile(r"\bmvs(?:-|\s+)index\b")
+_INDEX_ASK = re.compile(
+    r"\b(?:index|індекс|індексу|індексом|індексі|індекси)\b"
 )
-_DIGEST_ASK_MARKERS = (
-    "дайджест",
-    "дайджесту",
-    "digest",
+_DIGEST_ASK = re.compile(
+    r"\b(?:digest|дайджест|дайджесту|дайджестом|дайджесті)\b"
 )
-_STOCK_ASK_MARKERS = (
-    "акці",
-    "stock",
-    "stocks",
-    "ticker",
-    "tickers",
-    "тікер",
+_STOCK_SHARE_ASK = re.compile(
+    r"\b(?:stocks?|акці(?:я|ї|ю|єю|ях|ям|ями|й)|tickers?|тікер(?:а|у|ом|і|и|ів)?)\b"
 )
-_PRICE_ASK_MARKERS = (
-    "ціна",
-    "ціни",
-    "ціну",
-    "price",
-    "prices",
+_PRICE_ASK = re.compile(
+    r"\b(?:prices?|ціна|ціни|ціну|ціною|ціні)\b"
 )
-_STEAM_ASK_MARKERS = ("steam", "стім", "стим")
-_INDEX_WORD = re.compile(r"\bindex\b")
-_TICKER_TOKEN = re.compile(r"\b(?:[A-Z]{2,5}(?:\.[A-Z])?|\d{4}\.T)\b")
+_STEAM_ASK = re.compile(r"\b(?:steam|стім|стим)\b")
+_NEWS_DIGEST = re.compile(r"\b(?:новин\w*|news|steam)\b")
+_IN_STOCK = re.compile(r"\b(?:in|out of)\s+stocks?\b")
+_JP_TICKER = re.compile(r"\b\d{4}\.T\b")
+_BARE_TICKER = re.compile(r"^[A-Z]{2,5}(?:\.[A-Z])?$")
+_NOT_TICKERS = frozenset(
+    {
+        "OK",
+        "AI",
+        "USA",
+        "YUKO",
+        "YOU",
+        "THE",
+        "AND",
+        "FOR",
+        "NOT",
+        "YES",
+        "NO",
+        "LOL",
+        "OMG",
+        "UA",
+        "EN",
+        "EU",
+        "UK",
+        "US",
+        "TV",
+        "PC",
+        "ID",
+        "II",
+        "III",
+        "IV",
+        "VI",
+        "VII",
+        "VIII",
+        "IX",
+        "XI",
+        "XII",
+    }
+)
 _ASK_NOISE = re.compile(
     r"\b(?:юко|yuko|youko|яка|який|які|скільки|what(?:'s| is)?|the|of|for|"
-    r"ціна|ціни|ціну|price|prices|please|будь ласка|зараз|now)\b",
+    r"ціна|ціни|ціну|ціною|price|prices|please|будь ласка|зараз|now|"
+    r"дайджест|дайджесту|digest|stock|stocks)\b",
     re.IGNORECASE,
 )
 
@@ -103,20 +127,47 @@ def looks_like_stock(text: str) -> bool:
     lower = " ".join(raw.lower().split())
     if not lower:
         return False
-    if any(marker in lower for marker in _INDEX_ASK_MARKERS) or _INDEX_WORD.search(lower):
+    if _MVS_ASK.search(lower) or _INDEX_ASK.search(lower):
         return True
-    if any(marker in lower for marker in _DIGEST_ASK_MARKERS):
+    if _STOCK_SHARE_ASK.search(lower) and not _availability_only(lower):
         return True
-    if any(marker in lower for marker in _STOCK_ASK_MARKERS):
+    if _JP_TICKER.search(raw) or _bare_ticker_ask(raw):
         return True
-    if _TICKER_TOKEN.search(raw):
+    if _DIGEST_ASK.search(lower) and _digest_is_stock_ask(lower, raw):
         return True
-    if not any(marker in lower for marker in _PRICE_ASK_MARKERS):
+    if not _PRICE_ASK.search(lower):
         return False
-    if any(marker in lower for marker in _STEAM_ASK_MARKERS):
+    if _STEAM_ASK.search(lower):
         return False
     leftover = _price_ask_leftover(raw)
     return leftover is not None
+
+
+def _availability_only(lower: str) -> bool:
+    """True when the only stock word is inventory talk such as «in stock»."""
+    if not _IN_STOCK.search(lower):
+        return False
+    stripped = _IN_STOCK.sub(" ", lower)
+    return _STOCK_SHARE_ASK.search(stripped) is None
+
+
+def _digest_is_stock_ask(lower: str, raw: str) -> bool:
+    if _NEWS_DIGEST.search(lower) and not _STOCK_SHARE_ASK.search(lower) and not _MVS_ASK.search(lower):
+        return False
+    leftover = _price_ask_leftover(raw)
+    return leftover is None or bool(_STOCK_SHARE_ASK.search(lower) or _MVS_ASK.search(lower))
+
+
+def _bare_ticker_ask(text: str) -> bool:
+    leftover = _price_ask_leftover(text)
+    if leftover is None:
+        token = re.sub(r"[?!.,:;\"'`]+", "", (text or "").strip())
+        token = " ".join(token.split())
+    else:
+        token = leftover
+    if not _BARE_TICKER.fullmatch(token):
+        return False
+    return token not in _NOT_TICKERS
 
 
 def _price_ask_leftover(text: str) -> str | None:
