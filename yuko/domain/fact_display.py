@@ -25,11 +25,15 @@ class FactDisplay:
         human = self.humanize(key)
         if not human:
             return None
+        has_cyrillic = bool(_CYRILLIC.search(human))
+        has_latin = bool(_LATIN.search(human))
+        if has_cyrillic and has_latin:
+            return None
         if language == "en":
-            if _CYRILLIC.search(human) and not _LATIN.search(human):
+            if not has_latin or " " not in human:
                 return None
             return human
-        if _CYRILLIC.search(human):
+        if has_cyrillic:
             return human
         return None
 

@@ -44,6 +44,23 @@ def test_english_ukrainian_key_shows_only_the_value() -> None:
     assert DISPLAY.line("улюблене аніме", EN_VALUE, "en") == EN_VALUE
 
 
+def test_english_mixed_script_key_shows_only_the_value() -> None:
+    assert DISPLAY.line("улюблене аніме Frieren", EN_VALUE, "en") == EN_VALUE
+
+
+def test_ukrainian_mixed_script_key_shows_only_the_value() -> None:
+    line = DISPLAY.line("favorite_anime_фрірен", UA_VALUE, "uk")
+    assert line == UA_VALUE
+    assert "favorite" not in line
+    assert "favorite_anime_фрірен" not in line
+
+
+def test_english_concatenated_key_shows_only_the_value() -> None:
+    line = DISPLAY.line("favoriteanime", EN_VALUE, "en")
+    assert line == EN_VALUE
+    assert "favoriteanime" not in line
+
+
 def _memory_stub() -> MemoryService:
     return MemoryService(facts=MagicMock(), pending=MagicMock())
 
