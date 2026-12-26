@@ -2,7 +2,7 @@
 
 Living map for humans and coding agents. Update it when a boundary or composition-root wire changes.
 
-What Yuko can do today is listed in [`capabilities.md`](capabilities.md). `/capabilities` publishes that file to Telegraph in any chat.
+What Yuko can do today is listed in [`capabilities.md`](capabilities.md). `/capabilities` publishes that file to Telegraph in any chat, splitting onto linked pages when one page would exceed 64 KiB.
 
 ## Product intent
 
@@ -200,15 +200,16 @@ Wired in the composition root: `MetricsRecorder`, `MetricsRetentionService`, `St
 | `services/docs_mermaid.py` | Extract and fingerprint Mermaid fences from published Markdown |
 | `services/docs_diagrams.py` | Markdown diagrams → verified image URLs |
 | `services/docs_markdown.py` | Repo Markdown → Telegraph Node arrays; Mermaid → `figure`/`img` when a URL exists |
-| `services/docs_publish.py` | Disk read + diagram URLs + edit-or-create for `DOC_CATALOG` (`architecture`: `en`; `capabilities`: `uk` default, `en`). Unknown language falls back to the doc's first variant |
+| `services/docs_pages.py` | Split converted nodes so each Telegraph page stays under 64 KiB; previous/next links |
+| `services/docs_publish.py` | Disk read + diagram URLs + edit-or-create for `DOC_CATALOG` (`architecture`: `en`; `capabilities`: `uk` default, `en`). Unknown language falls back to the doc's first variant. Splits onto linked pages when one page would exceed 64 KiB |
 
-Wired as `DocsPublishService` on the shared outbound session. Re-reads catalog files from disk on each `/docs` or `/capabilities`. The Docker image must include `docs/`; Compose bind-mounts only `./data`. Each catalog id and language keeps its own Telegraph path.
+Wired as `DocsPublishService` on the shared outbound session. Re-reads catalog files from disk on each `/docs` or `/capabilities`. The Docker image must include `docs/`; Compose bind-mounts only `./data`. Each catalog id and language keeps its own first Telegraph path. Continuation pages are created when needed and remembered in-process; `/docs` and `/capabilities` still reply with the first page URL.
 
 ## Config surface (rewrite)
 
 Required env: `BOT_TOKEN`, `OPENAI_API_KEY`, `DATABASE_URL` (Compose-provided), `ADMIN_IDS`, `MODERATION_CHAT_ID`, `MAINTENANCE_CHAT_ID`, `ALARM_CHAT_ID`.  
 `FEEDBACK_CHAT_ID` defaults to `MAINTENANCE_CHAT_ID`. Repeated honest gaps (catalog/Steam miss, English-only news asked in Ukrainian, repeated asks to add a capability) post a few short Ukrainian lines with a count and gap type to `FEEDBACK_CHAT_ID`. That is not moderation Support. The job does not change code, prompt rules, or deploy.  
-Optional Telegraph for `/docs` and `/capabilities`: `TELEGRAPH_ACCESS_TOKEN`, `TELEGRAPH_DOCS_PATH` (stable architecture `editPage` path), `TELEGRAPH_CAPABILITIES_PATH` (stable Ukrainian capabilities `editPage` path, the default page), `TELEGRAPH_CAPABILITIES_EN_PATH` (stable English capabilities `editPage` path), `TELEGRAPH_AUTHOR_NAME` (default `Yuko`), `TELEGRAPH_API_BASE` (default `https://api.telegra.ph`). Without token/path the bot creates an account and page per process.  
+Optional Telegraph for `/docs` and `/capabilities`: `TELEGRAPH_ACCESS_TOKEN`, `TELEGRAPH_DOCS_PATH` (stable architecture `editPage` path), `TELEGRAPH_CAPABILITIES_PATH` (stable Ukrainian capabilities `editPage` path, the default page), `TELEGRAPH_CAPABILITIES_EN_PATH` (stable English capabilities `editPage` path), `TELEGRAPH_AUTHOR_NAME` (default `Yuko`), `TELEGRAPH_API_BASE` (default `https://api.telegra.ph`). Without token/path the bot creates an account and page per process. Those paths are the first page of each document; extra pages are linked from it when the converted JSON would exceed Telegraph's 64 KiB cap.  
 Optional `STOCK_API_URL` for MVS-Index. Silent API stays unavailable. `stock` only for price, ticker, index, or digest. «Аналіз юко» skips the digest.  
 **Only numeric Telegram IDs matter**; chat display names are irrelevant to config.
 
@@ -251,8 +252,8 @@ Automatic join/bot checks (Telegram practice: `User.is_bot`, `new_chat_members`,
 ## `/docs` and `/capabilities` (any chat)
 
 - Available in any chat, including café, moderation, maintenance, and DMs. No `ADMIN_IDS` or `MAINTENANCE_CHAT_ID` check.
-- `/docs` reads `docs/architecture.md`. `/capabilities` reads `docs/capabilities.uk.md` (Ukrainian, default) or `docs/capabilities.md` (English). `CommandService.reference_language` (`services/language.reference_language`) picks English only for `/capabilities en` or a saved `/language en`; Telegram's `language_code` alone does not switch the page. The publish-failure reply uses the same language. Both re-read disk on every call (fresh after deploy), publish via the same Telegraph path (`integrations/telegraph.py` + `services/docs_publish.py` + `services/docs_markdown.py`), and reply with a plain `telegra.ph` URL (Instant View / page — not a Mini App).
-- Prefer `editPage` when `TELEGRAPH_ACCESS_TOKEN` is set together with `TELEGRAPH_DOCS_PATH` (`/docs`) or `TELEGRAPH_CAPABILITIES_PATH` / `TELEGRAPH_CAPABILITIES_EN_PATH` (`/capabilities` Ukrainian / English); otherwise create a page (token/path remembered in-process). Edit failure falls back to create. The three pages stay separate.
+- `/docs` reads `docs/architecture.md`. `/capabilities` reads `docs/capabilities.uk.md` (Ukrainian, default) or `docs/capabilities.md` (English). `CommandService.reference_language` (`services/language.reference_language`) picks English only for `/capabilities en` or a saved `/language en`; Telegram's `language_code` alone does not switch the page. The publish-failure reply uses the same language. Both re-read disk on every call (fresh after deploy), publish via the same Telegraph path (`integrations/telegraph.py` + `services/docs_publish.py` + `services/docs_markdown.py` + `services/docs_pages.py`), and reply with a plain `telegra.ph` URL (Instant View / page — not a Mini App). The source files stay complete on GitHub; Telegraph gets the same full document.
+- Prefer `editPage` when `TELEGRAPH_ACCESS_TOKEN` is set together with `TELEGRAPH_DOCS_PATH` (`/docs`) or `TELEGRAPH_CAPABILITIES_PATH` / `TELEGRAPH_CAPABILITIES_EN_PATH` (`/capabilities` Ukrainian / English); otherwise create a page (token/path remembered in-process). Edit failure falls back to create. The three first pages stay separate. Telegraph caps one page at 64 KiB of content JSON. When a document is larger, `/docs` and `/capabilities` publish linked continuation pages and still reply with the first page URL. Each published page stays under that cap.
 - Mermaid fences stay source in this file for GitHub. `/docs` asks mermaid.ink (Kroki if needed) for a PNG and embeds that HTTPS image on the Telegraph page. Telegraph does not run Mermaid. A render miss leaves the fence as a `pre` block.
 
 ## Work list (`/todo`)
@@ -293,7 +294,7 @@ Known themes:
 - **Steam news** — `/news` stays anime. «новини Steam», «що нового в іграх», and a Steam row on the anime news board open official headlines. Named asks, including dotted titles, use store lookup, then RSS. Seeded unnamed board. Empty or EN-only feeds stay honest. Bare «що нового?» / «коротко: що нового?» stay chat. `steam_news` only for Steam/game news; returned headlines are live evidence. «Аналіз юко» stays ordinary chat. Free-text Steam news must not fall through to DuckDuckGo.
 - **Ambiguous names** — `entity_lookup` chains exact franchise name → Steam → weaker franchise whole-token hit → anime → web; do not build a catalog embedding index for this. A partial catalog token such as Hades → Hades Breaching Drill must not hide the Steam game.
 - **Polls** — a free-text ask such as «зроби опитування» drafts a UA question and 2–6 options from recent chat, then shows Send / Fix / Cancel. A clear «меню з кнопочками» ask uses that same draft menu. Named catalog menus stay on catalog browse. The poll path runs before the reply model. Callback copy follows the draft language (café default Ukrainian unless the user saved English). The native `sendPoll` goes out only after confirm, unless the ask already gave the exact question and options. One open draft per user. A 90-second cooldown blocks an accidental repeat of the same ask or the same draft.
-- **Language** — ~99% traffic is Ukrainian. Reply language follows the caption; captionless media uses saved `/language`, else Ukrainian. Slash commands default to saved language, else UA. `/language en` still wins. Watch, `/tasks`, memory, and `/settings` taps keep the screen language unless `/language` is saved.
+- **Language** — ~99% real traffic is Ukrainian; prefer UA for user-facing `/tasks` and similar UX examples; keep EN catalogs working. Reply language follows the caption or text; captionless media uses saved `/language`, else Ukrainian. Telegram `language_code=en` is not a saved English choice. Slash commands in groups and in the direct chat use saved `preferred_language`, else UA even when Telegram `language_code=en`. Explicit `/language en` still wins. Watch setup and `/tasks` callbacks keep the watch-flow language the same way poll and menu callbacks keep their draft or board language. Memory Save / Skip / Delete / Forget / page taps, and `/settings` reading / delete taps, keep the screen language unless `/language` is saved; default Ukrainian. Language buttons on `/settings` still set the chosen language.
 
 ## Out of scope for drive-by changes
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
@@ -11,6 +10,12 @@ import pytest
 from yuko.integrations.telegraph import TelegraphAccount, TelegraphError, TelegraphPage
 from yuko.services.docs_markdown import markdown_title_and_nodes
 from yuko.services.docs_mermaid import extract_mermaid_blocks, mermaid_digest
+from yuko.services.docs_pages import (
+    TELEGRAPH_CONTENT_LIMIT,
+    linked_page_nodes,
+    split_telegraph_nodes,
+    telegraph_payload_size,
+)
 from yuko.services.docs_publish import DOC_CATALOG, DocsPublishService, REPO_ROOT
 from yuko.services.language import detect_language
 from yuko.settings import ConfigLoader
@@ -60,9 +65,11 @@ def test_capabilities_pages_stay_in_step() -> None:
 def test_ukrainian_capabilities_page_reads_ukrainian() -> None:
     markdown = _capabilities("uk")
     title, nodes = markdown_title_and_nodes(markdown)
-    payload = json.dumps(nodes, ensure_ascii=False).encode("utf-8")
+    pages = _linked_pages(nodes, language="uk")
     assert title.startswith("Що вміє Юко")
-    assert len(payload) < 64 * 1024
+    assert pages
+    for page in pages:
+        assert telegraph_payload_size(page) < TELEGRAPH_CONTENT_LIMIT
     assert detect_language(markdown) == "uk"
     for english_heading in ("## Who she is", "## Commands", "## Lookups", "| What it does |"):
         assert english_heading not in markdown
@@ -197,20 +204,33 @@ def test_mermaid_with_image_url_becomes_figure() -> None:
     assert image["attrs"]["src"] == url
 
 
+def _linked_pages(nodes: list, *, language: str) -> list[list]:
+    chunks = split_telegraph_nodes(nodes, language=language)
+    if len(chunks) == 1:
+        return chunks
+    urls = [f"https://telegra.ph/Doc-{index + 1}" for index in range(len(chunks))]
+    return linked_page_nodes(chunks, urls, language=language)
+
+
+def _assert_pages_under_cap(pages: list[list]) -> None:
+    assert pages
+    for page in pages:
+        assert telegraph_payload_size(page) < TELEGRAPH_CONTENT_LIMIT
+
+
 def test_capabilities_telegraph_payload_stays_under_64kb() -> None:
     markdown = (REPO_ROOT / "docs" / "capabilities.md").read_text(encoding="utf-8")
     title, nodes = markdown_title_and_nodes(markdown)
-    payload = json.dumps(nodes, ensure_ascii=False).encode("utf-8")
+    pages = _linked_pages(nodes, language="en")
     assert title.startswith("Yuko capabilities")
-    assert payload
-    assert len(payload) < 64 * 1024
+    _assert_pages_under_cap(pages)
     assert "/capabilities" in markdown
     assert "/taro" in markdown
     assert "tarot spread" in markdown
     assert "розклади карти таро" in markdown.lower()
 
 
-def test_architecture_telegraph_payload_stays_under_64kb() -> None:
+def test_architecture_telegraph_pages_stay_under_64kb() -> None:
     markdown = (REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
     blocks = extract_mermaid_blocks(markdown)
     urls = {
@@ -218,16 +238,46 @@ def test_architecture_telegraph_payload_stays_under_64kb() -> None:
         for block in blocks
     }
     _title, nodes = markdown_title_and_nodes(markdown, diagram_urls=urls)
-    payload = json.dumps(nodes, ensure_ascii=False).encode("utf-8")
-    assert len(payload) < 64 * 1024
-    figures = [node for node in nodes if isinstance(node, dict) and node.get("tag") == "figure"]
+    pages = _linked_pages(nodes, language="en")
+    _assert_pages_under_cap(pages)
+    figures = [
+        node
+        for page in pages
+        for node in page
+        if isinstance(node, dict) and node.get("tag") == "figure"
+    ]
     assert len(figures) == 3
     assert not any(
         isinstance(node, dict)
         and node.get("tag") == "pre"
         and "flowchart" in str(node.get("children"))
-        for node in nodes
+        for page in pages
+        for node in page
     )
+
+
+def test_architecture_source_can_grow_past_one_telegraph_page() -> None:
+    markdown = (REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
+    grown = markdown + "\n\n## Extra living note\n\n" + ("Accurate architecture sentence. " * 400)
+    _title, nodes = markdown_title_and_nodes(grown)
+    assert telegraph_payload_size(nodes) >= TELEGRAPH_CONTENT_LIMIT
+    pages = _linked_pages(nodes, language="en")
+    assert len(pages) >= 2
+    _assert_pages_under_cap(pages)
+    assert "Accurate architecture sentence." in str(pages[-1])
+    assert "Next page" in str(pages[0])
+    assert "Previous page" in str(pages[1])
+
+
+def test_ukrainian_capabilities_source_can_grow_past_one_telegraph_page() -> None:
+    markdown = (REPO_ROOT / "docs" / "capabilities.uk.md").read_text(encoding="utf-8")
+    grown = markdown + "\n\n## Додаткова нотатка\n\n" + ("Точне речення про можливості. " * 400)
+    _title, nodes = markdown_title_and_nodes(grown)
+    pages = _linked_pages(nodes, language="uk")
+    assert len(pages) >= 2
+    _assert_pages_under_cap(pages)
+    assert "Наступна сторінка" in str(pages[0])
+    assert "Попередня сторінка" in str(pages[1])
 
 
 @pytest.mark.asyncio
@@ -446,3 +496,81 @@ async def test_publish_english_capabilities_without_path_creates_its_own_page(
     assert again.mode == "edit"
     assert again.path == english.path
     assert [item["path"] for item in client.edited] == [english.path]
+
+
+def _oversized_markdown(title: str, heading: str, sentence: str) -> str:
+    sections = [
+        f"## {heading} {index}\n\n{sentence * 80}"
+        for index in range(24)
+    ]
+    return f"# {title}\n\n" + "\n\n".join(sections)
+
+
+@pytest.mark.asyncio
+async def test_publish_splits_oversized_architecture_across_linked_pages(
+    settings: ConfigLoader, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    client = FakeTelegraph()
+    docs = DocsPublishService(settings, client, repo_root=tmp_path, diagrams=_NoDiagrams())
+
+    result = await docs.publish("architecture")
+
+    assert result.url.startswith("https://telegra.ph/")
+    assert result.path == client.created[0]["path"]
+    assert len(client.created) >= 2
+    first_linked = next(
+        item for item in reversed(client.edited) if item["path"] == result.path
+    )
+    assert telegraph_payload_size(first_linked["content"]) < TELEGRAPH_CONTENT_LIMIT
+    assert "Next page" in str(first_linked["content"])
+    second = client.created[1]
+    second_linked = next(
+        item for item in reversed(client.edited) if item["path"] == second["path"]
+    )
+    assert telegraph_payload_size(second_linked["content"]) < TELEGRAPH_CONTENT_LIMIT
+    assert "Previous page" in str(second_linked["content"])
+    assert "living map keeps this accurate sentence" in str(client.created[0]["content"]) + str(
+        client.created[1]["content"]
+    )
+
+    again = await docs.publish("architecture")
+    assert again.mode == "edit"
+    assert again.path == result.path
+    assert again.url == result.url
+
+
+@pytest.mark.asyncio
+async def test_publish_splits_oversized_ukrainian_capabilities(
+    settings: ConfigLoader, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "capabilities.uk.md").write_text(
+        _oversized_markdown(
+            "Що вміє Юко",
+            "Розділ",
+            "Точне речення про можливості Юко. ",
+        ),
+        encoding="utf-8",
+    )
+    client = FakeTelegraph()
+    docs = DocsPublishService(settings, client, repo_root=tmp_path, diagrams=_NoDiagrams())
+
+    result = await docs.publish("capabilities")
+
+    assert result.language == "uk"
+    assert result.url.startswith("https://telegra.ph/")
+    assert len(client.created) >= 2
+    first_linked = next(
+        item for item in reversed(client.edited) if item["path"] == result.path
+    )
+    assert "Наступна сторінка" in str(first_linked["content"])
+    assert telegraph_payload_size(first_linked["content"]) < TELEGRAPH_CONTENT_LIMIT

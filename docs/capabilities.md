@@ -2,7 +2,7 @@
 
 Living list of what Yuko can do today. Prefer this file over `/help` when they disagree. Module boundaries live in `docs/architecture.md`. The Ukrainian page is `docs/capabilities.uk.md`; update both files in the same change that adds, removes, or changes user-visible behavior.
 
-Open this page in any Telegram chat with `/capabilities`. Yuko publishes it through the same Telegraph path as `/docs` and replies with the page URL. The page is Ukrainian unless the person chose English: `/capabilities en` or a saved `/language en` opens this English page, and `/capabilities uk` opens the Ukrainian one. Telegram's app language alone does not switch it. `/docs` publishes the architecture page.
+Open this page in any Telegram chat with `/capabilities`. Yuko publishes it through the same Telegraph path as `/docs` and replies with the first page URL. If the page is longer than Telegraph's 64 KiB cap, the rest continues on linked pages. The page is Ukrainian unless the person chose English: `/capabilities en` or a saved `/language en` opens this English page, and `/capabilities uk` opens the Ukrainian one. Telegram's app language alone does not switch it. `/docs` publishes the architecture page the same way.
 
 ## Who she is
 
@@ -144,8 +144,8 @@ Ask her to watch, follow, or periodically check a subject. She clarifies an uncl
 | `/todo` | Shared work list: add, assign, status, blocker, dependency, close |
 | `/report` | Report a message (reply) |
 | `/moderate` | Send a member's message to Support (reply) |
-| `/docs` | Architecture page on Telegraph (any chat) |
-| `/capabilities` | Capabilities page on Telegraph (any chat); Ukrainian by default, `/capabilities en` for English |
+| `/docs` | Architecture on Telegraph (any chat); linked pages when the document is long |
+| `/capabilities` | Capabilities on Telegraph (any chat); Ukrainian by default, `/capabilities en` for English; linked pages when the document is long |
 | `/taro` | Three-card tarot spread (any chat), with an opt-in «Аналіз Юко» button; `/taro day` is the card of the day |
 | `/stats` | Operator metrics table (last 6h, 🟢 / 🟡 / 🔴). `ADMIN_IDS` in `MAINTENANCE_CHAT_ID` only. Shown on that admin's Maintenance command menu |
 | `/menu_add` `/menu_remove` `/menu_price` `/menu_show_admin` | Café menu edits. `ADMIN_IDS` only. Shown on the staff command menu, not the public one |
@@ -163,4 +163,4 @@ Public auto-moderation stays rare: spam, abuse, and bots.
 
 ## Keeping this doc alive
 
-When a change alters what a person can ask, tap, or receive, update the matching section here and in `docs/capabilities.uk.md` in the same PR. List live behavior on `main`. Keep the file short.
+When a change alters what a person can ask, tap, or receive, update the matching section here and in `docs/capabilities.uk.md` in the same PR. List live behavior on `main`. The source file can keep growing; Telegraph publish splits a long page.
