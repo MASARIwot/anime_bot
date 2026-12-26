@@ -2,14 +2,14 @@
 
 Living map for humans and coding agents. Update it when a boundary or composition-root wire changes.
 
-What Yuko can do today is listed in [`capabilities.md`](capabilities.md). `/capabilities` publishes that file to Telegraph in any chat. Update that file in the same change that alters user-visible behavior.
+What Yuko can do today is listed in [`capabilities.md`](capabilities.md). `/capabilities` publishes that file to Telegraph in any chat.
 
 ## Product intent
 
 - **Yuko** is a multi-chat anime café Telegram bot (Ukrainian + English).
 - Milder persona in groups, freer in DMs. Group tone is PG-17 (bolder than PG-13, not explicit). DMs may use unrestricted adult tone when the user steers; group replies stay on the group rail.
 - Café voice stays light and funny (sometimes flirty); public auto-moderation is rare — hard line for spam/abuse/bots only.
-- Group model replies may use a trailing emoji, but a smiley is never required. Consecutive group replies do not reuse the same trailing emoji: omit it or pick a different one (`domain/reply_style.py`). The persona prompt states that rule; the turn pipeline drops a repeated closer before send.
+- Group model replies may use a trailing emoji, but a smiley is never required. Consecutive group replies do not reuse the same trailing emoji: omit it or pick a different one (`domain/reply_style.py`).
 - Short questions and short reactions get a brief take (`domain/reply_length.py`). In groups, ordinary chat stays brief too: a short answer, a light joke or light flirt when it fits, then stop. A joke or tease in the room gets that tone back, not a lecture or a stacked apology. A real request can still get a fuller answer. Group replies stay PG-17 and on the asked topic. A news, vote, or award claim that this turn's live results did not return is dropped (`domain/news_claim.py`). Do not invent legal or news facts.
 - In groups, who a line is for is decided once (see [Reply gate and turn admission](#reply-gate-and-turn-admission)). A short nameless follow-up from the person she just answered still reaches her; a line that names, @mentions, or replies to another member never takes an unnamed path.
 - A flirt inside her presence window answers from a tiered PG-17 café pool (`services/cafe_flirt.py`), not a new model call: a compliment gets a warm flirt back, a bold come-on gets a tease, and an explicit line gets the café-rules refusal. The picker skips the lines that chat heard recently (`ReplyClock`). The same tease again, or another flirt within **3 minutes** of her last flirt answer in that chat, stays silent. A real ask in that window (catalog menu, her name, a reply to her) still gets the normal reply. An unnamed flirt with no open window stays silent, because in a group «ти» is usually someone else. Named, mentioned, and reply-to-bot flirts stay on the reply model.
@@ -23,7 +23,7 @@ What Yuko can do today is listed in [`capabilities.md`](capabilities.md). `/capa
 
 One process: `python -m yuko.main` (Docker image `CMD` and Compose `command`). Store: Postgres via SQLAlchemy async + asyncpg; Alembic runs on startup.
 
-The pre-rewrite SQLite + LangGraph bot (`main.py`, `agent/`, `handlers/`, `services/`, `config.py`, `persona.py`) is gone. `tests/test_entrypoint.py` fails CI if any of those paths return, if the image `CMD` stops running `yuko.main`, or if the Dockerfile copies them.
+The pre-rewrite SQLite bot is gone. `tests/test_entrypoint.py` fails CI if those paths return or the image `CMD` stops running `yuko.main`.
 
 ## Stack defaults (rewrite)
 
@@ -214,7 +214,7 @@ Optional `STOCK_API_URL` for MVS-Index. Silent API stays unavailable. `stock` on
 
 ## Discussion memory
 
-The scheduler still runs summaries about every five minutes. A topic no longer waits for 80 stored lines. `SummaryService` looks at lines that left the 30-line live window, or at a topic quiet for 10 minutes, splits idle gaps, and writes a closed summary only when a stretch has enough non-chatter talk. `GroupTalkMemoryPolicy` marks an open group talk memorable when people addressed Yuko or she already replied, and the stretch has enough non-chatter substance. That open talk is stored as a running `chat_open` summary and updated as the talk continues, so later turns still have it after the live window moves on. When the talk closes, the running row becomes a normal chat summary. Chatter-only traffic, including greetings aimed at her, stays out. Retention uses the same importance gate before raw messages expire. Summaries stay scoped to `chat_id` + `thread_id`. Ukrainian talks stay Ukrainian. Recall puts up to five of them into the later-turn prompt; embeddings rank them when present, otherwise recency wins. Facts come only from remember candidates. Group confirmations stay private (ephemeral, then DM); one public notice a day. Group Save / Skip uses «Гаразд.» with no media.
+The scheduler still runs summaries about every five minutes. A topic no longer waits for 80 stored lines. `SummaryService` looks at lines that left the 30-line live window, or at a topic quiet for 10 minutes, splits idle gaps, and writes a closed summary only when a stretch has enough non-chatter talk. `GroupTalkMemoryPolicy` marks an open group talk memorable when people addressed Yuko or she already replied, and the stretch has enough non-chatter substance. That open talk is stored as a running `chat_open` summary and updated as the talk continues, so later turns still have it after the live window moves on. When the talk closes, the running row becomes a normal chat summary. Chatter-only traffic, including greetings aimed at her, stays out. Retention uses the same importance gate before raw messages expire. Summaries stay scoped to `chat_id` + `thread_id`. Ukrainian talks stay Ukrainian. Recall puts up to five of them into the later-turn prompt; embeddings rank them when present, otherwise recency wins. Facts come only from remember candidates. `FactDisplay` (`domain/fact_display.py`) shows confirmation, Save, `/memory`, and grouped `/settings` facts in ordinary language and never prints a raw storage key. Group confirmations stay private (ephemeral, then DM); one public notice a day. Group Save / Skip uses «Гаразд.» with no media.
 
 ## Tests and ops
 
