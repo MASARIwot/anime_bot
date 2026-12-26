@@ -71,6 +71,10 @@ def test_live_potter_ask_is_a_failure_yes_no() -> None:
     assert yes_no_polarity("чи матч буде програним") is YesNoPolarity.UNFAVORABLE
     assert yes_no_polarity("чи не буде провалу") is YesNoPolarity.FAVORABLE
     assert yes_no_polarity("чи не матиме успіху") is YesNoPolarity.UNFAVORABLE
+    assert yes_no_polarity("чи не він провалиться") is YesNoPolarity.FAVORABLE
+    assert yes_no_polarity("чи не буде в нього провалу") is YesNoPolarity.FAVORABLE
+    assert yes_no_polarity("чи не матиме він успіху") is YesNoPolarity.UNFAVORABLE
+    assert yes_no_polarity("won't he fail") is YesNoPolarity.FAVORABLE
     assert yes_no_polarity("без сумніву чи він провалиться") is YesNoPolarity.UNFAVORABLE
     assert yes_no_polarity("чи не запізниться і чи провалиться") is YesNoPolarity.UNFAVORABLE
     assert yes_no_polarity("без провалу") is YesNoPolarity.FAVORABLE
@@ -198,6 +202,16 @@ def test_maybe_caption_rejects_a_later_hard_yes_or_no() -> None:
     assert contradicts_caption_verdict("Радше ні, іспит не складу.", caption)
     kept = "Можливо, але не одразу: карти просять не поспішати з висновком."
     assert not contradicts_caption_verdict(kept, caption)
+    hedged = "Відповідь: так, можливо, але не одразу. Карти просять не поспішати."
+    assert not contradicts_caption_verdict(hedged, caption)
+    english_caption = (
+        "Answer to “will I pass the exam”: maybe, but not right away. "
+        "The cards show a pause."
+    )
+    english_hedged = (
+        "Answer: yes, maybe, but not right away. The cards ask not to rush."
+    )
+    assert not contradicts_caption_verdict(english_hedged, english_caption)
 
 
 def test_reliability_hedge_keeps_the_caption_verdict() -> None:
@@ -218,5 +232,21 @@ def test_reliability_hedge_keeps_the_caption_verdict() -> None:
     )
     assert not contradicts_caption_verdict(
         "Rather no. The cards cannot give a reliable date.",
+        english_caption,
+    )
+    assert contradicts_caption_verdict(
+        'The cards cannot give a reliable "yes" or "no".',
+        english_caption,
+    )
+    assert contradicts_caption_verdict(
+        "They can’t offer a reliable yes or no.",
+        english_caption,
+    )
+    assert contradicts_caption_verdict(
+        "They canʼt offer a reliable yes or no.",
+        english_caption,
+    )
+    assert contradicts_caption_verdict(
+        "No reliable “yes” or “no”.",
         english_caption,
     )

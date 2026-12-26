@@ -262,19 +262,49 @@ _FAVORABLE_OUTCOME = re.compile(
     r")(?![\w'’ʼ])",
     re.IGNORECASE,
 )
-# A cue only flips the outcome it sits next to: «не буде провалу», "won't fail".
-# «без сумніву чи він провалиться» keeps the failure lean.
-_NEGATION_BEFORE_OUTCOME = re.compile(
-    r"(?:"
-    r"(?:(?<![\w'’ʼ])(?:не|без|not|no|without)|n't)\s+"
-    r"(?:(?:буде|будеш|будемо|будете|будуть|матиме|матиму|матимеш|матимемо|"
-    r"матимете|матимуть|be|been|a|an|the|any)\s+){0,3}"
-    r"|"
-    r"(?<![\w'’ʼ])(?:уникн\w*|уника\w*|avoid(?:s|ed|ing)?)\s+"
-    r"(?:(?:a|an|the|any)\s+)?"
+# A cue flips the outcome across ordinary subjects and auxiliaries:
+# «не він провалиться», «не буде в нього провалу», "won't he fail".
+# A cue in an earlier clause, or behind a content word, does not.
+_CLAUSE_BREAK = re.compile(r"[,;:.!?…]|\b(?:і|й|та|and|or)\b", re.IGNORECASE)
+_NEGATION_WORD = re.compile(
+    r"^(?:не|без|not|no|without|cannot|уникн\w*|уника\w*|avoid(?:s|ed|ing)?)$",
+    re.IGNORECASE,
+)
+_NEGATION_FILLER = re.compile(
+    r"^(?:"
+    r"він|вона|воно|вони|я|ти|ми|ви|мене|мені|мною|тебе|тобі|"
+    r"нього|неї|них|нас|вас|нам|вам|"
+    r"в|у|на|до|з|із|зі|для|про|"
+    r"буде|будеш|будемо|будете|будуть|буду|"
+    r"матиме|матиму|матимеш|матимемо|матимете|матимуть|"
+    r"може|можуть|"
+    r"he|she|it|they|we|you|i|him|her|them|me|us|"
+    r"a|an|the|any|be|been|being|will|would|do|does|did|"
+    r"have|has|had|is|are|am|can|could|should|there"
     r")$",
     re.IGNORECASE,
 )
+_NEGATION_FILLER_LIMIT = 6
+
+
+def _is_negation_cue(word: str) -> bool:
+    folded = word.casefold()
+    return bool(
+        _NEGATION_WORD.fullmatch(folded) or folded.endswith(("n't", "n’t", "nʼt"))
+    )
+
+
+def _negated_nearby(prefix: str) -> bool:
+    clause = _CLAUSE_BREAK.split(prefix)[-1]
+    words = re.findall(r"[\w'’ʼ]+", clause)
+    skipped = 0
+    for word in reversed(words):
+        if _is_negation_cue(word):
+            return True
+        if skipped >= _NEGATION_FILLER_LIMIT or _NEGATION_FILLER.fullmatch(word) is None:
+            return False
+        skipped += 1
+    return False
 
 
 def _outcome_hit(pattern: re.Pattern[str], text: str) -> bool | None:
@@ -282,7 +312,7 @@ def _outcome_hit(pattern: re.Pattern[str], text: str) -> bool | None:
     match = pattern.search(text)
     if match is None:
         return None
-    return _NEGATION_BEFORE_OUTCOME.search(text[: match.start()]) is None
+    return not _negated_nearby(text[: match.start()])
 
 
 def yes_no_polarity(text: str) -> YesNoPolarity:
