@@ -136,6 +136,18 @@ def test_due_parser_covers_date_only_datetime_and_clear() -> None:
     assert isinstance(timed, DueMoment) and timed.has_time
     local = timed.at.astimezone(KYIV)
     assert local.hour == 18 and local.minute == 0
+    january = parse_due_text("05.01", FROZEN_NOW)
+    assert isinstance(january, DueMoment) and not january.has_time
+    assert january.at.astimezone(KYIV).date().isoformat() == "2027-01-05"
+    january_timed = parse_due_text("05.01 09:30", FROZEN_NOW)
+    assert isinstance(january_timed, DueMoment) and january_timed.has_time
+    assert january_timed.at.astimezone(KYIV).isoformat().startswith("2027-01-05T09:30")
+    explicit_past = parse_due_text("05.01.2026", FROZEN_NOW)
+    assert isinstance(explicit_past, DueMoment)
+    assert explicit_past.at.astimezone(KYIV).date().isoformat() == "2026-01-05"
+    same_day_past_time = parse_due_text("26.12 11:00", FROZEN_NOW)
+    assert isinstance(same_day_past_time, DueMoment)
+    assert same_day_past_time.at.astimezone(KYIV).date().isoformat() == "2026-12-26"
     assert parse_due_text("none", FROZEN_NOW) == "clear"
     assert parse_due_text("без дати", FROZEN_NOW) == "clear"
     assert parse_due_text("коли вийде", FROZEN_NOW) is None
@@ -453,7 +465,7 @@ async def test_overdue_open_item_is_marked_and_closed_keeps_the_date(sessions) -
     repo = PostgresWorkItemRepository(sessions)
     await work.handle_command("add Молоко", _ctx())
     item_id = (await repo.list_in_thread(-100, 0))[0].id
-    await work.handle_command(f"{item_id} due 25.12", _ctx())
+    await work.handle_command(f"{item_id} due 25.12.2026", _ctx())
     listed = await work.handle_command("", _ctx())
     assert "прострочено" in listed.text
     shown = await work.handle_command(str(item_id), _ctx())

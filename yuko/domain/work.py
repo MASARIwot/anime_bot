@@ -183,8 +183,10 @@ def parse_due_text(raw: str | None, now: datetime) -> DueMoment | str | None:
         year = today.year if year_raw is None else int(year_raw)
         if year < 100:
             year += 2000
+        month = int(matched.group("month"))
+        day_num = int(matched.group("day"))
         try:
-            day = date(year, int(matched.group("month")), int(matched.group("day")))
+            day = date(year, month, day_num)
         except ValueError:
             return None
         if matched.group("hour") is not None:
@@ -193,6 +195,11 @@ def parse_due_text(raw: str | None, now: datetime) -> DueMoment | str | None:
             if hour > 23 or minute > 59:
                 return None
             clock = time(hour, minute)
+        if year_raw is None and day < today:
+            try:
+                day = date(year + 1, month, day_num)
+            except ValueError:
+                return None
 
     if clock is None:
         local = datetime.combine(day, time(0, 0), tzinfo=DUE_ZONE)
