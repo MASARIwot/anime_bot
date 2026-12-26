@@ -25,8 +25,18 @@ _STOCK_GUIDE = (
     "Use only the stored facts the tool returns, including as_of, session date, currency, and the stale flag. "
     "A mixed ticker list may have a null envelope currency. Keep the demo wording. "
     "This is not a buy signal. If the tool says the data is unavailable, say that briefly. "
-    "Do not invent prices."
+    "Do not invent prices. A line about Yuko herself, including «Аналіз юко», stays ordinary "
+    "conversation and leaves MVS-Index unfetched."
 )
+
+
+def _offer_stock_tool(
+    ctx: RunContext[AgentDeps], tool_def: ToolDefinition
+) -> ToolDefinition | None:
+    """Hide stock unless this turn actually offered the tool."""
+    if ctx.deps.stock is None:
+        return None
+    return tool_def
 
 
 class ReplyGenerator(Protocol):
@@ -92,7 +102,7 @@ class PydanticReplyAgent:
             return await tool.as_text(query=game, language=language)
 
     def _register_stock_tool(self) -> None:
-        @self._agent.tool
+        @self._agent.tool(prepare=_offer_stock_tool)
         async def stock(
             ctx: RunContext[AgentDeps],
             kind: str | None = None,
@@ -104,12 +114,12 @@ class PydanticReplyAgent:
             if tool is None:
                 if language == "en":
                     return (
-                        "MVS-Index data is unavailable right now. "
-                        "Say briefly that the data is unavailable. Do not invent prices."
+                        "This turn is ordinary chat. Do not mention MVS-Index or invent prices. "
+                        "Answer the user's line."
                     )
                 return (
-                    "Дані MVS-Index зараз недоступні. "
-                    "Коротко скажи, що дані недоступні. Не вигадуй ціни."
+                    "Цей хід — звичайна розмова. Не згадуй MVS-Index і не вигадуй ціни. "
+                    "Відповідай на рядок людини."
                 )
             return await tool.as_text(kind=kind, symbol=symbol, language=language)
 

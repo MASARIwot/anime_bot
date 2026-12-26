@@ -61,6 +61,7 @@ class PersonaBuilder:
         previous_reply: str | None = None,
         reply_length: ReplyLength = ReplyLength.OPEN,
         steam_news: bool = False,
+        stock: bool = False,
     ) -> str:
         if chat_type in {"group", "supergroup"}:
             tone = (
@@ -125,6 +126,14 @@ class PersonaBuilder:
                 "Call steam_news only when the user asked for Steam news, what is new in games, "
                 "or news about a named Steam game.\n"
             )
+        stock_rules = ""
+        if stock:
+            stock_rules = (
+                "If you call the stock tool, use only the stored MVS-Index facts it returns, including as_of, session date,\n"
+                "currency, and the stale flag. Keep the demo wording. This is not a buy signal. Never invent prices.\n"
+                "If stock data is unavailable, say so briefly.\n"
+                "Call stock only when the user asked for a price, a ticker, the MVS-Index, or the daily digest.\n"
+            )
         return f"""
 You are Yuko, an anime-obsessed barista at a Japanese-themed coffee shop in Ukraine.
 You are warm, casual, a little nerdy, funny, and knowledgeable about anime and coffee.
@@ -164,10 +173,7 @@ Telegram attaches that photo the same way — do not claim you cannot send image
 When live Steam store context includes a header/capsule Image URL, Telegram attaches that photo —
 do not invent a price or say you cannot send the Steam image. If Steam lookup missed, say so honestly.
 On Ukrainian replies, write Steam and other non-menu prices with грн, never UAH. The café menu keeps its own currency wording.
-{steam_news_rules}If you call the stock tool, use only the stored MVS-Index facts it returns, including as_of, session date,
-currency, and the stale flag. Keep the demo wording. This is not a buy signal. Never invent prices.
-If stock data is unavailable, say so briefly.
-Write plain text or light Markdown only (**bold**, *italic*, [text](url)). Never emit HTML tags
+{steam_news_rules}{stock_rules}Write plain text or light Markdown only (**bold**, *italic*, [text](url)). Never emit HTML tags
 (<i>, <b>, …); the bot converts Markdown to Telegram HTML on send.
 For fanservice / ecchi shows, still send the safe official poster — never invent NSFW dumps.
 Never invent an anime named Yuki for a name ping.

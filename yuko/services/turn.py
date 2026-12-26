@@ -100,7 +100,7 @@ from yuko.services.steam_news import (
     reply_may_fetch_steam_news,
     steam_news_ask_from_text,
 )
-from yuko.services.stock import StockCaller, format_stock_context
+from yuko.services.stock import StockCaller, format_stock_context, reply_may_fetch_stock
 from yuko.services.work import WorkContext
 from yuko.services.web_ask import (
     WEB_GROUNDING_NOTE,
@@ -1348,7 +1348,11 @@ class TurnService:
                 )
                 await self._note_steam_news(state, feed)
                 state.tool_context = format_steam_news_context(feed, language=state.language)
-            elif state.intent == "stock" and self._stock_tool is not None:
+            elif (
+                state.intent == "stock"
+                and self._stock_tool is not None
+                and reply_may_fetch_stock(state.text)
+            ):
                 snapshot = await timed(
                     self._metrics,
                     MetricName.TOOL_STOCK,
@@ -1431,6 +1435,7 @@ class TurnService:
             previous_reply=previous_reply,
             reply_length=reply_length,
             steam_news=reply_may_fetch_steam_news(state.text),
+            stock=reply_may_fetch_stock(state.text),
         )
         state.dealt_spread = await self._replied_spread(state)
         spread_cue = (
@@ -2271,7 +2276,7 @@ class TurnService:
             steam_news=(
                 self._steam_news_tool if reply_may_fetch_steam_news(state.text) else None
             ),
-            stock=self._stock_tool,
+            stock=self._stock_tool if reply_may_fetch_stock(state.text) else None,
         )
 
 
