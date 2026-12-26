@@ -10,6 +10,7 @@ from tests.yuko.helpers import build_turns, turn
 from yuko.agents.deps import AgentDeps
 from yuko.domain.turn import RememberCandidate, ReplyDraft
 from yuko.domain.view import ConfirmationPrompt
+from yuko.i18n import uk
 from yuko.repositories.chats import PostgresChatRepository
 from yuko.repositories.deletable import PostgresDeletableMessageRepository
 from yuko.domain.gap import GapKind
@@ -666,3 +667,141 @@ async def test_group_memory_buttons_work_in_dm_after_relocate(sessions) -> None:
     deleted = await _callbacks(sessions).handle(delete, 7, chat_id=7)
     assert deleted.changed is True
     assert await facts.get(7, -100, "usual_drink") is None
+
+
+@pytest.mark.asyncio
+async def test_dm_save_then_forget_stays_usable_for_owner_only(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    await users.upsert(user_id=8, first_name="Іра")
+    memory = _memory(sessions)
+    prompts = await memory.apply(
+        user_id=7,
+        chat_id=-100,
+        thread_id=0,
+        candidates=(RememberCandidate(key="health_note", value="алергія", sensitivity="sensitive"),),
+        deps=_deps(),
+    )
+    prompt = prompts[0]
+    await memory.relocate_prompt(prompt, 7)
+    stranger_save = await _callbacks(sessions).handle(
+        callback_data(prompt.save_action_id, "save"), 8, chat_id=7
+    )
+    assert stranger_save.changed is False
+    assert stranger_save.toast == uk.CALLBACK_NOT_YOURS
+    stranger_skip = await _callbacks(sessions).handle(
+        callback_data(prompt.skip_action_id, "skip"), 8, chat_id=7
+    )
+    assert stranger_skip.changed is False
+    assert stranger_skip.toast == uk.CALLBACK_NOT_YOURS
+    saved = await _callbacks(sessions).handle(callback_data(prompt.save_action_id, "save"), 7, chat_id=7)
+    assert saved.changed is True
+    assert saved.edit is not None
+    forget = saved.edit.rows[0][0].callback_data
+    assert forget is not None
+    stranger_forget = await _callbacks(sessions).handle(forget, 8, chat_id=7)
+    assert stranger_forget.changed is False
+    assert stranger_forget.toast == uk.CALLBACK_NOT_YOURS
+    forgotten = await _callbacks(sessions).handle(forget, 7, chat_id=7)
+    assert forgotten.changed is True
+    assert await PostgresFactRepository(sessions).get(7, -100, "health_note") is None
+
+
+@pytest.mark.asyncio
+async def test_dm_skip_works_for_owner_and_rejects_another_member(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    await users.upsert(user_id=8, first_name="Іра")
+    memory = _memory(sessions)
+    prompts = await memory.apply(
+        user_id=7,
+        chat_id=-100,
+        thread_id=0,
+        candidates=(RememberCandidate(key="health_note", value="алергія", sensitivity="sensitive"),),
+        deps=_deps(),
+    )
+    prompt = prompts[0]
+    await memory.relocate_prompt(prompt, 7)
+    stranger = await _callbacks(sessions).handle(callback_data(prompt.skip_action_id, "skip"), 8, chat_id=7)
+    assert stranger.changed is False
+    assert stranger.toast == uk.CALLBACK_NOT_YOURS
+    skipped = await _callbacks(sessions).handle(callback_data(prompt.skip_action_id, "skip"), 7, chat_id=7)
+    assert skipped.changed is True
+    assert await PostgresFactRepository(sessions).get(7, -100, "health_note") is None
+
+
+@pytest.mark.asyncio
+async def test_start_memory_pending_prompt_save_works_in_dm_for_owner_only(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    await users.upsert(user_id=8, first_name="Іра")
+    memory = _memory(sessions)
+    await memory.apply(
+        user_id=7,
+        chat_id=-100,
+        thread_id=0,
+        candidates=(RememberCandidate(key="health_note", value="алергія", sensitivity="sensitive"),),
+        deps=_deps(),
+    )
+    screens = await memory.pending_confirmation_screens(7, "uk")
+    assert screens
+    await memory.relocate_screen(screens[0], 7)
+    save_id = await _save_action(sessions, 7, "health_note")
+    stranger = await _callbacks(sessions).handle(callback_data(save_id, "save"), 8, chat_id=7)
+    assert stranger.changed is False
+    assert stranger.toast == uk.CALLBACK_NOT_YOURS
+    saved = await _callbacks(sessions).handle(callback_data(save_id, "save"), 7, chat_id=7)
+    assert saved.changed is True
+    stored = await PostgresFactRepository(sessions).get(7, -100, "health_note")
+    assert stored is not None and stored.confirmed is True
+
+
+@pytest.mark.asyncio
+async def test_dm_memory_page_and_delete_stay_usable_for_owner_only(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    await users.upsert(user_id=8, first_name="Іра")
+    facts = PostgresFactRepository(sessions)
+    for index in range(6):
+        await facts.upsert(
+            user_id=7,
+            origin_chat_id=-100,
+            key=f"pref_{index}",
+            value=f"value_{index}",
+            sensitivity="ordinary",
+            confirmed=True,
+        )
+    memory = _memory(sessions)
+    screen = await memory.memory_screen(user_id=7, chat_id=-100, language="uk")
+    await memory.relocate_screen(screen, 7)
+    delete = next(
+        button.callback_data
+        for row in screen.rows
+        for button in row
+        if button.callback_data and button.callback_data.endswith(":del")
+    )
+    page = next(
+        button.callback_data
+        for row in screen.rows
+        for button in row
+        if button.callback_data and button.callback_data.endswith(":page")
+    )
+    stranger_delete = await _callbacks(sessions).handle(delete, 8, chat_id=7)
+    assert stranger_delete.changed is False
+    assert stranger_delete.toast == uk.CALLBACK_NOT_YOURS
+    stranger_page = await _callbacks(sessions).handle(page, 8, chat_id=7)
+    assert stranger_page.changed is False
+    assert stranger_page.toast == uk.CALLBACK_NOT_YOURS
+    paged = await _callbacks(sessions).handle(page, 7, chat_id=7)
+    assert paged.changed is True
+    assert paged.edit is not None
+    next_delete = next(
+        button.callback_data
+        for row in paged.edit.rows
+        for button in row
+        if button.callback_data and button.callback_data.endswith(":del")
+    )
+    deleted = await _callbacks(sessions).handle(next_delete, 7, chat_id=7)
+    assert deleted.changed is True
+    remaining = await facts.list_for_chat(7, -100, confirmed_only=True)
+    assert len(remaining) == 5
