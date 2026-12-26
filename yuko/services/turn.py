@@ -150,8 +150,12 @@ def _whole_phrase_pattern(phrases: tuple[str, ...]) -> re.Pattern[str]:
     return re.compile(rf"(?<!\w)(?:{'|'.join(parts)})(?!\w)", re.IGNORECASE)
 
 
-# Up to two short words may sit between the hint words: «що на цьому фото».
-_NEARBY_FILLER = r"(?:\s+\S+){0,2}"
+# Demonstratives only, so «що на цьому фото» matches without treating
+# «що на столі фото немає» as a nearby-media ask.
+_NEARBY_FILLER = (
+    r"(?:\s+(?:цьому|цій|цим|цих|це|цей|ця|того|тій|тому|тих|"
+    r"там|тут|ось|this|that|these|those|the)(?!\w)){0,2}"
+)
 _NEARBY_MEDIA_NOUN = re.compile(
     r"фото|фотц|фоті|картин|photo|image|picture|clip|video|скрін|зображ",
     re.IGNORECASE,
@@ -460,7 +464,7 @@ def wants_nearby_media(text: str) -> bool:
     """True when the user is asking about a photo that may not be on reply_to.
 
     Identity-only lines such as «Юко це ти» stay ordinary chat unless the
-    line also names a picture or clip. A short filler may sit between the
+    line also names a picture or clip. A demonstrative may sit between the
     hint words, so «що на цьому фото?» still counts. A reply to media still
     loads that picture without this check.
     """
@@ -1612,6 +1616,11 @@ class TurnService:
         elif images:
             # Mention/reply attached media even when the classifier picked another intent.
             user_text += "\n\n[User shared media with this message. Consider the image(s) when answering.]"
+        elif state.request.media_kind in {"photo", "video", "animation"}:
+            user_text += (
+                "\n\n[Media could not be prepared. Answer from the caption and say the "
+                "picture was unavailable.]"
+            )
         else:
             user_text += (
                 "\n\n[No image is attached to this turn. Do not describe or invent what a "

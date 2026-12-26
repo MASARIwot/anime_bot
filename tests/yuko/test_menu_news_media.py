@@ -375,6 +375,27 @@ async def test_failed_photo_load_still_says_the_picture_was_unavailable(sessions
 
 
 @pytest.mark.asyncio
+async def test_failed_photo_without_a_vision_caption_still_says_unavailable(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля")
+    reply = FakeReply(ReplyDraft(text="Картинку зараз не видно.", language="uk"))
+    turns, reply, _intent, _vibe = await build_turns(sessions, reply=reply)
+    result = await turns.handle(
+        turn(
+            chat_type="private",
+            chat_id=7,
+            text="Юко, привіт",
+            media_kind="photo",
+            media_marker="[photo]",
+        )
+    )
+    assert result.kind == "reply"
+    assert reply.last_images == ()
+    assert "picture was unavailable" in reply.last_user_text
+    assert "No image is attached to this turn" not in reply.last_user_text
+
+
+@pytest.mark.asyncio
 async def test_video_keyframes_reach_the_reply_model(sessions) -> None:
     users = PostgresUserRepository(sessions)
     await users.upsert(user_id=7, first_name="Оля")
@@ -617,6 +638,8 @@ def test_identity_only_lines_do_not_reload_nearby_media() -> None:
     assert wants_nearby_media("what is in this photoshoot?") is False
     assert wants_nearby_media("Юко, як справи?") is False
     assert wants_nearby_media("Юко, що нового?") is False
+    assert wants_nearby_media("що на столі фото немає") is False
+    assert wants_nearby_media("опиши церемонію фото пізніше") is False
 
 
 def test_explicit_media_asks_still_reload_nearby_media() -> None:
