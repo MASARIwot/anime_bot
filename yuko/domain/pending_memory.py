@@ -11,45 +11,137 @@ import re
 _APOSTROPHES = "'’ʼ"
 _GROUP_CHATS = frozenset({"group", "supergroup"})
 _MIN_TOKEN = 3
-_PREFIX_TOKEN = 5
-_MAX_INFLECTION = 3
 _VOWEL_ENDINGS = frozenset("аяоеь")
-_SHORT_ENDINGS = frozenset({"і", "ю", "е", "у", "ї", "єю", "ею", "ою"})
+_LATIN_SUFFIXES = frozenset({"s", "es", "'s"})
+_CYRILLIC_SUFFIXES = frozenset(
+    {
+        "а",
+        "я",
+        "у",
+        "ю",
+        "і",
+        "и",
+        "е",
+        "о",
+        "ою",
+        "ею",
+        "єю",
+        "ом",
+        "ем",
+        "єм",
+        "им",
+        "ім",
+        "їм",
+        "ам",
+        "ям",
+        "ах",
+        "ях",
+        "ів",
+        "їв",
+        "ові",
+        "еві",
+        "єві",
+        "ами",
+        "ями",
+        "ого",
+        "ому",
+        "ої",
+        "ій",
+        "ий",
+    }
+)
 _STOPWORDS = frozenset(
     {
         "about",
         "after",
+        "and",
+        "are",
         "being",
+        "but",
+        "can",
         "could",
+        "did",
+        "for",
+        "from",
+        "had",
+        "has",
+        "have",
+        "her",
+        "him",
+        "his",
+        "its",
         "maybe",
         "might",
+        "not",
+        "our",
         "please",
+        "she",
         "should",
+        "that",
+        "the",
         "their",
+        "them",
+        "then",
         "there",
         "these",
+        "they",
+        "this",
         "those",
+        "was",
+        "were",
+        "what",
+        "when",
+        "who",
+        "why",
+        "will",
+        "with",
         "would",
-        "можливо",
-        "ласка",
+        "you",
+        "your",
+        "але",
+        "або",
+        "без",
+        "був",
+        "була",
+        "було",
+        "вас",
+        "вже",
+        "він",
+        "вона",
+        "вони",
+        "для",
+        "його",
+        "її",
         "колись",
+        "ласка",
+        "мене",
+        "мені",
+        "мій",
+        "моя",
+        "моє",
+        "мої",
+        "можливо",
+        "нас",
+        "поки",
+        "при",
+        "про",
         "просто",
+        "так",
         "також",
+        "там",
+        "тебе",
+        "тобі",
+        "тут",
+        "цей",
         "цього",
         "цьому",
+        "чи",
+        "ще",
+        "що",
+        "як",
         "якийсь",
         "якась",
         "якесь",
-        "його",
-        "її",
-        "мене",
-        "тобі",
-        "your",
-        "have",
-        "that",
-        "this",
-        "with",
-        "from",
     }
 )
 
@@ -81,16 +173,23 @@ _SAVED_CLAIM = re.compile(
 )
 
 _TOKEN = re.compile(rf"[\w{_APOSTROPHES}]+", re.UNICODE)
+_LATIN = re.compile(r"^[a-z]+$")
 
 
 def _fold(text: str) -> str:
     return (text or "").replace("’", "'").replace("ʼ", "'").casefold()
 
 
+def _bare(token: str) -> str:
+    if token.endswith("'s") and len(token) > 3:
+        return token[:-2]
+    return token
+
+
 def _tokens(text: str) -> tuple[str, ...]:
     found: list[str] = []
     for raw in _TOKEN.findall(_fold(text).replace("_", " ")):
-        token = raw.strip("'")
+        token = _bare(raw.strip("'"))
         if len(token) < _MIN_TOKEN or token in _STOPWORDS:
             continue
         if token not in found:
@@ -106,26 +205,34 @@ def _phrase_pattern(phrase: str) -> re.Pattern[str] | None:
     if not parts:
         return None
     body = r"\s+".join(parts)
-    return re.compile(rf"(?<!{_WORD}){body}(?!{_WORD})")
+    return re.compile(rf"(?<!{_WORD}){body}(?:'s)?(?!{_WORD})")
+
+
+def _suffixes(token: str) -> frozenset[str]:
+    if _LATIN.fullmatch(token):
+        return _LATIN_SUFFIXES
+    return _CYRILLIC_SUFFIXES
+
+
+def _has_known_suffix(base: str, reply_token: str) -> bool:
+    if not reply_token.startswith(base):
+        return False
+    extra = reply_token[len(base) :]
+    return extra in _suffixes(base)
 
 
 def _token_matches(fact_token: str, reply_token: str) -> bool:
+    reply_token = _bare(reply_token)
     if reply_token == fact_token:
         return True
-    if len(fact_token) >= _PREFIX_TOKEN and reply_token.startswith(fact_token):
-        extra = reply_token[len(fact_token) :]
-        return 0 < len(extra) <= _MAX_INFLECTION
+    if _has_known_suffix(fact_token, reply_token):
+        return True
     if fact_token[-1] not in _VOWEL_ENDINGS:
         return False
     stem = fact_token[:-1]
-    if not reply_token.startswith(stem):
+    if len(stem) < 3:
         return False
-    extra = reply_token[len(stem) :]
-    if not extra or len(extra) > _MAX_INFLECTION:
-        return False
-    if len(stem) >= 3:
-        return True
-    return extra in _SHORT_ENDINGS
+    return _has_known_suffix(stem, reply_token)
 
 
 def _contains_phrase(haystack: str, needle: str) -> bool:

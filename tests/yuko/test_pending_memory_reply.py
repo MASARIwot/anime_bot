@@ -155,6 +155,63 @@ def test_bare_english_saved_claim_is_rewritten() -> None:
         assert reply.rstrip(".") not in fitted
 
 
+def test_unrelated_suffix_does_not_rewrite_the_group_reply() -> None:
+    reply = "That classic ending still works."
+    assert (
+        POLICY.fit(
+            reply,
+            pending=(("note", "class"),),
+            chat_type="supergroup",
+            hold=en.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == reply
+    )
+    uk_reply = "Це справді мило."
+    assert (
+        POLICY.fit(
+            uk_reply,
+            pending=(("note", "справ"),),
+            chat_type="supergroup",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == uk_reply
+    )
+
+
+def test_possessive_short_name_is_rewritten() -> None:
+    fitted = POLICY.fit(
+        "Yui's quiet ending still works.",
+        pending=(("name", "Yui"),),
+        chat_type="supergroup",
+        hold=en.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert fitted == en.MEMORY_PENDING_GROUP_REPLY
+    assert "Yui" not in fitted
+
+
+def test_function_words_from_a_pending_fact_do_not_rewrite() -> None:
+    reply = "Гаразд, хай поки полежить. Поговоримо про аніме."
+    assert (
+        POLICY.fit(
+            reply,
+            pending=(("note", "мій напій поки про чай"),),
+            chat_type="supergroup",
+            hold=uk.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == reply
+    )
+    english = "The quiet ending still works."
+    assert (
+        POLICY.fit(
+            english,
+            pending=(("note", "the and for"),),
+            chat_type="group",
+            hold=en.MEMORY_PENDING_GROUP_REPLY,
+        )
+        == english
+    )
+
+
 @pytest.mark.asyncio
 async def test_group_uncertain_fact_does_not_leak_in_ukrainian_reply(sessions) -> None:
     users = PostgresUserRepository(sessions)
