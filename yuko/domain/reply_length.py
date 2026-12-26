@@ -24,7 +24,7 @@ _FULL_ASK = re.compile(
     r"більше\s+(?:про|деталей)|що\s+таке|що\s+за|що\s+це\s+за|"
     r"хто\s+так\w*|погугл\w*|загугл\w*|пошукай|знайди|"
     r"explain|details?|tell\s+me(?:\s+about)?|what\s+is|who\s+is|"
-    r"look\s+up|google|search|recommend|порадь|рекоменд\w*"
+    r"look\s+up|google|search|^find\b|recommend|порадь|рекоменд\w*"
     r")",
     re.IGNORECASE,
 )

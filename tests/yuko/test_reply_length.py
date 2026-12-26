@@ -63,6 +63,10 @@ def test_live_short_question_is_brief_and_control_stays_open() -> None:
     assert POLICY.is_joke_ask("Інколи виклик")
     assert POLICY.is_short_reaction("Юко чого так")
     assert not POLICY.is_short_reaction("Юко, хто виграв Steam Awards?")
+    assert not POLICY.is_short_reaction("find Frieren anime?")
+    assert POLICY.classify("find Frieren anime?") is ReplyLength.OPEN
+    assert POLICY.classify("I find this odd", chat_type="supergroup") is ReplyLength.BRIEF
+    assert POLICY.classify("finding the menu", chat_type="supergroup") is ReplyLength.BRIEF
 
 
 def test_brief_fit_keeps_the_fact_and_drops_the_lecture() -> None:

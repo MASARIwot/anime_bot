@@ -121,7 +121,11 @@ from yuko.services.web_ask import (
     WEB_SEARCH_EMPTY_QUERY,
     WEB_SEARCH_UNAVAILABLE,
     contentful_search_query,
+    extract_anime_title_find_query,
+    keeps_dedicated_find_intent,
+    looks_like_anime_title_find,
     looks_like_current_info_ask,
+    looks_like_explicit_web_search,
     looks_like_search_ask,
     looks_like_verify_ask,
     topic_for_verify_ask,
@@ -1369,10 +1373,38 @@ class TurnService:
         classified_web = state.intent == "web_search"
         # A bare «чого так» is a brief take, not a research dump.
         # Ordinary group chat is also brief, but a news or awards ask still searches.
-        if _REPLY_LENGTH.is_short_reaction(state.text) and not search_ask:
+        title_find = looks_like_anime_title_find(state.text)
+        if (
+            _REPLY_LENGTH.is_short_reaction(state.text)
+            and not search_ask
+            and not title_find
+        ):
             if state.intent == "web_search":
                 state.intent = "none"
                 state.query = None
+            return
+        # Polls, watch tasks, Steam news, stock, and airing keep their path
+        # unless the person explicitly asked to google / search the web.
+        if keeps_dedicated_find_intent(state.intent) and not looks_like_explicit_web_search(
+            state.text
+        ):
+            return
+        # «знайди Фрірен Аніме» is a catalog title, not a web dump.
+        # «погугли» and a general «знайди інформацію про каву» stay on search.
+        # Steam still wins later when the same line names Steam or a game.
+        if (
+            title_find
+            and not looks_like_steam_ask(state.text)
+            and self._anime is not None
+        ):
+            classified_as_anime = state.intent == "anime_search"
+            classified_title = (state.query or "").strip()
+            extracted_title = extract_anime_title_find_query(state.text)
+            state.intent = "anime_search"
+            if classified_as_anime and classified_title:
+                state.query = classified_title
+            else:
+                state.query = extracted_title or classified_title or None
             return
         if not (
             search_ask
