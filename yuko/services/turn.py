@@ -2063,17 +2063,18 @@ class TurnService:
         ):
             self._note_presence(state)
 
-    def _holds_pending_memory(self, state: _TurnState) -> bool:
-        return _PENDING_MEMORY.holds(
+    def _pending_memory_hold(self, state: _TurnState) -> str | None:
+        return _PENDING_MEMORY.public_hold(
             pending=bool(state.confirmations),
             chat_type=state.request.chat_type,
+            hold=catalog(state.language).MEMORY_PENDING_GROUP_REPLY,
         )
 
     def _hide_pending_memory_reply(self, state: _TurnState, draft: ReplyDraft) -> ReplyDraft:
-        """A group turn with a pending confirmation uses a neutral reply and no media."""
-        if not self._holds_pending_memory(state):
+        """Store the group hold line so history matches the public reply."""
+        hold = self._pending_memory_hold(state)
+        if hold is None:
             return draft
-        hold = catalog(state.language).MEMORY_PENDING_GROUP_REPLY
         rewritten = replace(draft, text=hold, sticker=None, anime_image=None)
         if rewritten != draft:
             state.steps.append("pending_memory")
@@ -2093,6 +2094,14 @@ class TurnService:
 
     def present(self, state: _TurnState) -> TurnResult:
         state.steps.append("present")
+        hold = self._pending_memory_hold(state)
+        if hold is not None:
+            return self._result(
+                state,
+                "reply",
+                (OutgoingMessage(text=hold),),
+                screen=None,
+            )
         draft = state.draft or ReplyDraft(text="")
         if not draft.text and not draft.sticker:
             return self._result(state, "silence")
@@ -2101,46 +2110,43 @@ class TurnService:
         poster_url: str | None = None
         poster_caption: str | None = None
         poster_source: str | None = None
-        if self._holds_pending_memory(state):
-            mood = None
-        else:
-            poster_title = resolve_poster_title(
-                state.text,
-                anime_image=draft.anime_image,
-                anime_context=state.anime_context,
-                anime_hit=state.anime_hit,
+        poster_title = resolve_poster_title(
+            state.text,
+            anime_image=draft.anime_image,
+            anime_context=state.anime_context,
+            anime_hit=state.anime_hit,
+        )
+        poster_url = (
+            poster_image_from_hit(poster_title, state.anime_hit, state.airing_shows)
+            if poster_title
+            else None
+        )
+        # Franchise catalog media (Genshin) — same Telegram send_photo path.
+        if not poster_url:
+            franchise_title, franchise_url = resolve_franchise_poster(
+                state.text, state.franchise_hit
             )
-            poster_url = (
-                poster_image_from_hit(poster_title, state.anime_hit, state.airing_shows)
-                if poster_title
-                else None
+            if franchise_url:
+                poster_title = franchise_title
+                poster_url = franchise_url
+                franchise_id = getattr(state.franchise_hit, "franchise_id", None)
+                poster_source = str(franchise_id) if franchise_id else None
+        if not poster_url:
+            steam_title, steam_url = resolve_steam_poster(state.steam_hit)
+            if steam_url:
+                poster_title = steam_title
+                poster_url = steam_url
+                poster_source = "steam"
+        if poster_title:
+            poster_caption = default_cafe_display_names().caption_name(
+                poster_title,
+                language=state.language,
+                source=poster_source,
             )
-            # Franchise catalog media (Genshin) — same Telegram send_photo path.
-            if not poster_url:
-                franchise_title, franchise_url = resolve_franchise_poster(
-                    state.text, state.franchise_hit
-                )
-                if franchise_url:
-                    poster_title = franchise_title
-                    poster_url = franchise_url
-                    franchise_id = getattr(state.franchise_hit, "franchise_id", None)
-                    poster_source = str(franchise_id) if franchise_id else None
-            if not poster_url:
-                steam_title, steam_url = resolve_steam_poster(state.steam_hit)
-                if steam_url:
-                    poster_title = steam_title
-                    poster_url = steam_url
-                    poster_source = "steam"
-            if poster_title:
-                poster_caption = default_cafe_display_names().caption_name(
-                    poster_title,
-                    language=state.language,
-                    source=poster_source,
-                )
-            if looks_like_look_again(state.text) or draft.text in _ALREADY_SAID.values():
-                poster_title = None
-                poster_url = None
-                poster_caption = None
+        if looks_like_look_again(state.text) or draft.text in _ALREADY_SAID.values():
+            poster_title = None
+            poster_url = None
+            poster_caption = None
         reply_text = (state.draft or draft).text
         kind = "fallback" if reply_text == catalog(state.language).FALLBACK else "reply"
         return self._result(
