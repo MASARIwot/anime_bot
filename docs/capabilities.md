@@ -87,7 +87,7 @@ Ask in plain language. A photo or poster ask attaches catalog or anime art when 
 ## News
 
 - `/news` — anime currently airing, pick a title for more.
-- Steam news — «новини Steam», «що нового в іграх», or news for a named Steam game. Official headlines only. A brief unnamed ask such as «коротко, що нового в іграх» or «що нового, коротко, в іграх» still opens that board. Dotted titles such as S.T.A.L.K.E.R. stay one named ask, including a short continuation such as S.T.A.L.K.E.R. 2 or S.T.A.L.K.E.R. Clear Sky, and a later ordinary sentence stays separate. A whole-word Steam cue later in the same message still keeps a named miss on that path. A casual «що нового?» or «Юко, коротко: що нового?» stays ordinary chat and does not open that board, even if a later clause mentions games. Ordinary chat such as «Аналіз юко» does not open that board.
+- Steam news — «новини Steam», «що нового в іграх», or news for a named Steam game. Official headlines only. A brief unnamed ask such as «коротко, що нового в іграх» or «що нового, коротко, в іграх» still opens that board. Dotted titles such as S.T.A.L.K.E.R. stay one named ask, including a short continuation such as S.T.A.L.K.E.R. 2 or S.T.A.L.K.E.R. Clear Sky, even when request wording follows. A later ordinary sentence or one-word follow-up stays separate. A whole-word Steam cue later in the same message still keeps a named miss on that path. A casual «що нового?» or «Юко, коротко: що нового?» stays ordinary chat and does not open that board, even if a later clause mentions games. Ordinary chat such as «Аналіз юко» does not open that board.
 
 ## Polls and button menus
 

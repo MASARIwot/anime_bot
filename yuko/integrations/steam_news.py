@@ -358,21 +358,38 @@ def _is_title_word(word: str) -> bool:
     return word[0].isupper()
 
 
-def _looks_like_title_continuation(words: list[str]) -> bool:
-    """True for a short sequel number or proper subtitle after a dotted title."""
-    if not words or len(words) > _MAX_TITLE_CONTINUATION_WORDS:
-        return False
-    if _is_sequel_token(words[0]):
-        rest = words[1:]
-        return not rest or _looks_like_title_continuation(rest)
+def _subtitle_prefix_len(words: list[str]) -> int:
+    """Leading proper-subtitle words. A subtitle needs at least two title words."""
     content = 0
-    for index, word in enumerate(words):
-        if index > 0 and word.lower() in _TITLE_CONNECTORS:
+    taken = 0
+    for word in words:
+        if taken >= _MAX_TITLE_CONTINUATION_WORDS:
+            break
+        if taken > 0 and word.lower() in _TITLE_CONNECTORS:
+            taken += 1
             continue
         if not _is_title_word(word):
-            return False
+            break
         content += 1
-    return content > 0
+        taken += 1
+    if content < 2:
+        return 0
+    while taken > 0 and words[taken - 1].lower() in _TITLE_CONNECTORS:
+        taken -= 1
+    return taken
+
+
+def _looks_like_title_continuation(words: list[str]) -> bool:
+    """True when a sequel number or multi-word subtitle starts the tail.
+
+    Later request wording does not cancel that prefix. A single capitalized
+    follow-up is ordinary prose, not a title continuation.
+    """
+    if not words:
+        return False
+    if _is_sequel_token(words[0]):
+        return True
+    return _subtitle_prefix_len(words) > 0
 
 
 def _period_ends_sentence(text: str, index: int) -> bool:
