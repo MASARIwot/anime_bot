@@ -167,6 +167,19 @@ async def test_follow_up_downloads_a_silent_nearby_photo_on_demand(sessions) -> 
 
 
 @pytest.mark.asyncio
+async def test_follow_up_loads_nearby_photo_when_ask_has_a_filler_word(sessions) -> None:
+    turns, reply, _intent, _vibe = await build_turns(sessions)
+    bot = RecordingBot()
+    await _handle(turns, bot, _photo(message_id=32))
+    assert bot.downloads == []
+
+    await _handle(turns, bot, _message(message_id=33, text="Юко, що на цьому фото?"))
+    assert bot.downloads == ["large"]
+    assert reply.last_images == (b"photo-bytes",)
+    assert "Analyze the image" in reply.last_user_text
+
+
+@pytest.mark.asyncio
 async def test_identity_line_does_not_reload_a_silent_nearby_photo(sessions) -> None:
     turns, reply, _intent, _vibe = await build_turns(sessions)
     bot = RecordingBot()
@@ -179,6 +192,9 @@ async def test_identity_line_does_not_reload_a_silent_nearby_photo(sessions) -> 
     assert reply.calls == 1
     assert sink.replies
     assert "Analyze the image" not in reply.last_user_text
+    assert "picture was unavailable" not in reply.last_user_text
+    assert "No image is attached to this turn" in reply.last_user_text
+    assert "invent what a picture shows" in reply.last_system
 
 
 @pytest.mark.asyncio

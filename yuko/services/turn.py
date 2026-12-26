@@ -150,18 +150,36 @@ def _whole_phrase_pattern(phrases: tuple[str, ...]) -> re.Pattern[str]:
     return re.compile(rf"(?<!\w)(?:{'|'.join(parts)})(?!\w)", re.IGNORECASE)
 
 
+# Up to two short words may sit between the hint words: «що на цьому фото».
+_NEARBY_FILLER = r"(?:\s+\S+){0,2}"
+_NEARBY_MEDIA_NOUN = re.compile(
+    r"фото|фотц|фоті|картин|photo|image|picture|clip|video|скрін|зображ",
+    re.IGNORECASE,
+)
+
+
 def _nearby_media_ask_pattern(phrases: tuple[str, ...]) -> re.Pattern[str]:
     """Match a media ask at a word start, allowing an inflected photo noun."""
     parts: list[str] = []
     for phrase in sorted(phrases, key=len, reverse=True):
-        escaped = re.escape(phrase).replace(r"\ ", r"\s+")
-        if phrase.endswith("фото"):
-            # фото → фотографії, but not фотограф / фотошоп.
-            parts.append(escaped + r"(?:графі(?:я|ї|ю|єю|й|ям|ями|ях))?(?!\w)")
-        elif phrase.endswith(("photo", "image")):
-            parts.append(escaped + r"s?(?!\w)")
-        else:
-            parts.append(escaped + r"(?!\w)")
+        tokens = phrase.split()
+        token_parts: list[str] = []
+        for index, token in enumerate(tokens):
+            escaped = re.escape(token)
+            last = index == len(tokens) - 1
+            if last and token == "фото":
+                # фото → фотографії, but not фотограф / фотошоп.
+                escaped += r"(?:графі(?:я|ї|ю|єю|й|ям|ями|ях))?"
+            elif last and token in {"photo", "image"}:
+                escaped += r"s?"
+            token_parts.append(escaped)
+        # Fillers only on asks that already name a picture or clip, so
+        # «what is this» does not swallow «what is in this photoshoot?».
+        gap = rf"{_NEARBY_FILLER}\s+" if _NEARBY_MEDIA_NOUN.search(phrase) else r"\s+"
+        body = token_parts[0]
+        for token in token_parts[1:]:
+            body += gap + token
+        parts.append(body + r"(?!\w)")
     return re.compile(rf"(?<!\w)(?:{'|'.join(parts)})", re.IGNORECASE)
 
 
@@ -442,8 +460,9 @@ def wants_nearby_media(text: str) -> bool:
     """True when the user is asking about a photo that may not be on reply_to.
 
     Identity-only lines such as «Юко це ти» stay ordinary chat unless the
-    line also names a picture or clip. A reply to media still loads that
-    picture without this check.
+    line also names a picture or clip. A short filler may sit between the
+    hint words, so «що на цьому фото?» still counts. A reply to media still
+    loads that picture without this check.
     """
     lower = " ".join((text or "").lower().split())
     if not lower:
@@ -1250,6 +1269,11 @@ class TurnService:
             state.query = None
             if self._ops is not None:
                 await self._ops.publish(await self._ops.note_openai_error(exc))
+        # A classified vision turn with no picture on this message is ordinary chat.
+        # Nearby media is attached in admission before this step when the ask named it.
+        if state.intent in {"vision", "video"} and not has_bytes and not request.media_kind:
+            state.intent = "none"
+            state.query = None
         steam_news = await self._maybe_steam_news_menu(state)
         if steam_news is not None:
             return steam_news
@@ -1588,6 +1612,13 @@ class TurnService:
         elif images:
             # Mention/reply attached media even when the classifier picked another intent.
             user_text += "\n\n[User shared media with this message. Consider the image(s) when answering.]"
+        else:
+            user_text += (
+                "\n\n[No image is attached to this turn. Do not describe or invent what a "
+                "photo or video shows, and do not say a picture failed to load. If they "
+                "asked what is in a picture you cannot see, say you cannot see it. If they "
+                "only asked whether you are in a picture, answer as ordinary chat about yourself.]"
+            )
         state.reply_prompt = _ReplyPrompt(
             system=system,
             user_text=user_text,
