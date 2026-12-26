@@ -84,10 +84,14 @@ def test_help_mentions_asking_what_is_on_a_photo() -> None:
 
 def test_help_says_memory_buttons_keep_the_screen_language() -> None:
     assert "лишають мову екрана" in uk.HELP_PRIVATE
+    assert "звичайним текстом" in uk.HELP_PRIVATE
     assert "Кнопки пам'яті лишають мову екрана" in uk.HELP_GROUP
+    assert "звичайним текстом" in uk.HELP_GROUP
     assert "Гаразд." in uk.HELP_GROUP
     assert "keep the screen language" in en.HELP_PRIVATE
+    assert "ordinary language" in en.HELP_PRIVATE
     assert "Memory buttons keep the screen language" in en.HELP_GROUP
+    assert "ordinary language" in en.HELP_GROUP
     assert "Alright." in en.HELP_GROUP
 
 

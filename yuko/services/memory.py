@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from yuko.agents.deps import AgentDeps
 from yuko.agents.sensitivity import SensitivityChecker
+from yuko.domain.fact_display import FactDisplay
 from yuko.domain.memory import Fact
 from yuko.domain.turn import RememberCandidate
 from yuko.domain.view import Button, ConfirmationPrompt, Screen
@@ -19,6 +20,7 @@ from yuko.repositories.pending_actions import PendingActionRepository
 PAGE_SIZE = 5
 ACTION_TTL = timedelta(days=1)
 GROUP_CONFIRMATION_NOTICE_WINDOW = timedelta(days=1)
+FACT_DISPLAY = FactDisplay()
 
 
 def callback_data(action_id: str, verb: str) -> str:
@@ -175,7 +177,9 @@ class MemoryService:
 
     def confirmation_screen(self, prompt: ConfirmationPrompt) -> Screen:
         strings = catalog(prompt.language)
-        text = strings.MEMORY_CONFIRM.format(key=escape(prompt.key), value=escape(prompt.value))
+        text = strings.MEMORY_CONFIRM.format(
+            fact=escape(FACT_DISPLAY.line(prompt.key, prompt.value, prompt.language))
+        )
         return Screen(
             text=text,
             rows=(
@@ -288,7 +292,7 @@ class MemoryService:
             if grouped and fact.origin_chat_id != current_chat:
                 current_chat = fact.origin_chat_id
                 lines.append(f"<b>{escape(await self._chat_label(fact.origin_chat_id, language))}</b>")
-            lines.append(f"{escape(fact.key)}: {escape(fact.value)}")
+            lines.append(escape(FACT_DISPLAY.line(fact.key, fact.value, language)))
             action = await self._pending.add(
                 kind="forget_fact",
                 chat_id=chat_id,
@@ -402,7 +406,7 @@ class MemoryService:
         )
         strings = catalog(language)
         return Screen(
-            text=strings.MEMORY_SAVED.format(key=escape(key), value=escape(value)),
+            text=strings.MEMORY_SAVED.format(fact=escape(FACT_DISPLAY.line(key, value, language))),
             rows=((Button(strings.MEMORY_FORGET, callback_data(forget.id, "forget"), style="danger"),),),
         )
 

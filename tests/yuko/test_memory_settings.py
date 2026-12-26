@@ -127,7 +127,8 @@ async def test_sensitive_fact_asks_before_save_and_stays_in_chat(sessions) -> No
     assert isinstance(prompt, ConfirmationPrompt)
     assert prompt.origin_chat_id == 7
     screen = _memory(sessions).confirmation_screen(prompt)
-    assert "health_note" in screen.text
+    assert "health_note" not in screen.text
+    assert "алергія" in screen.text
     assert "&lt;b&gt;" in screen.text
     assert "<b>" not in screen.text
     assert await PostgresFactRepository(sessions).list_for_chat(7, 7) == []
@@ -323,8 +324,9 @@ async def test_memory_lists_current_chat_with_pagination_and_delete(sessions) ->
     screen = await memory.memory_screen(user_id=7, chat_id=7, language="en", page=0)
     assert "какао" not in screen.text
     assert "hidden" not in screen.text
-    assert "value_0" in screen.text or "pref_" in screen.text
-    assert screen.text.count("pref_") == 5 or sum(1 for line in screen.text.splitlines() if line.startswith("pref_")) == 5
+    assert "value_0" in screen.text
+    assert "pref_" not in screen.text
+    assert sum(1 for line in screen.text.splitlines() if line.startswith("pref ") or line.startswith("value_")) == 5
     page_buttons = [button for row in screen.rows for button in row if button.callback_data and button.callback_data.endswith(":page")]
     assert page_buttons
     for row in screen.rows:
