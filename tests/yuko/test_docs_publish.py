@@ -102,6 +102,7 @@ class FakeTelegraph:
         self.pages: dict[str, dict] = {}
         self.fail_edit = False
         self.fail_edit_paths: set[str] = set()
+        self.fail_get_paths: set[str] = set()
         self.fail_create = False
         self.token = "tok-test"
 
@@ -171,6 +172,8 @@ class FakeTelegraph:
         return TelegraphPage(path=path, url=f"https://telegra.ph/{path}", title=title)
 
     async def get_page(self, *, path: str, return_content: bool = True):
+        if path in self.fail_get_paths:
+            raise TelegraphError("PAGE_NOT_FOUND")
         stored = self.pages.get(path)
         if stored is None:
             raise TelegraphError("PAGE_NOT_FOUND")
@@ -983,3 +986,105 @@ async def test_failed_first_page_rewrite_keeps_the_replacement_continuation(
     assert f"https://telegra.ph/{replacement}" in str(first_after["content"])
     assert f"https://telegra.ph/{continuation}" not in str(first_after["content"])
     assert "Previous page" in str(_latest_page(client, replacement)["content"])
+
+
+def _continuation_chain(client: FakeTelegraph, first_path: str, *, language: str) -> list[str]:
+    chain = [first_path]
+    seen = {first_path}
+    path = first_path
+    while True:
+        stored = client.pages[path]
+        nxt = next_continuation_path(stored["content"], language=language)
+        if not nxt or nxt in seen:
+            return chain
+        chain.append(nxt)
+        seen.add(nxt)
+        path = nxt
+
+
+@pytest.mark.asyncio
+async def test_restart_reuses_every_continuation_page(
+    monkeypatch: pytest.MonkeyPatch, settings: ConfigLoader, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("TELEGRAPH_ACCESS_TOKEN", "configured-token")
+    monkeypatch.setenv("TELEGRAPH_DOCS_PATH", "Stable-Arch-Path")
+    configured = ConfigLoader.from_environment(_env_file=None)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        )
+        + "\n\n"
+        + _oversized_markdown(
+            "Yuko architecture",
+            "More",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    client = FakeTelegraph()
+    first_process = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams()
+    )
+    first = await first_process.publish("architecture")
+    chain = _continuation_chain(client, first.path, language="en")
+    assert len(chain) >= 3
+    created_after_first = len(client.created)
+
+    restarted = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams()
+    )
+    again = await restarted.publish("architecture")
+
+    assert again.path == first.path
+    assert len(client.created) == created_after_first
+    assert _continuation_chain(client, again.path, language="en") == chain
+
+
+@pytest.mark.asyncio
+async def test_partial_restart_recovery_does_not_create_a_new_tail(
+    monkeypatch: pytest.MonkeyPatch, settings: ConfigLoader, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("TELEGRAPH_ACCESS_TOKEN", "configured-token")
+    monkeypatch.setenv("TELEGRAPH_DOCS_PATH", "Stable-Arch-Path")
+    configured = ConfigLoader.from_environment(_env_file=None)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        )
+        + "\n\n"
+        + _oversized_markdown(
+            "Yuko architecture",
+            "More",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    client = FakeTelegraph()
+    first_process = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams()
+    )
+    first = await first_process.publish("architecture")
+    chain = _continuation_chain(client, first.path, language="en")
+    assert len(chain) >= 3
+    created_after_first = len(client.created)
+
+    restarted = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams()
+    )
+    client.fail_get_paths.add(chain[-1])
+    with pytest.raises(TelegraphError):
+        await restarted.publish("architecture")
+    assert len(client.created) == created_after_first
+    assert _continuation_chain(client, first.path, language="en") == chain
+
+    client.fail_get_paths.clear()
+    again = await restarted.publish("architecture")
+    assert again.path == first.path
+    assert len(client.created) == created_after_first
+    assert _continuation_chain(client, again.path, language="en") == chain
