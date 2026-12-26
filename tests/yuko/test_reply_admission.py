@@ -167,6 +167,45 @@ async def test_follow_up_downloads_a_silent_nearby_photo_on_demand(sessions) -> 
 
 
 @pytest.mark.asyncio
+async def test_identity_line_does_not_reload_a_silent_nearby_photo(sessions) -> None:
+    turns, reply, _intent, _vibe = await build_turns(sessions)
+    bot = RecordingBot()
+    await _handle(turns, bot, _photo(message_id=50))
+    assert bot.downloads == []
+
+    sink = await _handle(turns, bot, _message(message_id=51, text="Юко це ти"))
+    assert bot.downloads == []
+    assert reply.last_images == ()
+    assert reply.calls == 1
+    assert sink.replies
+    assert "Analyze the image" not in reply.last_user_text
+
+
+@pytest.mark.asyncio
+async def test_photo_identity_follow_up_still_downloads_nearby_photo(sessions) -> None:
+    turns, reply, _intent, _vibe = await build_turns(sessions)
+    bot = RecordingBot()
+    await _handle(turns, bot, _photo(message_id=52))
+    await _handle(turns, bot, _message(message_id=53, text="Юко, на фото ти?"))
+    assert bot.downloads == ["large"]
+    assert reply.last_images == (b"photo-bytes",)
+
+
+@pytest.mark.asyncio
+async def test_reply_to_photo_with_identity_tag_still_downloads(sessions) -> None:
+    turns, reply, _intent, _vibe = await build_turns(sessions)
+    bot = RecordingBot()
+    photo = _photo(message_id=54)
+    await _handle(
+        turns,
+        bot,
+        _message(message_id=55, text="Юко це ти", reply_to_message=photo),
+    )
+    assert bot.downloads == ["large"]
+    assert reply.last_images == (b"photo-bytes",)
+
+
+@pytest.mark.asyncio
 async def test_follow_up_skips_an_oversized_nearby_photo(sessions) -> None:
     turns, reply, _intent, _vibe = await build_turns(sessions)
     bot = RecordingBot()

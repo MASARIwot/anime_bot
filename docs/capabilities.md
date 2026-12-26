@@ -31,7 +31,7 @@ If a reply model call fails or hits its deadline, she sends «Хвилинку, 
 ## Talk and media
 
 - Casual chat about the café, anime, games, and the room.
-- Photos, short videos, and animations. She can look at the picture or a few video frames. She downloads the media only for a turn she answers. A photo posted without calling her is not downloaded, but a later «Юко, що на фото?» in the same chat still fetches and reads it.
+- Photos, short videos, and animations. She can look at the picture or a few video frames. She downloads the media only for a turn she answers. A photo posted without calling her is not downloaded, but a later «Юко, що на фото?» or «на фото ти» in the same chat still fetches and reads it. A reply to that photo, including «Юко це ти» on the picture, still looks at it. «Юко це ти» with no photo or video on the current turn stays ordinary chat and does not reload an older cached photo or clip.
 - A hello or a thanks gets a quiet reaction (🤗 / 🙏).
 - An ordinary new member gets one short Ukrainian Yuko hello and a hint to say her name.
 - She does not chat with other bots.

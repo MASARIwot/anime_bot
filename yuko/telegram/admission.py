@@ -101,6 +101,7 @@ class TelegramReplyAdmission:
         if self._media.present:
             return await self._media.load()
         # Follow-up «на фото ти» may reply to the bot, not the photo — reuse nearby media.
+        # Identity-only «Юко це ти» stays ordinary chat and must not reload the cache.
         if not wants_nearby_media(text):
             return PreparedMedia()
         nearby = self._nearby.get(self._message.chat.id)
