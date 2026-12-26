@@ -31,7 +31,7 @@ from yuko.integrations.media import (
     keyframe_timestamps,
     within_video_limits,
 )
-from yuko.services.turn import wants_media_analysis
+from yuko.services.turn import wants_media_analysis, wants_nearby_media
 from yuko.repositories.menu import PostgresMenuRepository
 from yuko.repositories.messages import PostgresMessageRepository
 from yuko.repositories.moderation import PostgresModerationRepository
@@ -559,6 +559,23 @@ def test_wants_media_analysis_with_bytes_even_without_hint() -> None:
     assert not wants_media_analysis("@yuko_bot глянь", "photo", has_bytes=False)
     assert wants_media_analysis("Юко це ти", "photo", has_bytes=False)
     assert wants_media_analysis("на фото ти", "photo", has_bytes=False)
+
+
+def test_identity_only_lines_do_not_reload_nearby_media() -> None:
+    assert wants_nearby_media("Юко це ти") is False
+    assert wants_nearby_media("Юко, це ти?") is False
+    assert wants_nearby_media("це тиждень") is False
+    assert wants_nearby_media("Юко, ти це бачила?") is False
+    assert wants_nearby_media("Yuko is this you") is False
+    assert wants_nearby_media("Yuko, is that you?") is False
+
+
+def test_explicit_media_asks_still_reload_nearby_media() -> None:
+    assert wants_nearby_media("Юко, що на фото?") is True
+    assert wants_nearby_media("на фото ти") is True
+    assert wants_nearby_media("Юко, це ти на фото?") is True
+    assert wants_nearby_media("Yuko, is this you in the photo?") is True
+    assert wants_nearby_media("what is in this photo") is True
 
 
 @pytest.mark.asyncio

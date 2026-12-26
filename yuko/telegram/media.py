@@ -75,6 +75,7 @@ class RecentMediaCache:
 
 
 # Process-local: follow-ups like "на фото ти" after a prior photo turn.
+# Identity-only lines such as "Юко це ти" do not reload this cache.
 _RECENT_MEDIA = RecentMediaCache()
 
 

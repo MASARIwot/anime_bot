@@ -138,6 +138,16 @@ REPLY_SNIPPET_MAX_CHARS = 200
 # A whole three-card spread with question and answer fits well under this.
 REPLY_CONTEXT_MAX_CHARS = 2000
 
+
+def _whole_phrase_pattern(phrases: tuple[str, ...]) -> re.Pattern[str]:
+    """Match any phrase as a whole word or whole phrase."""
+    parts = [
+        re.escape(phrase).replace(r"\ ", r"\s+")
+        for phrase in sorted(phrases, key=len, reverse=True)
+    ]
+    return re.compile(rf"(?<!\w)(?:{'|'.join(parts)})(?!\w)", re.IGNORECASE)
+
+
 VISION_HINTS = (
     "що на фото",
     "що на фотці",
@@ -163,6 +173,30 @@ VISION_HINTS = (
     "you in the photo",
     "you on the photo",
     "you in this photo",
+)
+
+# Identity asks that do not name a picture. They still send a captioned or
+# replied photo to vision, but they must not reload the chat's last cached
+# media: «Юко це ти» is ordinary chat about her, not a photo ask.
+VISION_IDENTITY_HINTS = (
+    "це ти",
+    "ти це",
+    "це ти на",
+    "is this you",
+    "is that you",
+)
+
+# Nearby cache reload: the line has to ask about a photo, clip, or image.
+NEARBY_MEDIA_HINTS = tuple(
+    hint for hint in VISION_HINTS if hint not in VISION_IDENTITY_HINTS
+)
+
+_NEARBY_MEDIA_ASK = _whole_phrase_pattern(NEARBY_MEDIA_HINTS)
+_VISION_IDENTITY = _whole_phrase_pattern(VISION_IDENTITY_HINTS)
+_MEDIA_NOUN = re.compile(
+    r"(?<!\w)(?:фото\w*|фотк\w*|фотц\w*|фоті|картинк\w*|відео|кліп\w*|"
+    r"photo|image|video|picture|clip)(?!\w)",
+    re.IGNORECASE,
 )
 
 # Short look-again follow-ups after an answer ("так подивися") must not resend
@@ -379,11 +413,18 @@ def wants_media_analysis(
 
 
 def wants_nearby_media(text: str) -> bool:
-    """True when the user is asking about a photo that may not be on reply_to."""
+    """True when the user is asking about a photo that may not be on reply_to.
+
+    Identity-only lines such as «Юко це ти» stay ordinary chat unless the
+    line also names a picture or clip. A reply to media still loads that
+    picture without this check.
+    """
     lower = " ".join((text or "").lower().split())
     if not lower:
         return False
-    return any(hint in lower for hint in VISION_HINTS)
+    if _NEARBY_MEDIA_ASK.search(lower):
+        return True
+    return bool(_VISION_IDENTITY.search(lower) and _MEDIA_NOUN.search(lower))
 
 
 def _cleaned_nudge_text(text: str) -> str:
