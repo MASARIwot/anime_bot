@@ -96,11 +96,10 @@ _CANNOT_ATTACH = re.compile(
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?…])\s+")
 _ART_CONTEXT = re.compile(
     r"(?i)\b(?:арт|art|фото|фотк\w*|постер|poster|зображен\w*|картинк\w*|"
-    r"images?|pictures?|photos?|офіційн\w*|official|персонаж\w*|героїн\w*|"
-    r"обираю|genshin|геншин|геншін)\b"
+    r"images?|pictures?|photos?)\b"
 )
 # Aliases that are also ordinary café words. Recent-talk reuse ignores them
-# unless the same line also talks about art or a character.
+# unless the same line also talks about art.
 _COMMON_WORD_ALIASES = frozenset(
     {
         "sunday",

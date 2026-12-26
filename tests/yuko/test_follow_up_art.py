@@ -107,7 +107,12 @@ def test_davai_art_is_a_poster_ask_without_looking_up_davai() -> None:
     assert named_catalog_query("скинь постер Blade Runner", "Blade Runner") == "Blade Runner"
     assert named_catalog_query("Юко, Є фото Є Лань?", "Лань") == "Yelan"
     assert recent_art_context(["Є Лань — гідро лучниця"], current_text="Так скинь сюди") is False
+    assert recent_art_context(
+        ["Обираю Є Лань — гідро лучниця з Ліюе."],
+        current_text="Так скинь сюди",
+    ) is False
     assert recent_art_context([TEXT_ONLY_ART], current_text="Так скинь сюди") is True
+    assert recent_art_context([CHOOSE_YELAN], current_text="Так скинь сюди") is True
     assert claims_cannot_attach_art("Я не можу надіслати файл зараз.") is False
     assert claims_cannot_attach_art(CANNOT_ATTACH) is True
 
