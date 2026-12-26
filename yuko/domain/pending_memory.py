@@ -511,6 +511,19 @@ def _digits(text: str) -> str:
     return "".join(_DIGIT_RUN.findall(text or ""))
 
 
+def _digit_leak(field: str, reply: str) -> bool:
+    pending_digits = _digits(field)
+    reply_digits = _digits(reply)
+    if len(pending_digits) >= 4 and (
+        pending_digits == reply_digits or pending_digits in _DIGIT_RUN.findall(reply or "")
+    ):
+        return True
+    if len(pending_digits) >= 7 and len(reply_digits) >= 7:
+        shorter, longer = sorted((pending_digits, reply_digits), key=len)
+        return shorter in longer
+    return False
+
+
 class PendingMemoryReplyPolicy:
     """Rewrite a group reply that restates or claims to have saved a pending fact."""
 
@@ -521,14 +534,11 @@ class PendingMemoryReplyPolicy:
         if _SAVED_CLAIM.search(blob):
             return True
         reply_tokens = _tokens(reply)
-        reply_digits = _digits(blob)
         for key, value in pending:
             if _contains_phrase(blob, key) or _contains_phrase(blob, value):
                 return True
-            for field in (key, value):
-                digits = _digits(field)
-                if len(digits) >= 7 and digits in reply_digits:
-                    return True
+            if _digit_leak(key, blob) or _digit_leak(value, blob):
+                return True
             for fact_token in _tokens(key) + _tokens(value):
                 if any(_token_matches(fact_token, reply_token) for reply_token in reply_tokens):
                     return True

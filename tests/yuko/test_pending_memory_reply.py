@@ -522,6 +522,21 @@ def test_grouped_digits_are_rewritten() -> None:
         hold=uk.MEMORY_PENDING_GROUP_REPLY,
     )
     assert reverse == uk.MEMORY_PENDING_GROUP_REPLY
+    national = POLICY.fit(
+        "Номер 0001112223.",
+        pending=(("note", "9990001112223"),),
+        chat_type="supergroup",
+        hold=uk.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert national == uk.MEMORY_PENDING_GROUP_REPLY
+    compact = POLICY.fit(
+        "Код 1234.",
+        pending=(("note", "12-34"),),
+        chat_type="group",
+        hold=uk.MEMORY_PENDING_GROUP_REPLY,
+    )
+    assert compact == uk.MEMORY_PENDING_GROUP_REPLY
+    assert "1234" not in compact
 
 
 def test_future_and_mid_sentence_save_claims_are_rewritten() -> None:
