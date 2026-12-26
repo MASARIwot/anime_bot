@@ -32,12 +32,29 @@ _PRICE_WORDS = frozenset(
         "tickers",
     }
 )
+# Starter universe from the MVS-Index lookup. Unknown uppercase tokens stay chat.
+KNOWN_STOCK_TICKERS = frozenset(
+    {
+        "7974.T",
+        "6758.T",
+        "7832.T",
+        "9684.T",
+        "4816.T",
+        "9468.T",
+        "9602.T",
+        "NFLX",
+        "DIS",
+    }
+)
 _MVS_ASK = re.compile(r"\bmvs(?:-|\s+)index\b")
 _INDEX_ASK = re.compile(
     r"\b(?:index|індекс|індексу|індексом|індексі|індекси)\b"
 )
 _DIGEST_ASK = re.compile(
     r"\b(?:digest|дайджест|дайджесту|дайджестом|дайджесті)\b"
+)
+_PRODUCT_DIGEST = re.compile(
+    r"\b(?:щоденний дайджест|daily digest|дайджест дня|покажи дайджест)\b"
 )
 _STOCK_SHARE_ASK = re.compile(
     r"\b(?:stocks?|акці(?:я|ї|ю|єю|ях|ям|ями|й)|tickers?|тікер(?:а|у|ом|і|и|ів)?)\b"
@@ -53,53 +70,18 @@ _COST_IDIOM = re.compile(
 )
 _LATIN_NAME = re.compile(r"[A-Za-z]{2,}")
 _STEAM_ASK = re.compile(r"\b(?:steam|стім|стим)\b")
-_NEWS_DIGEST = re.compile(r"\b(?:новин\w*|news|steam)\b")
 _IN_STOCK = re.compile(r"\b(?:in|out of)\s+stocks?\b")
-_JP_TICKER = re.compile(r"\b\d{4}\.T\b")
-_BARE_TICKER = re.compile(r"^[A-Z]{2,5}(?:\.[A-Z])?$")
-_TICKER_TOKEN = re.compile(
-    r"(?<![A-Za-z0-9.])\$?\(?([A-Z]{2,5}(?:\.[A-Z])?)\)?(?![A-Za-z0-9.])"
+_DOLLAR_TICKER = re.compile(
+    r"\$([A-Za-z]{1,5}(?:\.[A-Za-z])?|\d{4}\.[Tt])\b"
 )
-_NOT_TICKERS = frozenset(
-    {
-        "OK",
-        "AI",
-        "USA",
-        "YUKO",
-        "YOU",
-        "THE",
-        "AND",
-        "FOR",
-        "NOT",
-        "YES",
-        "NO",
-        "LOL",
-        "OMG",
-        "UA",
-        "EN",
-        "EU",
-        "UK",
-        "US",
-        "TV",
-        "PC",
-        "ID",
-        "II",
-        "III",
-        "IV",
-        "VI",
-        "VII",
-        "VIII",
-        "IX",
-        "XI",
-        "XII",
-    }
+_JP_TICKER = re.compile(r"\b\d{4}\.[Tt]\b")
+_TICKER_TOKEN = re.compile(
+    r"(?<![A-Za-z0-9])\$?\(?([A-Za-z]{2,5}(?:\.[A-Za-z])?|\d{4}\.[Tt])\)?(?![A-Za-z0-9])"
 )
 _ASK_NOISE = re.compile(
-    r"\b(?:юко|yuko|youko|яка|який|які|якою|скільки|коштує|коштують|"
-    r"як|там|сьогодні|today|how(?:'s| is)?|what(?:'s| is)?|the|of|for|"
+    r"\b(?:юко|yuko|youko|яка|який|які|якою|скільки|what(?:'s| is)?|the|of|for|"
     r"ціна|ціни|ціну|ціною|ціні|price|prices|please|будь ласка|зараз|now|"
-    r"про|about|дайджест|дайджесту|дайджестом|дайджесті|digest|stock|stocks|"
-    r"ticker|тікер)\b",
+    r"дайджест|дайджесту|digest|stock|stocks)\b",
     re.IGNORECASE,
 )
 
@@ -143,7 +125,7 @@ def looks_like_stock(text: str) -> bool:
         return True
     if _STOCK_SHARE_ASK.search(lower) and not _availability_only(lower):
         return True
-    if _JP_TICKER.search(raw) or _bare_ticker_ask(raw):
+    if _DOLLAR_TICKER.search(raw) or _known_ticker_ask(raw):
         return True
     if _DIGEST_ASK.search(lower) and _digest_is_stock_ask(lower):
         return True
@@ -153,12 +135,12 @@ def looks_like_stock(text: str) -> bool:
         return False
     if _STEAM_ASK.search(lower):
         return False
-    leftover = _price_ask_leftover(raw)
-    if leftover is None:
-        return False
     if _PRICE_QUOTE_ASK.search(lower):
         return True
-    return bool(_LATIN_NAME.search(leftover) or _ticker_tokens(raw))
+    leftover = _price_ask_leftover(raw)
+    return leftover is not None and bool(
+        _LATIN_NAME.search(leftover) or _known_ticker_ask(raw)
+    )
 
 
 def _availability_only(lower: str) -> bool:
@@ -170,30 +152,20 @@ def _availability_only(lower: str) -> bool:
 
 
 def _digest_is_stock_ask(lower: str) -> bool:
-    if _NEWS_DIGEST.search(lower) and not _STOCK_SHARE_ASK.search(lower) and not _MVS_ASK.search(lower):
-        return False
-    return True
+    if _PRODUCT_DIGEST.search(lower):
+        return True
+    if _STOCK_SHARE_ASK.search(lower) or _MVS_ASK.search(lower) or _INDEX_ASK.search(lower):
+        return True
+    return False
 
 
-def _ticker_tokens(text: str) -> list[str]:
-    found: list[str] = []
+def _known_ticker_ask(text: str) -> bool:
     for match in _TICKER_TOKEN.finditer(text or ""):
-        token = match.group(1)
-        if token not in _NOT_TICKERS:
-            found.append(token)
-    return found
-
-
-def _bare_ticker_ask(text: str) -> bool:
-    raw = text or ""
-    tokens = _ticker_tokens(raw)
-    if len(tokens) != 1:
-        return False
-    stripped = _TICKER_TOKEN.sub(" ", raw)
-    stripped = _ASK_NOISE.sub(" ", stripped)
-    stripped = re.sub(r"[?!.,:;\"'`$()\[\]{}]+", " ", stripped)
-    leftover = " ".join(stripped.split()).strip()
-    return leftover == ""
+        token = match.group(1).upper()
+        if token in KNOWN_STOCK_TICKERS:
+            return True
+    jp = _JP_TICKER.search(text or "")
+    return bool(jp and jp.group(0).upper() in KNOWN_STOCK_TICKERS)
 
 
 def _price_ask_leftover(text: str) -> str | None:
