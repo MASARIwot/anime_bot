@@ -129,7 +129,8 @@ _ROLE_STEP = (
 _CLAUSE_SPLIT = re.compile(r"[;\n]+|(?<=[.!?])\s+")
 _THEN_SPLIT = re.compile(r"\s+(?:потім|далі|then|next)\s+", re.IGNORECASE)
 _NAME = re.compile(r"@?[A-Za-zА-Яа-яІіЇїЄєҐґ']{2,}")
-_PEOPLE = rf"{_NAME.pattern}(?:\s+(?:і|й|та|and)\s+{_NAME.pattern})*"
+_NAME_SEP = r"(?:\s*,\s*(?:(?:і|й|та|and)\s+)?|\s+(?:і|й|та|and)\s+)"
+_PEOPLE = rf"{_NAME.pattern}(?:{_NAME_SEP}{_NAME.pattern})*"
 _ASSIGN_AFTER = re.compile(rf"(?:{_WORK_VERB})\s+(.+)$", re.IGNORECASE)
 _ASSIGN_BEFORE = re.compile(
     rf"^({_PEOPLE})(?:\s+{_ASSIGN_FILLER})*\s+(?:{_WORK_VERB})(?!\w)",
