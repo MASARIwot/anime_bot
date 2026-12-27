@@ -1583,3 +1583,130 @@ async def test_token_store_failure_does_not_log_access_token(
     assert secret not in str(raised.value)
     assert raised.value.__cause__ is None
     assert raised.value.__suppress_context__ is True
+
+
+class _TokenSaveFails:
+    def __init__(self, inner: PostgresTelegraphDocsRepository) -> None:
+        self._inner = inner
+
+    async def get_access_token(self) -> str | None:
+        return await self._inner.get_access_token()
+
+    async def save_access_token(self, access_token: str) -> None:
+        raise RuntimeError("token store unavailable")
+
+    async def list_pages(self) -> list[TelegraphDocsPage]:
+        return await self._inner.list_pages()
+
+    async def save_page(self, page: TelegraphDocsPage) -> None:
+        await self._inner.save_page(page)
+
+    async def delete_page(self, *, doc_id: str, language: str, page_index: int) -> None:
+        await self._inner.delete_page(doc_id=doc_id, language=language, page_index=page_index)
+
+
+@pytest.mark.asyncio
+async def test_token_store_failure_after_edit_does_not_create_replacement_page(
+    settings: ConfigLoader, sessions, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        "# Yuko architecture\n\nStored page.\n",
+        encoding="utf-8",
+    )
+    inner = PostgresTelegraphDocsRepository(sessions)
+    client = FakeTelegraph()
+    first = await DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=inner
+    ).publish("architecture")
+    created_after_first = len(client.created)
+    store = _TokenSaveFails(inner)
+    docs = DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+
+    with pytest.raises(TelegraphError, match="could not store Telegraph account"):
+        await docs.publish("architecture")
+
+    assert len(client.created) == created_after_first
+    assert client.edited[-1]["path"] == first.path
+
+
+@pytest.mark.asyncio
+async def test_restart_replaces_mixed_stored_continuation(
+    settings: ConfigLoader, sessions, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    store = PostgresTelegraphDocsRepository(sessions)
+    client = FakeTelegraph()
+    first = await DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    ).publish("architecture")
+    old_continuation = next_continuation_path(
+        _latest_page(client, first.path)["content"], language="en"
+    )
+    assert old_continuation
+    client.pages["Stable-Arch-Path"] = {
+        "title": "Yuko architecture",
+        "content": [
+            {
+                "tag": "p",
+                "children": [
+                    {
+                        "tag": "a",
+                        "attrs": {"href": "https://telegra.ph/Stable-Arch-2"},
+                        "children": ["Next page"],
+                    }
+                ],
+            }
+        ],
+    }
+    client.pages["Stable-Arch-2"] = {
+        "title": "Yuko architecture (2/2)",
+        "content": [
+            {
+                "tag": "p",
+                "children": [
+                    {
+                        "tag": "a",
+                        "attrs": {"href": "https://telegra.ph/Stable-Arch-Path"},
+                        "children": ["Previous page"],
+                    }
+                ],
+            }
+        ],
+    }
+    await store.save_page(
+        TelegraphDocsPage(
+            doc_id="architecture",
+            language="en",
+            page_index=0,
+            path="Stable-Arch-Path",
+            url="https://telegra.ph/Stable-Arch-Path",
+        )
+    )
+
+    restarted = DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+    result = await restarted.publish("architecture")
+
+    assert result.path == "Stable-Arch-Path"
+    edited_paths = {item["path"] for item in client.edited}
+    assert "Stable-Arch-2" in edited_paths
+    stored = {
+        (page.page_index, page.path)
+        for page in await store.list_pages()
+        if page.doc_id == "architecture"
+    }
+    assert (0, "Stable-Arch-Path") in stored
+    assert (1, "Stable-Arch-2") in stored
+    assert (1, old_continuation) not in stored

@@ -208,7 +208,7 @@ class DocsPublishService:
                 if index == 0:
                     return
                 raise
-            if index > 0 and (doc_id, language, index) not in self._paths:
+            if index > 0 and self._paths.get((doc_id, language, index)) != page.path:
                 await self._remember_page(doc_id, language, index, page.path, page.url)
             next_path = next_continuation_path(page.content, language=language)
             if not next_path or next_path in seen:
@@ -401,9 +401,6 @@ class DocsPublishService:
                     content=content,
                     author_name=author,
                 )
-                await self._remember_page(doc_id, language, page_index, page.path, page.url)
-                await self._persist_token(token)
-                return page, "edit"
             except TelegraphError as exc:
                 logger.info(
                     "Telegraph edit failed for %s/%s page %s (%s); creating a new page",
@@ -412,6 +409,10 @@ class DocsPublishService:
                     page_index,
                     exc,
                 )
+            else:
+                await self._remember_page(doc_id, language, page_index, page.path, page.url)
+                await self._persist_token(token)
+                return page, "edit"
 
         page = await self._client.create_page(
             access_token=token,
@@ -472,11 +473,14 @@ class DocsPublishService:
         )
         if page_index > 0 and switching_chain:
             return
+        if page_index == 0 and switching_chain:
+            await self._persist_current_chain(doc_id, language, include_first=False)
+            await self._save_stored_page(doc_id, language, page_index, path, url)
+            self._stored_first_pages[(doc_id, language)] = path
+            return
         await self._save_stored_page(doc_id, language, page_index, path, url)
         if page_index == 0:
             self._stored_first_pages[(doc_id, language)] = path
-            if switching_chain:
-                await self._persist_current_chain(doc_id, language)
 
     async def _save_stored_page(
         self, doc_id: str, language: str, page_index: int, path: str, url: str
@@ -503,7 +507,9 @@ class DocsPublishService:
             )
             raise TelegraphError("could not store Telegraph page path") from exc
 
-    async def _persist_current_chain(self, doc_id: str, language: str) -> None:
+    async def _persist_current_chain(
+        self, doc_id: str, language: str, *, include_first: bool = True
+    ) -> None:
         if self._store is None:
             return
         current_indexes = {
@@ -512,6 +518,8 @@ class DocsPublishService:
             if stored_id == doc_id and stored_language == language
         }
         for index in sorted(current_indexes):
+            if not include_first and index == 0:
+                continue
             path = self._paths[(doc_id, language, index)]
             url = self._urls.get((doc_id, language, index)) or _public_url(path)
             await self._save_stored_page(doc_id, language, index, path, url)
