@@ -563,12 +563,22 @@ def test_plan_list_and_progress_phrases_match() -> None:
     assert comma_joint is not None and comma_joint.assignee_tokens == ("Іра", "Петро")
     oxford = parse_work_progress_update("Yuko, Ira, and Petro finished dubbing")
     assert oxford is not None and oxford.assignee_tokens == ("Ira", "Petro")
+    paused = parse_work_progress_update("Добре, Оля закінчила переклад")
+    assert paused is not None and paused.assignee_tokens == ("Оля",)
+    paused_joint = parse_work_progress_update("Ок, Іра, Петро закінчили озвучку")
+    assert paused_joint is not None and paused_joint.assignee_tokens == ("Іра", "Петро")
     named_before = parse_work_plan("Юко, Оля зробила переклад. Потім озвучка — Іра.")
     assert named_before is not None
     assert named_before.items[0].assignee_tokens == ("Оля",)
     comma_plan = parse_work_plan("Юко, переклад зробила Оля. Потім Іра, Петро взяли озвучку.")
     assert comma_plan is not None
     assert comma_plan.items[1].assignee_tokens == ("Іра", "Петро")
+    addressed = parse_work_plan("Марія, переклад зробила Оля. Потім озвучка — Іра.")
+    assert addressed is not None
+    assert addressed.items[0].assignee_tokens == ("Оля",)
+    opener = parse_work_plan("Слухай, переклад зробила Оля. Потім озвучка — Іра.")
+    assert opener is not None
+    assert opener.items[0].assignee_tokens == ("Оля",)
     started = parse_work_plan("Юко, спочатку переклад зробила Оля. Потім озвучка — Іра.")
     assert started is not None
     assert started.items[0].assignee_tokens == ("Оля",)

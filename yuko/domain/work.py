@@ -116,6 +116,11 @@ _WORK_VERB = (
 )
 _SEQUENCE = re.compile(r"(?<!\w)(?:потім|далі|then|next|спочатку)(?!\w)", re.IGNORECASE)
 _CLAUSE_LEAD = re.compile(r"^(?:спочатку|потім|далі|then|next)\s+", re.IGNORECASE)
+_DISCOURSE_LEAD = re.compile(
+    r"^(?:добре|гаразд|окей|ок|так|ну|слухай|слухайте|дивись|коротше|отже|"
+    r"please|okay|ok|well|so|hey|hi|hello|anyway)\s*,\s*",
+    re.IGNORECASE,
+)
 _ASSIGN_FILLER = r"(?:вже|уже|already|наполовин\w*|half(?:way|[- ]done)?|ще|still)"
 _IMPERATIVE_STEP = re.compile(
     r"^(?:переклади|перекладіть|озвуч|озвучте|опублікуй|опублікуйте|"
@@ -189,6 +194,16 @@ _NAME_STOP = frozenset(
         "are",
         "was",
         "it",
+        "ти",
+        "ты",
+        "ви",
+        "вы",
+        "you",
+        "please",
+        "okay",
+        "добре",
+        "гаразд",
+        "слухай",
     }
 )
 _CASE_ENDINGS = ("", "а", "я", "у", "ю", "і", "ї", "е", "ою", "ею", "ові", "еві", "ом", "ем", "ої", "ій")
@@ -775,7 +790,7 @@ def _plan_clauses(text: str) -> list[str]:
     clauses: list[str] = []
     for part in _CLAUSE_SPLIT.split(text):
         for bit in _THEN_SPLIT.split(part):
-            cleaned = _CLAUSE_LEAD.sub("", bit.strip(" \t,.:;!?-")).strip(" \t,.:;!?-")
+            cleaned = _strip_spoken_lead(bit)
             if cleaned:
                 clauses.append(cleaned)
     return clauses
@@ -829,8 +844,42 @@ def _role_step(text: str) -> str | None:
     return None
 
 
+def _kept_assignee_token(raw: str) -> str | None:
+    bare = raw.lstrip("@")
+    folded = bare.casefold()
+    if folded in _NAME_STOP or folded in _UPDATE_FILLER:
+        return None
+    if _step_key(bare) or _role_step(bare):
+        return None
+    if _HALF.search(bare) or _DONE_WORD.search(bare) or _DOING_WORD.search(bare):
+        return None
+    return f"@{bare}" if raw.startswith("@") else bare
+
+
+def _starts_with_assignee_verb(text: str) -> bool:
+    cleaned = re.sub(r"^(?:і|й|та|and)\s+", "", text or "", flags=re.IGNORECASE)
+    before = _ASSIGN_BEFORE.search(cleaned)
+    if before is None:
+        return False
+    return any(_kept_assignee_token(raw) for raw in _NAME.findall(before.group(1)))
+
+
+def _strip_spoken_lead(text: str) -> str:
+    cleaned = (text or "").strip(" \t,.:;!?-")
+    cleaned = _CLAUSE_LEAD.sub("", cleaned).strip(" \t,.:;!?-")
+    while True:
+        nxt = _DISCOURSE_LEAD.sub("", cleaned).strip(" \t,.:;!?-")
+        if nxt == cleaned:
+            break
+        cleaned = nxt
+    vocative = re.match(rf"^({_NAME.pattern})\s*,\s+(.+)$", cleaned)
+    if vocative and not _starts_with_assignee_verb(vocative.group(2)):
+        cleaned = vocative.group(2).strip(" \t,.:;!?-")
+    return cleaned
+
+
 def _assignee_tokens(text: str) -> tuple[str, ...]:
-    cleaned = _CLAUSE_LEAD.sub("", (text or "").strip())
+    cleaned = _strip_spoken_lead(text)
     chunks: list[str] = []
     dashed = _ASSIGN_DASH.search(cleaned)
     after = _ASSIGN_AFTER.search(cleaned)
@@ -848,23 +897,15 @@ def _assignee_tokens(text: str) -> tuple[str, ...]:
     tokens: list[str] = []
     for chunk in chunks:
         for raw in _NAME.findall(chunk or ""):
-            bare = raw.lstrip("@")
-            folded = bare.casefold()
-            if folded in _NAME_STOP or folded in _UPDATE_FILLER:
-                continue
-            if _step_key(bare) or _role_step(bare):
-                continue
-            if _HALF.search(bare) or _DONE_WORD.search(bare) or _DOING_WORD.search(bare):
-                continue
-            token = f"@{bare}" if raw.startswith("@") else bare
-            if token not in tokens:
+            token = _kept_assignee_token(raw)
+            if token and token not in tokens:
                 tokens.append(token)
     return tuple(tokens)
 
 
 def _update_leftover(text: str, names: tuple[str, ...], step_key: str | None) -> tuple[str, ...]:
     leftover: list[str] = []
-    cleaned = _CLAUSE_LEAD.sub("", (text or "").strip())
+    cleaned = _strip_spoken_lead(text)
     for raw in _NAME.findall(cleaned):
         token = raw.lstrip("@")
         folded = token.casefold()
