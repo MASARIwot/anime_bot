@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from pathlib import Path
 
@@ -84,6 +85,26 @@ def test_ukrainian_capabilities_page_reads_ukrainian() -> None:
 class _NoDiagrams:
     async def telegraph_urls(self, markdown: str) -> dict[str, str]:
         return {}
+
+
+class _FailingTokenStore:
+    async def get_access_token(self) -> str | None:
+        return None
+
+    async def save_access_token(self, access_token: str) -> None:
+        raise RuntimeError(
+            "INSERT INTO telegraph_account failed "
+            f"[parameters: {{'access_token': '{access_token}'}}]"
+        )
+
+    async def list_pages(self) -> list[TelegraphDocsPage]:
+        return []
+
+    async def save_page(self, page: TelegraphDocsPage) -> None:
+        return None
+
+    async def delete_page(self, *, doc_id: str, language: str, page_index: int) -> None:
+        return None
 
 
 class _FakeDiagrams:
@@ -1533,3 +1554,32 @@ async def test_partial_publish_stores_confirmed_env_token(
     assert client.accounts == accounts_before_restart
     assert await store.get_access_token() == client.token
     assert any(item["access_token"] == client.token for item in client.edited + client.created)
+
+
+@pytest.mark.asyncio
+async def test_token_store_failure_does_not_log_access_token(
+    settings: ConfigLoader, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        "# Yuko architecture\n\nStored page.\n",
+        encoding="utf-8",
+    )
+    secret = "tok-secret-do-not-log"
+    client = FakeTelegraph()
+    client.token = secret
+    docs = DocsPublishService(
+        settings,
+        client,
+        repo_root=tmp_path,
+        diagrams=_NoDiagrams(),
+        store=_FailingTokenStore(),
+    )
+
+    with caplog.at_level(logging.INFO), pytest.raises(TelegraphError) as raised:
+        await docs.publish("architecture")
+
+    assert secret not in caplog.text
+    assert secret not in str(raised.value)
+    assert raised.value.__cause__ is None
+    assert raised.value.__suppress_context__ is True

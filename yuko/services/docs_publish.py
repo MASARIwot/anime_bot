@@ -556,9 +556,9 @@ class DocsPublishService:
             return
         try:
             await self._store.save_access_token(token)
-        except Exception as exc:
-            logger.info("Telegraph store token save failed (%s)", exc)
-            raise TelegraphError("could not store Telegraph account") from exc
+        except Exception:
+            logger.info("Telegraph store token save failed")
+            raise TelegraphError("could not store Telegraph account") from None
 
 
 def _public_url(path: str) -> str:
