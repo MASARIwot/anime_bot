@@ -555,6 +555,22 @@ def test_plan_list_and_progress_phrases_match() -> None:
     assert empty_ask is not None and empty_ask.action == "list"
     finished = parse_work_progress_update("Юко, Оля закінчила переклад")
     assert finished is not None and finished.status == "done"
+    after_verb = parse_work_progress_update("Юко, переклад закінчила Оля")
+    assert after_verb is not None and after_verb.assignee_tokens == ("Оля",)
+    joint = parse_work_progress_update("Юко, Іра і Петро закінчили озвучку")
+    assert joint is not None and joint.assignee_tokens == ("Іра", "Петро")
+    named_before = parse_work_plan("Юко, Оля зробила переклад. Потім озвучка — Іра.")
+    assert named_before is not None
+    assert named_before.items[0].assignee_tokens == ("Оля",)
+    assert parse_work_plan("Юко, переклади це. Потім опублікуй.") is None
+    assert parse_work_plan("Yuko, translate this. Then publish it.") is None
+    assert parse_work_plan("Yuko, a dubious claim. Then publish the note.") is None
+    english = parse_work_plan(
+        "Yuko, the series needs dubbing. Translation is half done by Olha. "
+        "Then dubbing by Ira and Petro. Then publishing by Maria."
+    )
+    assert english is not None
+    assert english.items[0].assignee_tokens == ("Olha",)
     assert parse_work_phrase("сьогодні треба купити молоко") is None
     assert parse_work_plan("сьогодні треба купити молоко") is None
     from yuko.i18n import en, uk
@@ -703,3 +719,32 @@ async def test_group_list_shows_assignee_names_not_you(sessions) -> None:
     listed = await work.handle_command("", _ctx(user_id=7))
     assert "Оля" in listed.text
     assert " · ти" not in listed.text
+
+
+@pytest.mark.asyncio
+async def test_plan_assignee_prefers_local_first_name_over_foreign_username(sessions) -> None:
+    await _seed_plan_people(sessions)
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=77, first_name="Інша", username="Оля")
+    work = _service(sessions)
+    planned = await work.handle_phrase(PLAN, _ctx())
+    assert planned is not None
+    items = await PostgresWorkItemRepository(sessions).list_in_thread(-100, 0)
+    translation = next(item for item in items if item.title == "Переклад")
+    assert translation.assignee_user_id == 7
+
+
+@pytest.mark.asyncio
+async def test_unresolved_plan_name_does_not_take_the_reply_target(sessions) -> None:
+    await _seed_plan_people(sessions)
+    work = _service(sessions)
+    planned = await work.handle_phrase(
+        "Юко, переклад наполовину зробила Невідома. Потім озвучка — Іра.",
+        _ctx(reply_to_user_id=8),
+    )
+    assert planned is not None
+    items = await PostgresWorkItemRepository(sessions).list_in_thread(-100, 0)
+    translation = next(item for item in items if item.title == "Переклад")
+    dubbing = next(item for item in items if item.title == "Озвучка")
+    assert translation.assignee_user_id is None
+    assert dubbing.assignee_user_id == 8

@@ -176,9 +176,7 @@ class WorkService:
             if planned.step_key:
                 title = step_title(planned.step_key, context.language)
             for token in tokens:
-                assignee_id = await self._resolve_assignee(token, context) if token else None
-                if assignee_id is not None and not await self._assignee_in_chat(assignee_id, context):
-                    assignee_id = None
+                assignee_id = await self._resolve_spoken_member(token, context) if token else None
                 status = planned.status if planned.status in {"open", "doing", "done"} else "open"
                 created = await self._items.create(
                     chat_id=context.chat_id,
@@ -235,7 +233,7 @@ class WorkService:
         ]
         assignee_ids: set[int] = set()
         for token in update.assignee_tokens:
-            resolved = await self._resolve_assignee(token, context)
+            resolved = await self._resolve_spoken_member(token, context)
             if resolved is not None:
                 assignee_ids.add(resolved)
         matched = []
@@ -637,6 +635,23 @@ class WorkService:
         if user and user.username:
             return f"@{user.username}"
         return strings.TODO_SOMEONE
+
+    async def _resolve_spoken_member(self, token: str | None, context: WorkContext) -> int | None:
+        """Resolve a spoken plan name in this chat. Do not fall back to a reply target."""
+        raw = (token or "").strip()
+        if not raw:
+            return None
+        named = await self._find_by_first_name(raw, context)
+        if named is not None:
+            return named
+        mention_id = self._mention_id(raw, context)
+        if mention_id is not None and await self._assignee_in_chat(mention_id, context):
+            return mention_id
+        handle = raw.lstrip("@").strip()
+        found = await self._users.find_by_username(handle)
+        if found is not None and await self._assignee_in_chat(found.user_id, context):
+            return found.user_id
+        return None
 
     async def _resolve_assignee(self, token: str | None, context: WorkContext) -> int | None:
         if context.reply_to_user_id and context.reply_to_user_id != context.bot_id and not (token or "").strip():

@@ -96,13 +96,29 @@ _DONE_WORD = re.compile(
 _DOING_WORD = re.compile(r"в роботі|doing|in progress", re.IGNORECASE)
 _STEP_PATTERNS: tuple[tuple[str, re.Pattern[str], str, str], ...] = (
     ("translation", re.compile(r"переклад\w*|translat\w*", re.IGNORECASE), "Переклад", "Translation"),
-    ("dubbing", re.compile(r"озвуч\w*|дубляж\w*|dubb?(?:ing)?", re.IGNORECASE), "Озвучка", "Dubbing"),
+    (
+        "dubbing",
+        re.compile(r"озвуч\w*|дубляж\w*|\bdub(?:bing|bed|s)?\b", re.IGNORECASE),
+        "Озвучка",
+        "Dubbing",
+    ),
     (
         "publishing",
         re.compile(r"публікац\w*|опублік\w*|publish\w*", re.IGNORECASE),
         "Публікація",
         "Publishing",
     ),
+)
+_WORK_VERB = (
+    r"зробив|зробила|зробили|робить|роблять|бере|беруть|взяв|взяла|взяли|"
+    r"закінчив|закінчила|закінчили|завершив|завершила|завершили|"
+    r"finished|completed|did|does|by|for"
+)
+_SEQUENCE = re.compile(r"(?<!\w)(?:потім|далі|then|next|спочатку)(?!\w)", re.IGNORECASE)
+_IMPERATIVE_STEP = re.compile(
+    r"^(?:переклади|перекладіть|озвуч|озвучте|опублікуй|опублікуйте|"
+    r"translate|publish|dub)\b",
+    re.IGNORECASE,
 )
 _ROLE_STEP = (
     (re.compile(r"перекладач\w*|translator", re.IGNORECASE), "translation"),
@@ -111,11 +127,8 @@ _ROLE_STEP = (
 _CLAUSE_SPLIT = re.compile(r"[;\n]+|(?<=[.!?])\s+")
 _THEN_SPLIT = re.compile(r"\s+(?:потім|далі|then|next)\s+", re.IGNORECASE)
 _NAME = re.compile(r"@?[A-Za-zА-Яа-яІіЇїЄєҐґ']{2,}")
-_ASSIGN_AFTER = re.compile(
-    r"(?:зробив|зробила|зробили|робить|роблять|бере|беруть|взяв|взяла|взяли|"
-    r"by|for)\s+(.+)$",
-    re.IGNORECASE,
-)
+_ASSIGN_AFTER = re.compile(rf"(?:{_WORK_VERB})\s+(.+)$", re.IGNORECASE)
+_ASSIGN_BEFORE = re.compile(rf"^(.+?)\s+(?:{_WORK_VERB})(?!\w)", re.IGNORECASE)
 _ASSIGN_DASH = re.compile(r"[—–\-:]\s*(.+)$")
 _TWO_PEOPLE = re.compile(
     r"двоє|двох|двома|двоє людей|two people|two persons|group of two",
@@ -153,6 +166,17 @@ _NAME_STOP = frozenset(
         "і",
         "й",
         "та",
+        "це",
+        "this",
+        "that",
+        "нотатку",
+        "note",
+        "claim",
+        "issue",
+        "is",
+        "are",
+        "was",
+        "it",
     }
 )
 _CASE_ENDINGS = ("", "а", "я", "у", "ю", "і", "ї", "е", "ою", "ею", "ові", "еві", "ом", "ем", "ої", "ій")
@@ -690,6 +714,10 @@ def parse_work_plan(text: str | None) -> WorkPlan | None:
     kept = _drop_superseded_steps(parsed)
     if len(kept) < 2:
         return None
+    has_assignee = any(item.assignee_tokens or item.copies > 1 for item in kept)
+    has_progress = any(item.progress_note or item.status != "open" for item in kept)
+    if not (_SEQUENCE.search(cleaned) or has_assignee or has_progress):
+        return None
     return WorkPlan(items=tuple(kept))
 
 
@@ -742,6 +770,8 @@ def _parse_plan_clause(clause: str, *, language: str, stage: int) -> WorkPlanIte
     copies = 2 if _TWO_PEOPLE.search(clause) and len(names) < 2 else 1
     if step_key is None:
         return None
+    if _IMPERATIVE_STEP.search(clause) and not names and copies == 1:
+        return None
     title = step_title(step_key, language)
     half = _HALF.search(clause) is not None
     done = _DONE_WORD.search(clause) is not None and not half
@@ -783,25 +813,33 @@ def _role_step(text: str) -> str | None:
 
 
 def _assignee_tokens(text: str) -> tuple[str, ...]:
-    chunk = ""
+    chunks: list[str] = []
     dashed = _ASSIGN_DASH.search(text)
     after = _ASSIGN_AFTER.search(text)
+    before = _ASSIGN_BEFORE.search(text)
     if dashed:
-        chunk = dashed.group(1)
-    elif after:
-        chunk = after.group(1)
-    else:
-        leading = re.match(rf"^({_NAME.pattern})\s+", text)
+        chunks.append(dashed.group(1))
+    if before:
+        chunks.append(before.group(1))
+    if after:
+        chunks.append(after.group(1))
+    if not chunks:
+        leading = re.match(rf"^({_NAME.pattern}(?:\s+(?:і|й|та|and)\s+{_NAME.pattern})*)\s+", text)
         if leading and _DONE_WORD.search(text):
-            chunk = leading.group(1)
+            chunks.append(leading.group(1))
     tokens: list[str] = []
-    for raw in _NAME.findall(chunk or ""):
-        token = raw.lstrip("@")
-        folded = token.casefold()
-        if folded in _NAME_STOP or _step_key(token) or _role_step(token):
-            continue
-        if token not in tokens:
-            tokens.append(token)
+    for chunk in chunks:
+        for raw in _NAME.findall(chunk or ""):
+            token = raw.lstrip("@")
+            folded = token.casefold()
+            if folded in _NAME_STOP or folded in _UPDATE_FILLER:
+                continue
+            if _step_key(token) or _role_step(token):
+                continue
+            if _HALF.search(token) or _DONE_WORD.search(token) or _DOING_WORD.search(token):
+                continue
+            if token not in tokens:
+                tokens.append(token)
     return tuple(tokens)
 
 
