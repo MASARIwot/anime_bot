@@ -76,6 +76,112 @@ _DATE = re.compile(
     r"^(?P<day>\d{1,2})\.(?P<month>\d{1,2})(?:\.(?P<year>\d{2}|\d{4}))?"
     r"(?:\s+(?P<hour>\d{1,2}):(?P<minute>\d{2}))?$"
 )
+_LIST_ASK = (
+    r"(?:список справ|список todo|список задач|список завдань|список робіт|"
+    r"що в списку|що по справах|що по задачах|що по завданнях|"
+    r"покажи справи|покажи задачі|покажи завдання|покажи список|"
+    r"покажи список і прогрес|покажи список та прогрес|"
+    r"прогрес|покажи прогрес|який прогрес|прогрес справ|прогрес задач|прогрес завдань|"
+    r"чому список порожній|чому список пустий|чому немає справ|чому список справ порожній|"
+    r"todo list|work list|task list|show todos|show tasks|show the list|"
+    r"show progress|progress|what's the progress|whats the progress|"
+    r"render the list|show the list and progress|"
+    r"why is the list empty|why is the todo list empty)"
+)
+_HALF = re.compile(r"наполовин\w*|half(?:way|[- ]done)?|50\s*%", re.IGNORECASE)
+_DONE_WORD = re.compile(
+    r"(?<!\w)(?:готов(?:а|е|ий|і|о)?|закінч\w*|заверш\w*|finished|done|completed|complete)(?!\w)",
+    re.IGNORECASE,
+)
+_DOING_WORD = re.compile(r"в роботі|doing|in progress", re.IGNORECASE)
+_STEP_PATTERNS: tuple[tuple[str, re.Pattern[str], str, str], ...] = (
+    ("translation", re.compile(r"переклад\w*|translat\w*", re.IGNORECASE), "Переклад", "Translation"),
+    ("dubbing", re.compile(r"озвуч\w*|дубляж\w*|dubb?(?:ing)?", re.IGNORECASE), "Озвучка", "Dubbing"),
+    (
+        "publishing",
+        re.compile(r"публікац\w*|опублік\w*|publish\w*", re.IGNORECASE),
+        "Публікація",
+        "Publishing",
+    ),
+)
+_ROLE_STEP = (
+    (re.compile(r"перекладач\w*|translator", re.IGNORECASE), "translation"),
+    (re.compile(r"озвучувач\w*|дублер\w*|dubber", re.IGNORECASE), "dubbing"),
+)
+_CLAUSE_SPLIT = re.compile(r"[;\n]+|(?<=[.!?])\s+")
+_THEN_SPLIT = re.compile(r"\s+(?:потім|далі|then|next)\s+", re.IGNORECASE)
+_NAME = re.compile(r"@?[A-Za-zА-Яа-яІіЇїЄєҐґ']{2,}")
+_ASSIGN_AFTER = re.compile(
+    r"(?:зробив|зробила|зробили|робить|роблять|бере|беруть|взяв|взяла|взяли|"
+    r"by|for)\s+(.+)$",
+    re.IGNORECASE,
+)
+_ASSIGN_DASH = re.compile(r"[—–\-:]\s*(.+)$")
+_TWO_PEOPLE = re.compile(
+    r"двоє|двох|двома|двоє людей|two people|two persons|group of two",
+    re.IGNORECASE,
+)
+_NAME_STOP = frozenset(
+    {
+        "юко",
+        "yuko",
+        "youko",
+        "серіал",
+        "серіалу",
+        "series",
+        "треба",
+        "потім",
+        "далі",
+        "then",
+        "next",
+        "група",
+        "людей",
+        "люди",
+        "people",
+        "person",
+        "наполовину",
+        "half",
+        "один",
+        "одна",
+        "одне",
+        "one",
+        "готово",
+        "готова",
+        "done",
+        "the",
+        "and",
+        "і",
+        "й",
+        "та",
+    }
+)
+_CASE_ENDINGS = ("", "а", "я", "у", "ю", "і", "ї", "е", "ою", "ею", "ові", "еві", "ом", "ем", "ої", "ій")
+_UPDATE_FILLER = frozenset(
+    {
+        "юко",
+        "yuko",
+        "вже",
+        "уже",
+        "already",
+        "свій",
+        "свою",
+        "свій",
+        "крок",
+        "step",
+        "роботу",
+        "роботу",
+        "справу",
+        "item",
+        "the",
+        "his",
+        "her",
+        "її",
+        "його",
+        "свою",
+        "частину",
+        "part",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +219,37 @@ class WorkAsk:
     clear_dependency: bool = False
     due_text: str | None = None
     clear_due: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class WorkPlanItem:
+    """One step extracted from a spoken multi-step plan. No I/O."""
+
+    title: str
+    step_key: str | None
+    assignee_tokens: tuple[str, ...]
+    copies: int
+    status: str
+    progress_note: str | None
+    stage: int
+
+
+@dataclass(frozen=True, slots=True)
+class WorkPlan:
+    """A plan that must become separate shared work items."""
+
+    items: tuple[WorkPlanItem, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class WorkProgressUpdate:
+    """A later status line that should change matching open items."""
+
+    assignee_tokens: tuple[str, ...]
+    step_key: str | None
+    status: str | None
+    progress_note: str | None
+    only_one_open: bool
 
 
 def default_visibility(chat_type: str) -> str:
@@ -334,10 +471,7 @@ def parse_work_phrase(text: str | None) -> WorkAsk | None:
         return None
     lowered = cleaned.casefold()
 
-    if re.fullmatch(
-        r"(?:список справ|список todo|що в списку|покажи справи|todo list|work list|show todos)",
-        lowered,
-    ):
+    if re.fullmatch(_LIST_ASK, lowered):
         return WorkAsk(action="list")
     if re.fullmatch(
         r"(?:закриті справи|готові справи|closed todos|done todos)",
@@ -463,7 +597,11 @@ def parse_work_phrase(text: str | None) -> WorkAsk | None:
 
 
 def looks_like_work_ask(text: str | None) -> bool:
-    return parse_work_phrase(text) is not None
+    return (
+        parse_work_phrase(text) is not None
+        or parse_work_plan(text) is not None
+        or parse_work_progress_update(text) is not None
+    )
 
 
 def _parse_item_rest(item_id: int, rest: str) -> WorkAsk:
@@ -511,3 +649,176 @@ def _parse_item_rest(item_id: int, rest: str) -> WorkAsk:
         return WorkAsk(action="due", item_id=item_id, due_text=due_text)
 
     return WorkAsk(action="usage", item_id=item_id)
+
+
+def names_match(stored: str, spoken: str) -> bool:
+    """True when a spoken first name is the stored name or a short case form."""
+    left = (stored or "").casefold().lstrip("@").strip()
+    right = (spoken or "").casefold().lstrip("@").strip()
+    if not left or not right:
+        return False
+    if left == right:
+        return True
+    stem = left[:-1] if left[-1] in "аяиьй" and len(left) >= 3 else left
+    if len(stem) < 2:
+        return False
+    return right in {stem + ending for ending in _CASE_ENDINGS}
+
+
+def step_title(step_key: str, language: str) -> str:
+    for key, _pattern, uk_title, en_title in _STEP_PATTERNS:
+        if key == step_key:
+            return en_title if language == "en" else uk_title
+    return step_key
+
+
+def parse_work_plan(text: str | None) -> WorkPlan | None:
+    """Turn a multi-step spoken plan into separate items. Ordinary chat stays unmatched."""
+    if parse_work_phrase(text) is not None:
+        return None
+    cleaned = _SPACE.sub(" ", YUKO.strip(text or "")).strip()
+    if not cleaned:
+        return None
+    language = "uk" if re.search(r"[А-Яа-яІіЇїЄєҐґ]", cleaned) else "en"
+    parsed: list[WorkPlanItem] = []
+    for stage, clause in enumerate(_plan_clauses(cleaned)):
+        item = _parse_plan_clause(clause, language=language, stage=stage)
+        if item is not None:
+            parsed.append(item)
+    if len(parsed) < 2:
+        return None
+    kept = _drop_superseded_steps(parsed)
+    if len(kept) < 2:
+        return None
+    return WorkPlan(items=tuple(kept))
+
+
+def parse_work_progress_update(text: str | None) -> WorkProgressUpdate | None:
+    """Match a later status line. The service decides whether open items exist."""
+    if parse_work_phrase(text) is not None or parse_work_plan(text) is not None:
+        return None
+    cleaned = _SPACE.sub(" ", YUKO.strip(text or "")).strip(" \t,.:;!?-")
+    if not cleaned:
+        return None
+    half = _HALF.search(cleaned) is not None
+    done = _DONE_WORD.search(cleaned) is not None
+    doing = _DOING_WORD.search(cleaned) is not None
+    if not (half or done or doing):
+        return None
+    step_key = _step_key(cleaned) or _role_step(cleaned)
+    names = _assignee_tokens(cleaned)
+    leftover = _update_leftover(cleaned, names, step_key)
+    if leftover:
+        return None
+    if not names and step_key is None:
+        return None
+    status = "doing" if half or doing else "done"
+    note = None
+    if half:
+        note = "half done" if not re.search(r"[А-Яа-яІіЇїЄєҐґ]", cleaned) else "наполовину"
+        status = "doing"
+    return WorkProgressUpdate(
+        assignee_tokens=names,
+        step_key=step_key,
+        status=status,
+        progress_note=note,
+        only_one_open=bool(names) and step_key is None,
+    )
+
+
+def _plan_clauses(text: str) -> list[str]:
+    clauses: list[str] = []
+    for part in _CLAUSE_SPLIT.split(text):
+        for bit in _THEN_SPLIT.split(part):
+            cleaned = bit.strip(" \t,.:;!?-")
+            if cleaned:
+                clauses.append(cleaned)
+    return clauses
+
+
+def _parse_plan_clause(clause: str, *, language: str, stage: int) -> WorkPlanItem | None:
+    step_key = _step_key(clause)
+    names = _assignee_tokens(clause)
+    copies = 2 if _TWO_PEOPLE.search(clause) and len(names) < 2 else 1
+    if step_key is None:
+        return None
+    title = step_title(step_key, language)
+    half = _HALF.search(clause) is not None
+    done = _DONE_WORD.search(clause) is not None and not half
+    status = "doing" if half else ("done" if done else "open")
+    note = "наполовину" if half and language == "uk" else ("half done" if half else None)
+    return WorkPlanItem(
+        title=title,
+        step_key=step_key,
+        assignee_tokens=names,
+        copies=max(copies, len(names) or 1),
+        status=status,
+        progress_note=note,
+        stage=stage,
+    )
+
+
+def _drop_superseded_steps(items: list[WorkPlanItem]) -> list[WorkPlanItem]:
+    named_keys = {item.step_key for item in items if item.step_key and item.assignee_tokens}
+    kept: list[WorkPlanItem] = []
+    for item in items:
+        if item.step_key in named_keys and not item.assignee_tokens and item.copies == 1:
+            continue
+        kept.append(item)
+    return kept
+
+
+def _step_key(text: str) -> str | None:
+    for key, pattern, _uk, _en in _STEP_PATTERNS:
+        if pattern.search(text):
+            return key
+    return None
+
+
+def _role_step(text: str) -> str | None:
+    for pattern, key in _ROLE_STEP:
+        if pattern.search(text):
+            return key
+    return None
+
+
+def _assignee_tokens(text: str) -> tuple[str, ...]:
+    chunk = ""
+    dashed = _ASSIGN_DASH.search(text)
+    after = _ASSIGN_AFTER.search(text)
+    if dashed:
+        chunk = dashed.group(1)
+    elif after:
+        chunk = after.group(1)
+    else:
+        leading = re.match(rf"^({_NAME.pattern})\s+", text)
+        if leading and _DONE_WORD.search(text):
+            chunk = leading.group(1)
+    tokens: list[str] = []
+    for raw in _NAME.findall(chunk or ""):
+        token = raw.lstrip("@")
+        folded = token.casefold()
+        if folded in _NAME_STOP or _step_key(token) or _role_step(token):
+            continue
+        if token not in tokens:
+            tokens.append(token)
+    return tuple(tokens)
+
+
+def _update_leftover(text: str, names: tuple[str, ...], step_key: str | None) -> tuple[str, ...]:
+    leftover: list[str] = []
+    for raw in _NAME.findall(text):
+        token = raw.lstrip("@")
+        folded = token.casefold()
+        if folded in _NAME_STOP or folded in _UPDATE_FILLER:
+            continue
+        if any(names_match(name, token) or names_match(token, name) for name in names):
+            continue
+        if _step_key(token) or _role_step(token):
+            continue
+        if _HALF.search(token) or _DONE_WORD.search(token) or _DOING_WORD.search(token):
+            continue
+        leftover.append(token)
+    if step_key is None and not names:
+        return tuple(leftover) or ("?",)
+    return tuple(leftover)

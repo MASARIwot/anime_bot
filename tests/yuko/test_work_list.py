@@ -20,6 +20,8 @@ from yuko.domain.work import (
     parse_due_text,
     parse_todo_command,
     parse_work_phrase,
+    parse_work_plan,
+    parse_work_progress_update,
 )
 from yuko.repositories.chats import PostgresChatRepository
 from yuko.repositories.users import PostgresUserRepository
@@ -522,3 +524,182 @@ async def test_named_phrase_sets_due_date(sessions) -> None:
     assert "27.12" in due.messages[0].text
     listed = await turns.handle(turn(text="Юко, список справ", telegram_message_id=22))
     assert "до 27.12" in listed.messages[0].text
+
+
+PLAN = (
+    "Юко, серіал треба озвучити. Переклад наполовину зробила Оля. "
+    "Потім озвучка — Іра і Петро. Потім публікація — Марія."
+)
+
+
+async def _seed_plan_people(sessions) -> None:
+    await _seed(sessions)
+    users = PostgresUserRepository(sessions)
+    chats = PostgresChatRepository(sessions)
+    await users.upsert(user_id=10, first_name="Марія", username="maria")
+    await chats.touch_member(-100, 10)
+
+
+def test_plan_list_and_progress_phrases_match() -> None:
+    plan = parse_work_plan(PLAN)
+    assert plan is not None
+    assert [item.title for item in plan.items] == ["Переклад", "Озвучка", "Публікація"]
+    assert plan.items[0].assignee_tokens == ("Оля",)
+    assert plan.items[0].status == "doing"
+    assert plan.items[1].assignee_tokens == ("Іра", "Петро")
+    listed = parse_work_phrase("Юко, список задач")
+    assert listed is not None and listed.action == "list"
+    progress = parse_work_phrase("Юко, покажи список і прогрес")
+    assert progress is not None and progress.action == "list"
+    empty_ask = parse_work_phrase("Юко, чому список порожній")
+    assert empty_ask is not None and empty_ask.action == "list"
+    finished = parse_work_progress_update("Юко, Оля закінчила переклад")
+    assert finished is not None and finished.status == "done"
+    assert parse_work_phrase("сьогодні треба купити молоко") is None
+    assert parse_work_plan("сьогодні треба купити молоко") is None
+    from yuko.i18n import en, uk
+
+    assert "Список задач" in uk.HELP_GROUP
+    assert "Task list" in en.HELP_GROUP
+
+
+@pytest.mark.asyncio
+async def test_group_plan_becomes_shared_items_and_updates_change_them(sessions) -> None:
+    await _seed_plan_people(sessions)
+    work = _service(sessions)
+    turns, reply, _intent, _vibe = await build_turns(sessions, work=work)
+    planned = await turns.handle(turn(text=PLAN))
+    assert planned.kind == "reply"
+    text = planned.messages[0].text
+    assert "Список справ" in text
+    assert "Переклад" in text and "Оля" in text and "наполовину" in text
+    assert text.count("Озвучка") == 2
+    assert "Іра" in text and "Петро" in text
+    assert "Публікація" in text and "Марія" in text
+    assert "готова" not in text
+    items = await PostgresWorkItemRepository(sessions).list_in_thread(-100, 0)
+    assert len(items) == 4
+    assert all(item.visibility == "chat" for item in items)
+    translation = next(item for item in items if item.title == "Переклад")
+    assert translation.status == "doing"
+    assert translation.assignee_user_id == 7
+    dubbing = [item for item in items if item.title == "Озвучка"]
+    assert {item.assignee_user_id for item in dubbing} == {8, 9}
+
+    translated = await turns.handle(
+        turn(text="Юко, Оля закінчила переклад", telegram_message_id=31)
+    )
+    assert translated.kind == "reply"
+    assert "Переклад" not in translated.messages[0].text
+    assert "Озвучка" in translated.messages[0].text
+    stored = await PostgresWorkItemRepository(sessions).get(translation.id)
+    assert stored is not None and stored.status == "done"
+
+    one_dubber = await turns.handle(
+        turn(text="Юко, Іра закінчила озвучку", telegram_message_id=32)
+    )
+    assert one_dubber.kind == "reply"
+    remaining = one_dubber.messages[0].text
+    assert remaining.count("Озвучка") == 1
+    assert "Петро" in remaining
+    assert "Іра" not in remaining
+    assert "Публікація" in remaining and "Марія" in remaining
+
+    listed = await turns.handle(turn(text="Юко, список задач", telegram_message_id=33, user_id=8))
+    assert listed.kind == "reply"
+    board = listed.messages[0].text
+    assert "Список справ" in board
+    assert "Озвучка" in board and "Петро" in board
+    assert "Публікація" in board and "Марія" in board
+    assert "в роботі" in board or "відкрита" in board
+
+    rendered = await turns.handle(
+        turn(text="Юко, покажи список і прогрес", telegram_message_id=34)
+    )
+    assert rendered.kind == "reply"
+    pretty = rendered.messages[0].text
+    assert pretty.count("Озвучка") == 1
+    assert "Публікація" in pretty
+    assert "Петро" in pretty and "Марія" in pretty
+    assert reply.calls == 0
+
+
+async def _todo_reply(sessions, work, *, text: str, args: str | None, user_id: int = 8) -> str:
+    sent: list[str] = []
+
+    async def answer(reply_text, **kwargs):
+        sent.append(reply_text)
+        return Message(
+            message_id=99,
+            date=datetime(2026, 12, 23, 12, 0, 0),
+            chat=Chat(id=-100, type="supergroup", title="Кафе"),
+            from_user=User(id=99, is_bot=True, first_name="Юко"),
+            text=reply_text,
+        )
+
+    message = Message(
+        message_id=40,
+        date=datetime(2026, 12, 23, 12, 0, 0),
+        chat=Chat(id=-100, type="supergroup", title="Кафе"),
+        from_user=User(id=user_id, is_bot=False, first_name="Іра", language_code="uk"),
+        text=text,
+    )
+    object.__setattr__(message, "answer", answer)
+    commands = CommandService(
+        users=PostgresUserRepository(sessions),
+        privacy=PrivacyService(PostgresUserRepository(sessions)),
+        menu=None,  # type: ignore[arg-type]
+        ops=None,  # type: ignore[arg-type]
+        moderation=None,  # type: ignore[arg-type]
+    )
+    await cmd_todo(
+        message,
+        CommandObject(prefix="/", command="todo", args=args),
+        commands,
+        BotIdentity(id=99, username="yuko_bot"),
+        work,
+    )
+    assert sent
+    return sent[0]
+
+
+@pytest.mark.asyncio
+async def test_todo_shows_items_the_group_conversation_created(sessions) -> None:
+    await _seed_plan_people(sessions)
+    work = _service(sessions)
+    turns, reply, _intent, _vibe = await build_turns(sessions, work=work)
+    planned = await turns.handle(turn(text=PLAN))
+    assert planned.kind == "reply"
+    listed = await _todo_reply(sessions, work, text="/todo", args=None)
+    assert "Відкритих справ немає" not in listed
+    assert "Переклад" in listed and "Оля" in listed
+    assert listed.count("Озвучка") == 2
+    assert "Іра" in listed and "Петро" in listed
+    assert "Публікація" in listed and "Марія" in listed
+
+    aimed = await _todo_reply(sessions, work, text="/todo@yuko_bot", args=None)
+    assert "Переклад" in aimed and "Публікація" in aimed
+    assert "Відкритих справ немає" not in aimed
+
+    await turns.handle(turn(text="Юко, Оля закінчила переклад", telegram_message_id=41))
+    after = await _todo_reply(sessions, work, text="/todo", args=None)
+    assert "Переклад" not in after
+    assert after.count("Озвучка") == 2
+    assert "Публікація" in after and "Марія" in after
+    assert "Відкритих справ немає" not in after
+
+    why = await turns.handle(turn(text="Юко, чому список порожній", telegram_message_id=42))
+    assert why.kind == "reply"
+    assert "Озвучка" in why.messages[0].text
+    assert "Публікація" in why.messages[0].text
+    assert reply.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_group_list_shows_assignee_names_not_you(sessions) -> None:
+    await _seed(sessions)
+    work = _service(sessions)
+    await work.handle_command("add Підготувати столи", _ctx())
+    listed = await work.handle_command("", _ctx(user_id=7))
+    assert "Оля" in listed.text
+    assert " · ти" not in listed.text
