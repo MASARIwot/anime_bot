@@ -141,6 +141,11 @@ _ASSIGN_BEFORE = re.compile(
     rf"^({_PEOPLE})\s*,?(?:\s+{_ASSIGN_FILLER})*\s+(?:{_WORK_VERB})(?!\w)",
     re.IGNORECASE,
 )
+_NAME_STEP_VERB = re.compile(
+    rf"^({_PEOPLE})\s*,?\s+.+\s+(?:{_WORK_VERB})\s*$",
+    re.IGNORECASE,
+)
+_WORK_VERB_WORD = re.compile(rf"^(?:{_WORK_VERB})$", re.IGNORECASE)
 _ASSIGN_DASH = re.compile(r"[—–\-:]\s*(.+)$")
 _TWO_PEOPLE = re.compile(
     r"двоє|двох|двома|двоє людей|two people|two persons|group of two",
@@ -767,6 +772,10 @@ def parse_work_progress_update(text: str | None) -> WorkProgressUpdate | None:
         return None
     step_key = _step_key(cleaned) or _role_step(cleaned)
     names = _assignee_tokens(cleaned)
+    spoken = tuple(name for name in names if not name.startswith("@"))
+    handles = tuple(name for name in names if name.startswith("@"))
+    if spoken and handles and step_key and _handle_trails_step(cleaned, step_key):
+        names = spoken
     leftover = _update_leftover(cleaned, names, step_key)
     if leftover:
         return None
@@ -859,6 +868,8 @@ def _kept_assignee_token(raw: str) -> str | None:
         return None
     if _HALF.search(bare) or _DONE_WORD.search(bare) or _DOING_WORD.search(bare):
         return None
+    if _WORK_VERB_WORD.search(bare):
+        return None
     return bare
 
 
@@ -903,6 +914,9 @@ def _tokens_from_cleaned(cleaned: str) -> tuple[str, ...]:
         chunks.append(dashed.group(1))
     if before:
         chunks.append(before.group(1))
+    named_step = _NAME_STEP_VERB.search(cleaned)
+    if named_step:
+        chunks.append(named_step.group(1))
     if after:
         chunks.append(after.group(1))
     if not chunks:
@@ -943,7 +957,24 @@ def _update_leftover(text: str, names: tuple[str, ...], step_key: str | None) ->
             continue
         if _HALF.search(token) or _DONE_WORD.search(token) or _DOING_WORD.search(token):
             continue
+        if _WORK_VERB_WORD.search(token):
+            continue
         leftover.append(token)
     if step_key is None and not names:
         return tuple(leftover) or ("?",)
     return tuple(leftover)
+
+
+def _handle_trails_step(text: str, step_key: str) -> bool:
+    cleaned = _strip_spoken_lead(text)
+    step_at = None
+    for key, pattern, _uk, _en in _STEP_PATTERNS:
+        if key != step_key:
+            continue
+        found = pattern.search(cleaned)
+        if found:
+            step_at = found.end()
+            break
+    if step_at is None:
+        return False
+    return "@" in cleaned[step_at:]

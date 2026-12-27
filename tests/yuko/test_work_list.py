@@ -600,6 +600,13 @@ def test_plan_list_and_progress_phrases_match() -> None:
     assert comma_step is not None
     assert comma_step.items[0].assignee_tokens == ("Іра", "Петро")
     assert comma_step.items[1].assignee_tokens == ("Марія",)
+    verb_last = parse_work_plan("Юко, Оля переклад зробила. Потім озвучка — Іра.")
+    assert verb_last is not None
+    assert verb_last.items[0].assignee_tokens == ("Оля",)
+    comma_verb = parse_work_plan("Оля, переклад зробила. Потім озвучка — Іра.")
+    assert comma_verb is not None
+    assert comma_verb.items[0].assignee_tokens == ("Оля",)
+    assert parse_work_progress_update("Юко, Оля закінчила переклад @ira") is None
     finished_by = parse_work_plan("Yuko, translation finished by Olha. Then dubbing by Ira.")
     assert finished_by is not None
     assert finished_by.items[0].assignee_tokens == ("Olha",)
