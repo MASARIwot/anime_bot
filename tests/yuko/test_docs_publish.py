@@ -1633,7 +1633,7 @@ async def test_token_store_failure_after_edit_does_not_create_replacement_page(
 
 
 @pytest.mark.asyncio
-async def test_restart_replaces_mixed_stored_continuation(
+async def test_restart_keeps_stored_replacement_continuation(
     settings: ConfigLoader, sessions, tmp_path: Path
 ) -> None:
     (tmp_path / "docs").mkdir()
@@ -1647,66 +1647,56 @@ async def test_restart_replaces_mixed_stored_continuation(
     )
     store = PostgresTelegraphDocsRepository(sessions)
     client = FakeTelegraph()
-    first = await DocsPublishService(
+    first_process = DocsPublishService(
         settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
-    ).publish("architecture")
-    old_continuation = next_continuation_path(
+    )
+    first = await first_process.publish("architecture")
+    continuation = next_continuation_path(
         _latest_page(client, first.path)["content"], language="en"
     )
-    assert old_continuation
-    client.pages["Stable-Arch-Path"] = {
-        "title": "Yuko architecture",
-        "content": [
-            {
-                "tag": "p",
-                "children": [
-                    {
-                        "tag": "a",
-                        "attrs": {"href": "https://telegra.ph/Stable-Arch-2"},
-                        "children": ["Next page"],
-                    }
-                ],
-            }
-        ],
-    }
-    client.pages["Stable-Arch-2"] = {
-        "title": "Yuko architecture (2/2)",
-        "content": [
-            {
-                "tag": "p",
-                "children": [
-                    {
-                        "tag": "a",
-                        "attrs": {"href": "https://telegra.ph/Stable-Arch-Path"},
-                        "children": ["Previous page"],
-                    }
-                ],
-            }
-        ],
-    }
-    await store.save_page(
-        TelegraphDocsPage(
-            doc_id="architecture",
-            language="en",
-            page_index=0,
-            path="Stable-Arch-Path",
-            url="https://telegra.ph/Stable-Arch-Path",
-        )
-    )
+    assert continuation
+    client.fail_edit_paths.update({continuation, first.path})
+    original_create = client.create_page
+    creates_left = {"n": 1}
 
-    restarted = DocsPublishService(
-        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
-    )
-    result = await restarted.publish("architecture")
+    async def create_one_replacement(**kwargs):
+        if creates_left["n"] <= 0:
+            raise TelegraphError("CREATE_FAILED")
+        creates_left["n"] -= 1
+        return await original_create(**kwargs)
 
-    assert result.path == "Stable-Arch-Path"
-    edited_paths = {item["path"] for item in client.edited}
-    assert "Stable-Arch-2" in edited_paths
-    stored = {
+    client.create_page = create_one_replacement
+    with pytest.raises(TelegraphError):
+        await first_process.publish("architecture")
+    replacement = next(
+        item["path"] for item in client.created if item["path"] not in {first.path, continuation}
+    )
+    stored_after_failure = {
         (page.page_index, page.path)
         for page in await store.list_pages()
         if page.doc_id == "architecture"
     }
-    assert (0, "Stable-Arch-Path") in stored
-    assert (1, "Stable-Arch-2") in stored
-    assert (1, old_continuation) not in stored
+    assert (1, replacement) in stored_after_failure
+    assert f"https://telegra.ph/{continuation}" in str(
+        _latest_page(client, first.path)["content"]
+    )
+
+    client.fail_edit_paths.clear()
+    client.create_page = original_create
+    restarted = DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+    created_before_restart = len(client.created)
+    again = await restarted.publish("architecture")
+
+    assert again.path == first.path
+    assert len(client.created) == created_before_restart
+    first_after = _latest_page(client, again.path)
+    assert f"https://telegra.ph/{replacement}" in str(first_after["content"])
+    assert f"https://telegra.ph/{continuation}" not in str(first_after["content"])
+    stored_after_restart = {
+        (page.page_index, page.path)
+        for page in await store.list_pages()
+        if page.doc_id == "architecture"
+    }
+    assert (1, replacement) in stored_after_restart

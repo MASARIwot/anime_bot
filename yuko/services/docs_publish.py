@@ -208,7 +208,7 @@ class DocsPublishService:
                 if index == 0:
                     return
                 raise
-            if index > 0 and self._paths.get((doc_id, language, index)) != page.path:
+            if index > 0 and (doc_id, language, index) not in self._paths:
                 await self._remember_page(doc_id, language, index, page.path, page.url)
             next_path = next_continuation_path(page.content, language=language)
             if not next_path or next_path in seen:
