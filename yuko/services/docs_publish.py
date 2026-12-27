@@ -101,6 +101,7 @@ class DocsPublishService:
         self._paths: dict[tuple[str, str, int], str] = {}
         self._urls: dict[tuple[str, str, int], str] = {}
         self._chain_ready: set[tuple[str, str]] = set()
+        self._env_first_pages: set[tuple[str, str]] = set()
         self._lock = asyncio.Lock()
         configured = (
             ("architecture", "en", config.telegraph_docs_path),
@@ -113,6 +114,7 @@ class DocsPublishService:
                 key = (doc_id, language, 0)
                 self._paths[key] = page_path
                 self._urls[key] = _public_url(page_path)
+                self._env_first_pages.add((doc_id, language))
 
     @staticmethod
     def variant(doc_id: str, language: str | None = None) -> str:
@@ -167,6 +169,7 @@ class DocsPublishService:
                 token=token,
                 author=author,
             )
+            await self._persist_token(token)
             self._chain_ready.add((doc_id, variant))
         first_page, first_mode = published[0]
         return DocsPublishResult(
@@ -426,7 +429,26 @@ class DocsPublishService:
                 stored_token = await self._store.get_access_token()
                 if stored_token:
                     self._token = stored_token
-            for stored in await self._store.list_pages():
+            stored_pages = await self._store.list_pages()
+            stored_first = {
+                (page.doc_id, page.language): page.path
+                for page in stored_pages
+                if page.page_index == 0
+            }
+            skip_continuations = {
+                (doc_id, language)
+                for doc_id, language in self._env_first_pages
+                if stored_first.get((doc_id, language))
+                and stored_first[(doc_id, language)] != self._paths.get((doc_id, language, 0))
+            }
+            for stored in stored_pages:
+                if stored.page_index > 0 and (stored.doc_id, stored.language) in skip_continuations:
+                    await self._store.delete_page(
+                        doc_id=stored.doc_id,
+                        language=stored.language,
+                        page_index=stored.page_index,
+                    )
+                    continue
                 key = (stored.doc_id, stored.language, stored.page_index)
                 if key not in self._paths:
                     self._paths[key] = stored.path
@@ -483,7 +505,6 @@ class DocsPublishService:
 
     async def _ensure_token(self, *, author_name: str) -> str:
         if self._token:
-            await self._persist_token(self._token)
             return self._token
         account = await self._client.create_account(
             short_name=DEFAULT_SHORT_NAME,
