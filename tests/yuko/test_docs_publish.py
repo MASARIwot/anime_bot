@@ -766,8 +766,8 @@ def _latest_page(client: FakeTelegraph, path: str) -> dict:
 def test_help_says_continuation_pages_survive_a_restart() -> None:
     from yuko.i18n import en, uk
 
-    assert "stay the same after a restart" in en.HELP_PRIVATE
-    assert "після перезапуску вони лишаються тими самими" in uk.HELP_PRIVATE
+    assert "after a restart the same pages are used again" in en.HELP_PRIVATE
+    assert "після перезапуску знову використовуються ті самі сторінки" in uk.HELP_PRIVATE
 
 
 def test_next_continuation_path_reads_the_footer_link() -> None:
