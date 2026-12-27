@@ -16,7 +16,9 @@ from yuko.repositories.moderation import PostgresModerationRepository
 from yuko.repositories.ops import PostgresOpsRepository
 from yuko.repositories.pending_actions import PostgresPendingActionRepository
 from yuko.repositories.prompt_rules import PostgresPromptRuleRepository
+from yuko.domain.docs import TelegraphDocsPage
 from yuko.repositories.summaries import PostgresSummaryRepository
+from yuko.repositories.telegraph_docs import PostgresTelegraphDocsRepository
 from yuko.repositories.unit_of_work import UnitOfWork
 from yuko.repositories.users import PostgresUserRepository
 from yuko.repositories.watch_tasks import PostgresWatchTaskRepository
@@ -315,3 +317,35 @@ async def test_unit_of_work_rolls_back(sessions) -> None:
     async with UnitOfWork(sessions) as uow:
         await uow.users.upsert(user_id=78, username="kept")
     assert await users.get(78) is not None
+
+
+@pytest.mark.asyncio
+async def test_telegraph_docs_store_keeps_account_and_pages(sessions) -> None:
+    store = PostgresTelegraphDocsRepository(sessions)
+    assert await store.get_access_token() is None
+    await store.save_access_token("tok-one")
+    await store.save_page(
+        TelegraphDocsPage(
+            doc_id="architecture",
+            language="en",
+            page_index=0,
+            path="Arch-1",
+            url="https://telegra.ph/Arch-1",
+        )
+    )
+    await store.save_page(
+        TelegraphDocsPage(
+            doc_id="architecture",
+            language="en",
+            page_index=1,
+            path="Arch-2",
+            url="https://telegra.ph/Arch-2",
+        )
+    )
+    await store.save_access_token("tok-two")
+    pages = await store.list_pages()
+    assert await store.get_access_token() == "tok-two"
+    assert [(page.page_index, page.path) for page in pages] == [(0, "Arch-1"), (1, "Arch-2")]
+    await store.delete_page(doc_id="architecture", language="en", page_index=1)
+    remaining = await store.list_pages()
+    assert [(page.page_index, page.path) for page in remaining] == [(0, "Arch-1")]

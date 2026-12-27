@@ -56,6 +56,7 @@ from yuko.repositories.pending_actions import PostgresPendingActionRepository
 from yuko.repositories.prompt_rules import PostgresPromptRuleRepository
 from yuko.repositories.retention import PostgresRetentionRepository
 from yuko.repositories.summaries import PostgresSummaryRepository
+from yuko.repositories.telegraph_docs import PostgresTelegraphDocsRepository
 from yuko.repositories.users import PostgresUserRepository
 from yuko.services.callbacks import CallbackService
 from yuko.services.catalog_browse import CatalogBrowseService
@@ -236,6 +237,7 @@ async def build_runtime(
         config,
         TelegraphClient(api_base=config.telegraph_api_base, session=http_session),
         diagrams=DocsDiagramService(MermaidImageClient(session=http_session)),
+        store=PostgresTelegraphDocsRepository(sessions),
     )
     # Size-capped disk cache for catalog/poster bytes (Telegram file_id is primary).
     image_cache = ImageDiskCache(Path("data/image_cache"), session=http_session)

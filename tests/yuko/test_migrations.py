@@ -37,6 +37,8 @@ EXPECTED_TABLES = {
     "metric_samples",
     "metric_minute",
     "metric_hourly",
+    "telegraph_account",
+    "telegraph_pages",
 }
 
 
@@ -58,7 +60,7 @@ async def test_migrations_create_schema_and_are_idempotent(settings: ConfigLoade
             names = {row[0] for row in rows}
             assert EXPECTED_TABLES <= names
             version = await connection.scalar(text("SELECT version_num FROM alembic_version"))
-            assert version == "0010_work_item_due_reminder"
+            assert version == "0011_telegraph_docs"
             indexes = (
                 await connection.execute(
                     text("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'")
@@ -157,7 +159,7 @@ async def test_work_item_due_migration_keeps_existing_rows(settings: ConfigLoade
         assert row.title == "молоко"
         assert row.due_at is None
         assert row.due_has_time is False
-        assert version == "0010_work_item_due_reminder"
+        assert version == "0011_telegraph_docs"
     finally:
         await asyncio.to_thread(downgrade_base, settings.database_url)
         await prepare_schema(engine, settings.database_url)
@@ -194,7 +196,7 @@ async def test_work_item_reminder_migration_keeps_existing_due_rows(settings: Co
         assert row.due_at is not None
         assert row.due_has_time is False
         assert row.due_reminded_at is None
-        assert version == "0010_work_item_due_reminder"
+        assert version == "0011_telegraph_docs"
     finally:
         await asyncio.to_thread(downgrade_base, settings.database_url)
         await prepare_schema(engine, settings.database_url)
