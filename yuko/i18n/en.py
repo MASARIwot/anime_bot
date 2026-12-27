@@ -32,8 +32,8 @@ HELP_PRIVATE = (
     "/idea text — send feedback.\n"
     "/report — report a message by replying to it.\n"
     "/moderate — send a message to Support (reply to it).\n"
-    "/docs — bot architecture on Telegraph. A long document continues on linked pages, and those pages stay the same after a restart.\n"
-    "/capabilities — what I can do, on Telegraph. A long document continues on linked pages, and those pages stay the same after a restart.\n"
+    "/docs — bot architecture on Telegraph. A long document continues on linked pages, and after a restart the same pages are used again.\n"
+    "/capabilities — what I can do, on Telegraph. A long document continues on linked pages, and after a restart the same pages are used again.\n"
     "/taro — a three-card tarot spread."
 )
 HELP_GROUP = (

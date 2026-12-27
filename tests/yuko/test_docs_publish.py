@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from pathlib import Path
 
 import pytest
 
+from yuko.domain.docs import TelegraphDocsPage
 from yuko.integrations.telegraph import TelegraphAccount, TelegraphError, TelegraphPage
+from yuko.repositories.telegraph_docs import PostgresTelegraphDocsRepository
 from yuko.services.docs_markdown import markdown_title_and_nodes
 from yuko.services.docs_mermaid import extract_mermaid_blocks, mermaid_digest
 from yuko.services.docs_pages import (
@@ -84,6 +87,26 @@ class _NoDiagrams:
         return {}
 
 
+class _FailingTokenStore:
+    async def get_access_token(self) -> str | None:
+        return None
+
+    async def save_access_token(self, access_token: str) -> None:
+        raise RuntimeError(
+            "INSERT INTO telegraph_account failed "
+            f"[parameters: {{'access_token': '{access_token}'}}]"
+        )
+
+    async def list_pages(self) -> list[TelegraphDocsPage]:
+        return []
+
+    async def save_page(self, page: TelegraphDocsPage) -> None:
+        return None
+
+    async def delete_page(self, *, doc_id: str, language: str, page_index: int) -> None:
+        return None
+
+
 class _FakeDiagrams:
     def __init__(self, urls: dict[str, str]) -> None:
         self.urls = urls
@@ -104,7 +127,13 @@ class FakeTelegraph:
         self.fail_edit_paths: set[str] = set()
         self.fail_get_paths: set[str] = set()
         self.fail_create = False
+        self.fail_create_after: int | None = None
         self.token = "tok-test"
+        self.strict_token = False
+
+    def _check_token(self, access_token: str) -> None:
+        if self.strict_token and access_token != self.token:
+            raise TelegraphError("ACCESS_TOKEN_INVALID")
 
     def _store_page(self, path: str, title: str, content) -> None:
         self.pages[path] = {"title": title, "content": content}
@@ -127,7 +156,10 @@ class FakeTelegraph:
         author_name: str = "",
         author_url: str = "",
     ):
-        if self.fail_create:
+        self._check_token(access_token)
+        if self.fail_create or (
+            self.fail_create_after is not None and len(self.created) >= self.fail_create_after
+        ):
             raise TelegraphError("CREATE_FAILED")
         path = f"Doc-{len(self.created) + 1}"
         page = TelegraphPage(
@@ -157,6 +189,7 @@ class FakeTelegraph:
         author_name: str = "",
         author_url: str = "",
     ):
+        self._check_token(access_token)
         if self.fail_edit or path in self.fail_edit_paths:
             raise TelegraphError("PAGE_NOT_FOUND")
         self.edited.append(
@@ -764,8 +797,8 @@ def _latest_page(client: FakeTelegraph, path: str) -> dict:
 def test_help_says_continuation_pages_survive_a_restart() -> None:
     from yuko.i18n import en, uk
 
-    assert "stay the same after a restart" in en.HELP_PRIVATE
-    assert "після перезапуску вони лишаються тими самими" in uk.HELP_PRIVATE
+    assert "after a restart the same pages are used again" in en.HELP_PRIVATE
+    assert "після перезапуску знову використовуються ті самі сторінки" in uk.HELP_PRIVATE
 
 
 def test_next_continuation_path_reads_the_footer_link() -> None:
@@ -1088,3 +1121,582 @@ async def test_partial_restart_recovery_does_not_create_a_new_tail(
     assert again.path == first.path
     assert len(client.created) == created_after_first
     assert _continuation_chain(client, again.path, language="en") == chain
+
+
+@pytest.mark.asyncio
+async def test_restart_without_env_reuses_stored_architecture_pages(
+    settings: ConfigLoader, sessions, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    store = PostgresTelegraphDocsRepository(sessions)
+    client = FakeTelegraph()
+    first_process = DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+
+    first = await first_process.publish("architecture")
+    continuation = next(item["path"] for item in client.created if item["path"] != first.path)
+    created_after_first = len(client.created)
+    assert client.accounts == 1
+    stored_pages = await store.list_pages()
+    assert {(page.doc_id, page.language, page.page_index, page.path) for page in stored_pages} >= {
+        ("architecture", "en", 0, first.path),
+        ("architecture", "en", 1, continuation),
+    }
+    assert await store.get_access_token() == client.token
+
+    restarted = DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+    edited_before_restart = len(client.edited)
+    again = await restarted.publish("architecture")
+
+    assert again.mode == "edit"
+    assert again.path == first.path
+    assert again.url == first.url
+    assert client.accounts == 1
+    assert len(client.created) == created_after_first
+    restart_edits = client.edited[edited_before_restart:]
+    assert continuation in {item["path"] for item in restart_edits}
+    first_after = _latest_page(client, again.path)
+    assert f"https://telegra.ph/{continuation}" in str(first_after["content"])
+    assert "Next page" in str(first_after["content"])
+    assert "Previous page" in str(_latest_page(client, continuation)["content"])
+
+
+@pytest.mark.asyncio
+async def test_restart_without_env_reuses_stored_ukrainian_capabilities_pages(
+    settings: ConfigLoader, sessions, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "capabilities.uk.md").write_text(
+        _oversized_markdown(
+            "Що вміє Юко",
+            "Розділ",
+            "Точне речення про можливості Юко. ",
+        ),
+        encoding="utf-8",
+    )
+    store = PostgresTelegraphDocsRepository(sessions)
+    client = FakeTelegraph()
+    first_process = DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+
+    first = await first_process.publish("capabilities")
+    continuation = next(item["path"] for item in client.created if item["path"] != first.path)
+    created_after_first = len(client.created)
+
+    restarted = DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+    again = await restarted.publish("capabilities")
+
+    assert again.language == "uk"
+    assert again.path == first.path
+    assert client.accounts == 1
+    assert len(client.created) == created_after_first
+    first_after = _latest_page(client, again.path)
+    assert f"https://telegra.ph/{continuation}" in str(first_after["content"])
+    assert "Наступна сторінка" in str(first_after["content"])
+    assert "Попередня сторінка" in str(_latest_page(client, continuation)["content"])
+
+
+@pytest.mark.asyncio
+async def test_restart_without_env_retires_stored_continuation_when_document_fits_one_page(
+    settings: ConfigLoader, sessions, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    store = PostgresTelegraphDocsRepository(sessions)
+    client = FakeTelegraph()
+    first_process = DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+    first = await first_process.publish("architecture")
+    continuation = next(item["path"] for item in client.created if item["path"] != first.path)
+
+    (tmp_path / "docs" / "architecture.md").write_text(
+        "# Yuko architecture\n\nThe living map now fits on one page.\n",
+        encoding="utf-8",
+    )
+    restarted = DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+    created_before_restart = len(client.created)
+    again = await restarted.publish("architecture")
+
+    assert again.path == first.path
+    assert client.accounts == 1
+    assert len(client.created) == created_before_restart
+    first_after = _latest_page(client, again.path)
+    assert "The living map now fits on one page." in str(first_after["content"])
+    assert "Next page" not in str(first_after["content"])
+    retired = _latest_page(client, continuation)
+    assert "This page is no longer part of the document." in str(retired["content"])
+    stored_pages = await store.list_pages()
+    assert {(page.page_index, page.path) for page in stored_pages} == {(0, first.path)}
+
+
+@pytest.mark.asyncio
+async def test_env_telegraph_paths_override_stored_pages(
+    monkeypatch: pytest.MonkeyPatch, settings: ConfigLoader, sessions, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        "# Yuko architecture\n\nStored page.\n",
+        encoding="utf-8",
+    )
+    store = PostgresTelegraphDocsRepository(sessions)
+    await store.save_access_token("stored-token")
+    await store.save_page(
+        TelegraphDocsPage(
+            doc_id="architecture",
+            language="en",
+            page_index=0,
+            path="Stored-Arch-Path",
+            url="https://telegra.ph/Stored-Arch-Path",
+        )
+    )
+    monkeypatch.setenv("TELEGRAPH_ACCESS_TOKEN", "configured-token")
+    monkeypatch.setenv("TELEGRAPH_DOCS_PATH", "Stable-Arch-Path")
+    configured = ConfigLoader.from_environment(_env_file=None)
+    client = FakeTelegraph()
+    client.pages["Stable-Arch-Path"] = {"title": "Yuko architecture", "content": ["old"]}
+    docs = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+
+    result = await docs.publish("architecture")
+
+    assert result.mode == "edit"
+    assert result.path == "Stable-Arch-Path"
+    assert client.accounts == 0
+    assert client.edited[0]["access_token"] == "configured-token"
+    assert client.edited[0]["path"] == "Stable-Arch-Path"
+    assert await store.get_access_token() == "configured-token"
+    stored = await store.list_pages()
+    assert stored[0].path == "Stable-Arch-Path"
+
+
+@pytest.mark.asyncio
+async def test_env_first_page_does_not_keep_stored_continuations(
+    monkeypatch: pytest.MonkeyPatch, settings: ConfigLoader, sessions, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    store = PostgresTelegraphDocsRepository(sessions)
+    await store.save_access_token("configured-token")
+    await store.save_page(
+        TelegraphDocsPage(
+            doc_id="architecture",
+            language="en",
+            page_index=0,
+            path="Stored-Arch-Path",
+            url="https://telegra.ph/Stored-Arch-Path",
+        )
+    )
+    await store.save_page(
+        TelegraphDocsPage(
+            doc_id="architecture",
+            language="en",
+            page_index=1,
+            path="Stored-Arch-2",
+            url="https://telegra.ph/Stored-Arch-2",
+        )
+    )
+    monkeypatch.setenv("TELEGRAPH_ACCESS_TOKEN", "configured-token")
+    monkeypatch.setenv("TELEGRAPH_DOCS_PATH", "Stable-Arch-Path")
+    configured = ConfigLoader.from_environment(_env_file=None)
+    client = FakeTelegraph()
+    client.pages["Stable-Arch-Path"] = {
+        "title": "Yuko architecture",
+        "content": [
+            {
+                "tag": "p",
+                "children": [
+                    {
+                        "tag": "a",
+                        "attrs": {"href": "https://telegra.ph/Stable-Arch-2"},
+                        "children": ["Next page"],
+                    }
+                ],
+            }
+        ],
+    }
+    client.pages["Stable-Arch-2"] = {
+        "title": "Yuko architecture (2/2)",
+        "content": [
+            {
+                "tag": "p",
+                "children": [
+                    {
+                        "tag": "a",
+                        "attrs": {"href": "https://telegra.ph/Stable-Arch-Path"},
+                        "children": ["Previous page"],
+                    }
+                ],
+            }
+        ],
+    }
+    docs = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+
+    result = await docs.publish("architecture")
+
+    assert result.path == "Stable-Arch-Path"
+    edited_paths = {item["path"] for item in client.edited}
+    assert "Stable-Arch-2" in edited_paths
+    assert "Stored-Arch-2" not in edited_paths
+    stored = {
+        (page.page_index, page.path)
+        for page in await store.list_pages()
+        if page.doc_id == "architecture"
+    }
+    assert (0, "Stable-Arch-Path") in stored
+    assert (1, "Stable-Arch-2") in stored
+    assert (1, "Stored-Arch-2") not in stored
+
+
+@pytest.mark.asyncio
+async def test_bad_env_token_does_not_replace_stored_account(
+    monkeypatch: pytest.MonkeyPatch, settings: ConfigLoader, sessions, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        "# Yuko architecture\n\nStored page.\n",
+        encoding="utf-8",
+    )
+    store = PostgresTelegraphDocsRepository(sessions)
+    client = FakeTelegraph()
+    client.strict_token = True
+    first_process = DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+    first = await first_process.publish("architecture")
+    assert await store.get_access_token() == client.token
+
+    monkeypatch.setenv("TELEGRAPH_ACCESS_TOKEN", "bad-token")
+    configured = ConfigLoader.from_environment(_env_file=None)
+    broken = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+    with pytest.raises(TelegraphError):
+        await broken.publish("architecture")
+    assert await store.get_access_token() == client.token
+
+    monkeypatch.delenv("TELEGRAPH_ACCESS_TOKEN", raising=False)
+    restarted = DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+    created_before_restart = len(client.created)
+    again = await restarted.publish("architecture")
+
+    assert again.path == first.path
+    assert again.mode == "edit"
+    assert client.accounts == 1
+    assert len(client.created) == created_before_restart
+    assert await store.get_access_token() == client.token
+
+
+@pytest.mark.asyncio
+async def test_failed_env_override_keeps_stored_chain(
+    monkeypatch: pytest.MonkeyPatch, settings: ConfigLoader, sessions, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    store = PostgresTelegraphDocsRepository(sessions)
+    client = FakeTelegraph()
+    first_process = DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+    first = await first_process.publish("architecture")
+    continuation = next_continuation_path(
+        _latest_page(client, first.path)["content"], language="en"
+    )
+    assert continuation
+    stored_before = {
+        (page.page_index, page.path)
+        for page in await store.list_pages()
+        if page.doc_id == "architecture"
+    }
+
+    monkeypatch.setenv("TELEGRAPH_DOCS_PATH", "Stable-Arch-Path")
+    configured = ConfigLoader.from_environment(_env_file=None)
+    client.pages["Stable-Arch-Path"] = {
+        "title": "Yuko architecture",
+        "content": [
+            {
+                "tag": "p",
+                "children": [
+                    {
+                        "tag": "a",
+                        "attrs": {"href": "https://telegra.ph/Stable-Arch-2"},
+                        "children": ["Next page"],
+                    }
+                ],
+            }
+        ],
+    }
+    client.pages["Stable-Arch-2"] = {
+        "title": "Yuko architecture (2/2)",
+        "content": [
+            {
+                "tag": "p",
+                "children": [
+                    {
+                        "tag": "a",
+                        "attrs": {"href": "https://telegra.ph/Stable-Arch-Path"},
+                        "children": ["Previous page"],
+                    }
+                ],
+            }
+        ],
+    }
+    client.fail_edit_paths.update({"Stable-Arch-Path", "Stable-Arch-2"})
+    client.fail_create = True
+    broken = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+    with pytest.raises(TelegraphError):
+        await broken.publish("architecture")
+    stored_after_failure = {
+        (page.page_index, page.path)
+        for page in await store.list_pages()
+        if page.doc_id == "architecture"
+    }
+    assert stored_after_failure == stored_before
+
+    monkeypatch.delenv("TELEGRAPH_DOCS_PATH", raising=False)
+    client.fail_edit_paths.clear()
+    client.fail_create = False
+    restarted = DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+    created_before_restart = len(client.created)
+    again = await restarted.publish("architecture")
+
+    assert again.path == first.path
+    assert again.mode == "edit"
+    assert len(client.created) == created_before_restart
+    edited_paths = {item["path"] for item in client.edited}
+    assert continuation in edited_paths
+    assert "Stable-Arch-2" not in edited_paths
+
+
+@pytest.mark.asyncio
+async def test_partial_publish_stores_confirmed_env_token(
+    monkeypatch: pytest.MonkeyPatch, settings: ConfigLoader, sessions, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    store = PostgresTelegraphDocsRepository(sessions)
+    client = FakeTelegraph()
+    client.strict_token = True
+    monkeypatch.setenv("TELEGRAPH_ACCESS_TOKEN", client.token)
+    configured = ConfigLoader.from_environment(_env_file=None)
+    client.fail_create_after = 1
+    docs = DocsPublishService(
+        configured, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+    with pytest.raises(TelegraphError):
+        await docs.publish("architecture")
+    assert await store.get_access_token() == client.token
+    stored_pages = await store.list_pages()
+    assert stored_pages
+
+    monkeypatch.delenv("TELEGRAPH_ACCESS_TOKEN", raising=False)
+    client.fail_create_after = None
+    restarted = DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+    accounts_before_restart = client.accounts
+    result = await restarted.publish("architecture")
+
+    assert result.mode in {"edit", "create"}
+    assert client.accounts == accounts_before_restart
+    assert await store.get_access_token() == client.token
+    assert any(item["access_token"] == client.token for item in client.edited + client.created)
+
+
+@pytest.mark.asyncio
+async def test_token_store_failure_does_not_log_access_token(
+    settings: ConfigLoader, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        "# Yuko architecture\n\nStored page.\n",
+        encoding="utf-8",
+    )
+    secret = "tok-secret-do-not-log"
+    client = FakeTelegraph()
+    client.token = secret
+    docs = DocsPublishService(
+        settings,
+        client,
+        repo_root=tmp_path,
+        diagrams=_NoDiagrams(),
+        store=_FailingTokenStore(),
+    )
+
+    with caplog.at_level(logging.INFO), pytest.raises(TelegraphError) as raised:
+        await docs.publish("architecture")
+
+    assert secret not in caplog.text
+    assert secret not in str(raised.value)
+    assert raised.value.__cause__ is None
+    assert raised.value.__suppress_context__ is True
+
+
+class _TokenSaveFails:
+    def __init__(self, inner: PostgresTelegraphDocsRepository) -> None:
+        self._inner = inner
+
+    async def get_access_token(self) -> str | None:
+        return await self._inner.get_access_token()
+
+    async def save_access_token(self, access_token: str) -> None:
+        raise RuntimeError("token store unavailable")
+
+    async def list_pages(self) -> list[TelegraphDocsPage]:
+        return await self._inner.list_pages()
+
+    async def save_page(self, page: TelegraphDocsPage) -> None:
+        await self._inner.save_page(page)
+
+    async def delete_page(self, *, doc_id: str, language: str, page_index: int) -> None:
+        await self._inner.delete_page(doc_id=doc_id, language=language, page_index=page_index)
+
+
+@pytest.mark.asyncio
+async def test_token_store_failure_after_edit_does_not_create_replacement_page(
+    settings: ConfigLoader, sessions, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        "# Yuko architecture\n\nStored page.\n",
+        encoding="utf-8",
+    )
+    inner = PostgresTelegraphDocsRepository(sessions)
+    client = FakeTelegraph()
+    first = await DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=inner
+    ).publish("architecture")
+    created_after_first = len(client.created)
+    store = _TokenSaveFails(inner)
+    docs = DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+
+    with pytest.raises(TelegraphError, match="could not store Telegraph account"):
+        await docs.publish("architecture")
+
+    assert len(client.created) == created_after_first
+    assert client.edited[-1]["path"] == first.path
+
+
+@pytest.mark.asyncio
+async def test_restart_keeps_stored_replacement_continuation(
+    settings: ConfigLoader, sessions, tmp_path: Path
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text(
+        _oversized_markdown(
+            "Yuko architecture",
+            "Section",
+            "The living map keeps this accurate sentence. ",
+        ),
+        encoding="utf-8",
+    )
+    store = PostgresTelegraphDocsRepository(sessions)
+    client = FakeTelegraph()
+    first_process = DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+    first = await first_process.publish("architecture")
+    continuation = next_continuation_path(
+        _latest_page(client, first.path)["content"], language="en"
+    )
+    assert continuation
+    client.fail_edit_paths.update({continuation, first.path})
+    original_create = client.create_page
+    creates_left = {"n": 1}
+
+    async def create_one_replacement(**kwargs):
+        if creates_left["n"] <= 0:
+            raise TelegraphError("CREATE_FAILED")
+        creates_left["n"] -= 1
+        return await original_create(**kwargs)
+
+    client.create_page = create_one_replacement
+    with pytest.raises(TelegraphError):
+        await first_process.publish("architecture")
+    replacement = next(
+        item["path"] for item in client.created if item["path"] not in {first.path, continuation}
+    )
+    stored_after_failure = {
+        (page.page_index, page.path)
+        for page in await store.list_pages()
+        if page.doc_id == "architecture"
+    }
+    assert (1, replacement) in stored_after_failure
+    assert f"https://telegra.ph/{continuation}" in str(
+        _latest_page(client, first.path)["content"]
+    )
+
+    client.fail_edit_paths.clear()
+    client.create_page = original_create
+    restarted = DocsPublishService(
+        settings, client, repo_root=tmp_path, diagrams=_NoDiagrams(), store=store
+    )
+    created_before_restart = len(client.created)
+    again = await restarted.publish("architecture")
+
+    assert again.path == first.path
+    assert len(client.created) == created_before_restart
+    first_after = _latest_page(client, again.path)
+    assert f"https://telegra.ph/{replacement}" in str(first_after["content"])
+    assert f"https://telegra.ph/{continuation}" not in str(first_after["content"])
+    stored_after_restart = {
+        (page.page_index, page.path)
+        for page in await store.list_pages()
+        if page.doc_id == "architecture"
+    }
+    assert (1, replacement) in stored_after_restart

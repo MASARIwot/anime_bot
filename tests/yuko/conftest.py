@@ -70,6 +70,7 @@ async def sessions(engine: AsyncEngine):
                 """
                 TRUNCATE TABLE
                     metric_hourly, metric_minute, metric_samples,
+                    telegraph_pages, telegraph_account,
                     gap_signals, media_files, prompt_rules, ops_events, feedback, menu_items,
                     moderation_actions, warns, reports, blocklist_keywords,
                     work_items, watch_runs, watch_tasks, pending_actions, summaries, facts,

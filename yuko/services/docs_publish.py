@@ -6,10 +6,11 @@ Capabilities ship in Ukrainian (``docs/capabilities.uk.md``, the default) and
 English (``docs/capabilities.md``); each language has its own Telegraph page.
 When the converted UTF-8 content JSON would exceed Telegraph's 64 KiB cap, the
 same document is published across linked pages. Prefers ``editPage`` when an access token and
-page path are known (stable telegra.ph URL); otherwise creates a page (and
-remembers path/token in-process for later edits). After a restart, continuation
-paths are recovered from the live first page's next-page links so the same
-pages are edited again. A linked continuation that cannot be read stops the
+page path are known (stable telegra.ph URL); otherwise creates a page. The
+account token and page paths are stored in Postgres when a store is injected,
+so a restart reuses the same pages without server Telegraph settings. After a
+restart, continuation paths are also recovered from the live first page's
+next-page links. A linked continuation that cannot be read stops the
 publish so a partial recovery cannot create a replacement tail.
 """
 
@@ -22,6 +23,7 @@ from pathlib import Path
 
 import aiohttp
 
+from yuko.domain.docs import TelegraphDocsPage
 from yuko.integrations.mermaid_images import MermaidImageClient
 from yuko.integrations.telegraph import (
     TelegraphClient,
@@ -30,6 +32,7 @@ from yuko.integrations.telegraph import (
     TelegraphNode,
     TelegraphPage,
 )
+from yuko.repositories.telegraph_docs import TelegraphDocsRepository
 from yuko.services.docs_diagrams import DocsDiagramService, DocsDiagramServiceProtocol
 from yuko.services.docs_markdown import markdown_title_and_nodes
 from yuko.services.docs_pages import (
@@ -82,6 +85,7 @@ class DocsPublishService:
         repo_root: Path | None = None,
         diagrams: DocsDiagramServiceProtocol | None = None,
         session: aiohttp.ClientSession | None = None,
+        store: TelegraphDocsRepository | None = None,
     ) -> None:
         self._config = config
         self._client: TelegraphClientProtocol = client or TelegraphClient(
@@ -90,11 +94,15 @@ class DocsPublishService:
         self._diagrams: DocsDiagramServiceProtocol = diagrams or DocsDiagramService(
             MermaidImageClient(session=session),
         )
+        self._store = store
+        self._store_loaded = False
         self._repo_root = (repo_root or REPO_ROOT).resolve()
         self._token = (config.telegraph_access_token or "").strip() or None
         self._paths: dict[tuple[str, str, int], str] = {}
         self._urls: dict[tuple[str, str, int], str] = {}
         self._chain_ready: set[tuple[str, str]] = set()
+        self._env_first_pages: set[tuple[str, str]] = set()
+        self._stored_first_pages: dict[tuple[str, str], str] = {}
         self._lock = asyncio.Lock()
         configured = (
             ("architecture", "en", config.telegraph_docs_path),
@@ -104,7 +112,10 @@ class DocsPublishService:
         for doc_id, language, raw_path in configured:
             page_path = (raw_path or "").strip()
             if page_path:
-                self._remember_page(doc_id, language, 0, page_path, _public_url(page_path))
+                key = (doc_id, language, 0)
+                self._paths[key] = page_path
+                self._urls[key] = _public_url(page_path)
+                self._env_first_pages.add((doc_id, language))
 
     @staticmethod
     def variant(doc_id: str, language: str | None = None) -> str:
@@ -140,6 +151,7 @@ class DocsPublishService:
         author = (self._config.telegraph_author_name or DEFAULT_AUTHOR).strip() or DEFAULT_AUTHOR
         chunks = split_telegraph_nodes(nodes, language=variant)
         async with self._lock:
+            await self._load_stored_state()
             token = await self._ensure_token(author_name=author)
             await self._recover_continuation_pages(doc_id, variant)
             published = await self._publish_chunks(
@@ -158,6 +170,7 @@ class DocsPublishService:
                 token=token,
                 author=author,
             )
+            await self._persist_token(token)
             self._chain_ready.add((doc_id, variant))
         first_page, first_mode = published[0]
         return DocsPublishResult(
@@ -196,7 +209,7 @@ class DocsPublishService:
                     return
                 raise
             if index > 0 and (doc_id, language, index) not in self._paths:
-                self._remember_page(doc_id, language, index, page.path, page.url)
+                await self._remember_page(doc_id, language, index, page.path, page.url)
             next_path = next_continuation_path(page.content, language=language)
             if not next_path or next_path in seen:
                 self._chain_ready.add((doc_id, language))
@@ -364,6 +377,7 @@ class DocsPublishService:
                 )
             self._paths.pop((doc_id, language, index), None)
             self._urls.pop((doc_id, language, index), None)
+            await self._forget_stored_page(doc_id, language, index)
 
     async def _upsert_page(
         self,
@@ -387,8 +401,6 @@ class DocsPublishService:
                     content=content,
                     author_name=author,
                 )
-                self._remember_page(doc_id, language, page_index, page.path, page.url)
-                return page, "edit"
             except TelegraphError as exc:
                 logger.info(
                     "Telegraph edit failed for %s/%s page %s (%s); creating a new page",
@@ -397,6 +409,10 @@ class DocsPublishService:
                     page_index,
                     exc,
                 )
+            else:
+                await self._remember_page(doc_id, language, page_index, page.path, page.url)
+                await self._persist_token(token)
+                return page, "edit"
 
         page = await self._client.create_page(
             access_token=token,
@@ -404,15 +420,133 @@ class DocsPublishService:
             content=content,
             author_name=author,
         )
-        self._remember_page(doc_id, language, page_index, page.path, page.url)
+        await self._remember_page(doc_id, language, page_index, page.path, page.url)
+        await self._persist_token(token)
         return page, "create"
 
-    def _remember_page(
+    async def _load_stored_state(self) -> None:
+        """Reload the stored Telegraph account and page paths after a restart."""
+        if self._store is None or self._store_loaded:
+            return
+        try:
+            if not self._token:
+                stored_token = await self._store.get_access_token()
+                if stored_token:
+                    self._token = stored_token
+            stored_pages = await self._store.list_pages()
+            stored_first = {
+                (page.doc_id, page.language): page.path
+                for page in stored_pages
+                if page.page_index == 0
+            }
+            self._stored_first_pages = stored_first
+            skip_continuations = {
+                (doc_id, language)
+                for doc_id, language in self._env_first_pages
+                if stored_first.get((doc_id, language))
+                and stored_first[(doc_id, language)] != self._paths.get((doc_id, language, 0))
+            }
+            for stored in stored_pages:
+                if stored.page_index > 0 and (stored.doc_id, stored.language) in skip_continuations:
+                    continue
+                key = (stored.doc_id, stored.language, stored.page_index)
+                if key not in self._paths:
+                    self._paths[key] = stored.path
+                    self._urls[key] = stored.url
+        except Exception as exc:
+            logger.info("Telegraph store load failed (%s)", exc)
+            raise TelegraphError("could not load stored Telegraph pages") from exc
+        self._store_loaded = True
+
+    async def _remember_page(
         self, doc_id: str, language: str, page_index: int, path: str, url: str
     ) -> None:
         key = (doc_id, language, page_index)
         self._paths[key] = path
         self._urls[key] = url
+        if self._store is None:
+            return
+        stored_first = self._stored_first_pages.get((doc_id, language))
+        current_first = self._paths.get((doc_id, language, 0))
+        switching_chain = bool(
+            stored_first and current_first and stored_first != current_first
+        )
+        if page_index > 0 and switching_chain:
+            return
+        if page_index == 0 and switching_chain:
+            await self._persist_current_chain(doc_id, language, include_first=False)
+            await self._save_stored_page(doc_id, language, page_index, path, url)
+            self._stored_first_pages[(doc_id, language)] = path
+            return
+        await self._save_stored_page(doc_id, language, page_index, path, url)
+        if page_index == 0:
+            self._stored_first_pages[(doc_id, language)] = path
+
+    async def _save_stored_page(
+        self, doc_id: str, language: str, page_index: int, path: str, url: str
+    ) -> None:
+        if self._store is None:
+            return
+        try:
+            await self._store.save_page(
+                TelegraphDocsPage(
+                    doc_id=doc_id,
+                    language=language,
+                    page_index=page_index,
+                    path=path,
+                    url=url,
+                )
+            )
+        except Exception as exc:
+            logger.info(
+                "Telegraph store save failed for %s/%s page %s (%s)",
+                doc_id,
+                language,
+                page_index,
+                exc,
+            )
+            raise TelegraphError("could not store Telegraph page path") from exc
+
+    async def _persist_current_chain(
+        self, doc_id: str, language: str, *, include_first: bool = True
+    ) -> None:
+        if self._store is None:
+            return
+        current_indexes = {
+            index
+            for stored_id, stored_language, index in self._paths
+            if stored_id == doc_id and stored_language == language
+        }
+        for index in sorted(current_indexes):
+            if not include_first and index == 0:
+                continue
+            path = self._paths[(doc_id, language, index)]
+            url = self._urls.get((doc_id, language, index)) or _public_url(path)
+            await self._save_stored_page(doc_id, language, index, path, url)
+        for stored in await self._store.list_pages():
+            if (
+                stored.doc_id == doc_id
+                and stored.language == language
+                and stored.page_index not in current_indexes
+            ):
+                await self._forget_stored_page(doc_id, language, stored.page_index)
+
+    async def _forget_stored_page(self, doc_id: str, language: str, page_index: int) -> None:
+        if self._store is None:
+            return
+        try:
+            await self._store.delete_page(
+                doc_id=doc_id, language=language, page_index=page_index
+            )
+        except Exception as exc:
+            logger.info(
+                "Telegraph store delete failed for %s/%s page %s (%s)",
+                doc_id,
+                language,
+                page_index,
+                exc,
+            )
+            raise TelegraphError("could not retire stored Telegraph page path") from exc
 
     async def _ensure_token(self, *, author_name: str) -> str:
         if self._token:
@@ -422,7 +556,17 @@ class DocsPublishService:
             author_name=author_name,
         )
         self._token = account.access_token
+        await self._persist_token(self._token)
         return self._token
+
+    async def _persist_token(self, token: str) -> None:
+        if self._store is None:
+            return
+        try:
+            await self._store.save_access_token(token)
+        except Exception:
+            logger.info("Telegraph store token save failed")
+            raise TelegraphError("could not store Telegraph account") from None
 
 
 def _public_url(path: str) -> str:
