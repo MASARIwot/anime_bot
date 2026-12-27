@@ -138,7 +138,7 @@ _NAME_SEP = r"(?:\s*,\s*(?:(?:і|й|та|and)\s+)?|\s+(?:і|й|та|and)\s+)"
 _PEOPLE = rf"{_NAME.pattern}(?:{_NAME_SEP}{_NAME.pattern})*"
 _ASSIGN_AFTER = re.compile(rf"(?:{_WORK_VERB})\s+(.+)$", re.IGNORECASE)
 _ASSIGN_BEFORE = re.compile(
-    rf"^({_PEOPLE})(?:\s+{_ASSIGN_FILLER})*\s+(?:{_WORK_VERB})(?!\w)",
+    rf"^({_PEOPLE})\s*,?(?:\s+{_ASSIGN_FILLER})*\s+(?:{_WORK_VERB})(?!\w)",
     re.IGNORECASE,
 )
 _ASSIGN_DASH = re.compile(r"[—–\-:]\s*(.+)$")
@@ -846,6 +846,12 @@ def _role_step(text: str) -> str | None:
 
 def _kept_assignee_token(raw: str) -> str | None:
     bare = raw.lstrip("@")
+    if not bare:
+        return None
+    if raw.startswith("@"):
+        if bare.casefold() in {"юко", "yuko", "youko"}:
+            return None
+        return f"@{bare}"
     folded = bare.casefold()
     if folded in _NAME_STOP or folded in _UPDATE_FILLER:
         return None
@@ -853,7 +859,7 @@ def _kept_assignee_token(raw: str) -> str | None:
         return None
     if _HALF.search(bare) or _DONE_WORD.search(bare) or _DOING_WORD.search(bare):
         return None
-    return f"@{bare}" if raw.startswith("@") else bare
+    return bare
 
 
 def _starts_with_assignee_verb(text: str) -> bool:
@@ -873,13 +879,22 @@ def _strip_spoken_lead(text: str) -> str:
             break
         cleaned = nxt
     vocative = re.match(rf"^({_NAME.pattern})\s*,\s+(.+)$", cleaned)
-    if vocative and not _starts_with_assignee_verb(vocative.group(2)):
-        cleaned = vocative.group(2).strip(" \t,.:;!?-")
+    if vocative:
+        lead = vocative.group(1)
+        rest = vocative.group(2)
+        lead_bare = lead.lstrip("@")
+        if (
+            not lead.startswith("@")
+            and not _step_key(lead_bare)
+            and not _role_step(lead_bare)
+            and not _starts_with_assignee_verb(rest)
+            and _tokens_from_cleaned(rest)
+        ):
+            cleaned = rest.strip(" \t,.:;!?-")
     return cleaned
 
 
-def _assignee_tokens(text: str) -> tuple[str, ...]:
-    cleaned = _strip_spoken_lead(text)
+def _tokens_from_cleaned(cleaned: str) -> tuple[str, ...]:
     chunks: list[str] = []
     dashed = _ASSIGN_DASH.search(cleaned)
     after = _ASSIGN_AFTER.search(cleaned)
@@ -891,9 +906,13 @@ def _assignee_tokens(text: str) -> tuple[str, ...]:
     if after:
         chunks.append(after.group(1))
     if not chunks:
-        leading = re.match(rf"^({_PEOPLE})\s+", cleaned)
+        leading = re.match(rf"^({_PEOPLE})\s*,?\s+", cleaned)
         if leading and _DONE_WORD.search(cleaned):
             chunks.append(leading.group(1))
+    if _step_key(cleaned):
+        tail = re.search(rf"(?:^|[\s,])({_PEOPLE})\s*$", cleaned)
+        if tail:
+            chunks.append(tail.group(1))
     tokens: list[str] = []
     for chunk in chunks:
         for raw in _NAME.findall(chunk or ""):
@@ -903,15 +922,22 @@ def _assignee_tokens(text: str) -> tuple[str, ...]:
     return tuple(tokens)
 
 
+def _assignee_tokens(text: str) -> tuple[str, ...]:
+    return _tokens_from_cleaned(_strip_spoken_lead(text))
+
+
 def _update_leftover(text: str, names: tuple[str, ...], step_key: str | None) -> tuple[str, ...]:
     leftover: list[str] = []
     cleaned = _strip_spoken_lead(text)
     for raw in _NAME.findall(cleaned):
         token = raw.lstrip("@")
         folded = token.casefold()
-        if folded in _NAME_STOP or folded in _UPDATE_FILLER:
-            continue
         if any(names_match(name, token) or names_match(token, name) for name in names):
+            continue
+        if raw.startswith("@"):
+            leftover.append(f"@{token}")
+            continue
+        if folded in _NAME_STOP or folded in _UPDATE_FILLER:
             continue
         if _step_key(token) or _role_step(token):
             continue

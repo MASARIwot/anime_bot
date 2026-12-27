@@ -589,6 +589,17 @@ def test_plan_list_and_progress_phrases_match() -> None:
     mentioned = parse_work_plan("Юко, переклад зробив @olha. Потім озвучка — Іра.")
     assert mentioned is not None
     assert mentioned.items[0].assignee_tokens == ("@olha",)
+    handle_stop = parse_work_plan("Юко, переклад зробив @okay. Потім озвучка — Іра.")
+    assert handle_stop is not None
+    assert handle_stop.items[0].assignee_tokens == ("@okay",)
+    paused_subject = parse_work_progress_update("Оля, переклад закінчила")
+    assert paused_subject is not None and paused_subject.assignee_tokens == ("Оля",)
+    handle_done = parse_work_progress_update("Юко, переклад закінчив @you")
+    assert handle_done is not None and handle_done.assignee_tokens == ("@you",)
+    comma_step = parse_work_plan("Юко, озвучка, Іра і Петро. Потім публікація — Марія.")
+    assert comma_step is not None
+    assert comma_step.items[0].assignee_tokens == ("Іра", "Петро")
+    assert comma_step.items[1].assignee_tokens == ("Марія",)
     finished_by = parse_work_plan("Yuko, translation finished by Olha. Then dubbing by Ira.")
     assert finished_by is not None
     assert finished_by.items[0].assignee_tokens == ("Olha",)
