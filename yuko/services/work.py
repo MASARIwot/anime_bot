@@ -641,13 +641,21 @@ class WorkService:
         raw = (token or "").strip()
         if not raw:
             return None
-        named = await self._find_by_first_name(raw, context)
-        if named is not None:
-            return named
-        mention_id = self._mention_id(raw, context)
+        handle = raw.lstrip("@").strip()
+        if raw.startswith("@"):
+            return await self._resolve_explicit_handle(raw, context)
+        matches = await self._first_name_matches(handle, context)
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            return None
+        return await self._resolve_explicit_handle(handle, context)
+
+    async def _resolve_explicit_handle(self, token: str, context: WorkContext) -> int | None:
+        mention_id = self._mention_id(token, context)
         if mention_id is not None and await self._assignee_in_chat(mention_id, context):
             return mention_id
-        handle = raw.lstrip("@").strip()
+        handle = token.lstrip("@").strip()
         found = await self._users.find_by_username(handle)
         if found is not None and await self._assignee_in_chat(found.user_id, context):
             return found.user_id
@@ -696,14 +704,18 @@ class WorkService:
         return context.public_view or context.chat_type in GROUP_TYPES
 
     async def _find_by_first_name(self, name: str, context: WorkContext) -> int | None:
+        matches = await self._first_name_matches(name, context)
+        if len(matches) == 1:
+            return matches[0]
+        return None
+
+    async def _first_name_matches(self, name: str, context: WorkContext) -> list[int]:
         matches: list[int] = []
         for user_id in await self._chats.list_member_ids(context.chat_id):
             user = await self._users.get(user_id)
             if user and user.first_name and names_match(user.first_name, name):
                 matches.append(user_id)
-        if len(matches) == 1:
-            return matches[0]
-        return None
+        return matches
 
     async def _assignee_in_chat(self, user_id: int, context: WorkContext) -> bool:
         if context.chat_type == "private":

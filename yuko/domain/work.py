@@ -115,6 +115,8 @@ _WORK_VERB = (
     r"finished|completed|did|does|by|for"
 )
 _SEQUENCE = re.compile(r"(?<!\w)(?:потім|далі|then|next|спочатку)(?!\w)", re.IGNORECASE)
+_CLAUSE_LEAD = re.compile(r"^(?:спочатку|потім|далі|then|next)\s+", re.IGNORECASE)
+_ASSIGN_FILLER = r"(?:вже|уже|already|наполовин\w*|half(?:way|[- ]done)?|ще|still)"
 _IMPERATIVE_STEP = re.compile(
     r"^(?:переклади|перекладіть|озвуч|озвучте|опублікуй|опублікуйте|"
     r"translate|publish|dub)\b",
@@ -127,8 +129,12 @@ _ROLE_STEP = (
 _CLAUSE_SPLIT = re.compile(r"[;\n]+|(?<=[.!?])\s+")
 _THEN_SPLIT = re.compile(r"\s+(?:потім|далі|then|next)\s+", re.IGNORECASE)
 _NAME = re.compile(r"@?[A-Za-zА-Яа-яІіЇїЄєҐґ']{2,}")
+_PEOPLE = rf"{_NAME.pattern}(?:\s+(?:і|й|та|and)\s+{_NAME.pattern})*"
 _ASSIGN_AFTER = re.compile(rf"(?:{_WORK_VERB})\s+(.+)$", re.IGNORECASE)
-_ASSIGN_BEFORE = re.compile(rf"^(.+?)\s+(?:{_WORK_VERB})(?!\w)", re.IGNORECASE)
+_ASSIGN_BEFORE = re.compile(
+    rf"^({_PEOPLE})(?:\s+{_ASSIGN_FILLER})*\s+(?:{_WORK_VERB})(?!\w)",
+    re.IGNORECASE,
+)
 _ASSIGN_DASH = re.compile(r"[—–\-:]\s*(.+)$")
 _TWO_PEOPLE = re.compile(
     r"двоє|двох|двома|двоє людей|two people|two persons|group of two",
@@ -147,6 +153,11 @@ _NAME_STOP = frozenset(
         "далі",
         "then",
         "next",
+        "спочатку",
+        "by",
+        "for",
+        "from",
+        "with",
         "група",
         "людей",
         "люди",
@@ -204,6 +215,11 @@ _UPDATE_FILLER = frozenset(
         "свою",
         "частину",
         "part",
+        "спочатку",
+        "by",
+        "for",
+        "from",
+        "with",
     }
 )
 
@@ -758,7 +774,7 @@ def _plan_clauses(text: str) -> list[str]:
     clauses: list[str] = []
     for part in _CLAUSE_SPLIT.split(text):
         for bit in _THEN_SPLIT.split(part):
-            cleaned = bit.strip(" \t,.:;!?-")
+            cleaned = _CLAUSE_LEAD.sub("", bit.strip(" \t,.:;!?-")).strip(" \t,.:;!?-")
             if cleaned:
                 clauses.append(cleaned)
     return clauses
@@ -813,10 +829,11 @@ def _role_step(text: str) -> str | None:
 
 
 def _assignee_tokens(text: str) -> tuple[str, ...]:
+    cleaned = _CLAUSE_LEAD.sub("", (text or "").strip())
     chunks: list[str] = []
-    dashed = _ASSIGN_DASH.search(text)
-    after = _ASSIGN_AFTER.search(text)
-    before = _ASSIGN_BEFORE.search(text)
+    dashed = _ASSIGN_DASH.search(cleaned)
+    after = _ASSIGN_AFTER.search(cleaned)
+    before = _ASSIGN_BEFORE.search(cleaned)
     if dashed:
         chunks.append(dashed.group(1))
     if before:
@@ -824,20 +841,21 @@ def _assignee_tokens(text: str) -> tuple[str, ...]:
     if after:
         chunks.append(after.group(1))
     if not chunks:
-        leading = re.match(rf"^({_NAME.pattern}(?:\s+(?:і|й|та|and)\s+{_NAME.pattern})*)\s+", text)
-        if leading and _DONE_WORD.search(text):
+        leading = re.match(rf"^({_PEOPLE})\s+", cleaned)
+        if leading and _DONE_WORD.search(cleaned):
             chunks.append(leading.group(1))
     tokens: list[str] = []
     for chunk in chunks:
         for raw in _NAME.findall(chunk or ""):
-            token = raw.lstrip("@")
-            folded = token.casefold()
+            bare = raw.lstrip("@")
+            folded = bare.casefold()
             if folded in _NAME_STOP or folded in _UPDATE_FILLER:
                 continue
-            if _step_key(token) or _role_step(token):
+            if _step_key(bare) or _role_step(bare):
                 continue
-            if _HALF.search(token) or _DONE_WORD.search(token) or _DOING_WORD.search(token):
+            if _HALF.search(bare) or _DONE_WORD.search(bare) or _DOING_WORD.search(bare):
                 continue
+            token = f"@{bare}" if raw.startswith("@") else bare
             if token not in tokens:
                 tokens.append(token)
     return tuple(tokens)
@@ -845,7 +863,8 @@ def _assignee_tokens(text: str) -> tuple[str, ...]:
 
 def _update_leftover(text: str, names: tuple[str, ...], step_key: str | None) -> tuple[str, ...]:
     leftover: list[str] = []
-    for raw in _NAME.findall(text):
+    cleaned = _CLAUSE_LEAD.sub("", (text or "").strip())
+    for raw in _NAME.findall(cleaned):
         token = raw.lstrip("@")
         folded = token.casefold()
         if folded in _NAME_STOP or folded in _UPDATE_FILLER:
