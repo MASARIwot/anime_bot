@@ -102,6 +102,7 @@ class DocsPublishService:
         self._urls: dict[tuple[str, str, int], str] = {}
         self._chain_ready: set[tuple[str, str]] = set()
         self._env_first_pages: set[tuple[str, str]] = set()
+        self._stored_first_pages: dict[tuple[str, str], str] = {}
         self._lock = asyncio.Lock()
         configured = (
             ("architecture", "en", config.telegraph_docs_path),
@@ -401,6 +402,7 @@ class DocsPublishService:
                     author_name=author,
                 )
                 await self._remember_page(doc_id, language, page_index, page.path, page.url)
+                await self._persist_token(token)
                 return page, "edit"
             except TelegraphError as exc:
                 logger.info(
@@ -418,6 +420,7 @@ class DocsPublishService:
             author_name=author,
         )
         await self._remember_page(doc_id, language, page_index, page.path, page.url)
+        await self._persist_token(token)
         return page, "create"
 
     async def _load_stored_state(self) -> None:
@@ -435,6 +438,7 @@ class DocsPublishService:
                 for page in stored_pages
                 if page.page_index == 0
             }
+            self._stored_first_pages = stored_first
             skip_continuations = {
                 (doc_id, language)
                 for doc_id, language in self._env_first_pages
@@ -443,11 +447,6 @@ class DocsPublishService:
             }
             for stored in stored_pages:
                 if stored.page_index > 0 and (stored.doc_id, stored.language) in skip_continuations:
-                    await self._store.delete_page(
-                        doc_id=stored.doc_id,
-                        language=stored.language,
-                        page_index=stored.page_index,
-                    )
                     continue
                 key = (stored.doc_id, stored.language, stored.page_index)
                 if key not in self._paths:
@@ -464,6 +463,24 @@ class DocsPublishService:
         key = (doc_id, language, page_index)
         self._paths[key] = path
         self._urls[key] = url
+        if self._store is None:
+            return
+        stored_first = self._stored_first_pages.get((doc_id, language))
+        current_first = self._paths.get((doc_id, language, 0))
+        switching_chain = bool(
+            stored_first and current_first and stored_first != current_first
+        )
+        if page_index > 0 and switching_chain:
+            return
+        await self._save_stored_page(doc_id, language, page_index, path, url)
+        if page_index == 0:
+            self._stored_first_pages[(doc_id, language)] = path
+            if switching_chain:
+                await self._persist_current_chain(doc_id, language)
+
+    async def _save_stored_page(
+        self, doc_id: str, language: str, page_index: int, path: str, url: str
+    ) -> None:
         if self._store is None:
             return
         try:
@@ -485,6 +502,26 @@ class DocsPublishService:
                 exc,
             )
             raise TelegraphError("could not store Telegraph page path") from exc
+
+    async def _persist_current_chain(self, doc_id: str, language: str) -> None:
+        if self._store is None:
+            return
+        current_indexes = {
+            index
+            for stored_id, stored_language, index in self._paths
+            if stored_id == doc_id and stored_language == language
+        }
+        for index in sorted(current_indexes):
+            path = self._paths[(doc_id, language, index)]
+            url = self._urls.get((doc_id, language, index)) or _public_url(path)
+            await self._save_stored_page(doc_id, language, index, path, url)
+        for stored in await self._store.list_pages():
+            if (
+                stored.doc_id == doc_id
+                and stored.language == language
+                and stored.page_index not in current_indexes
+            ):
+                await self._forget_stored_page(doc_id, language, stored.page_index)
 
     async def _forget_stored_page(self, doc_id: str, language: str, page_index: int) -> None:
         if self._store is None:
