@@ -1162,7 +1162,7 @@ class TurnService:
         )
 
     async def work_list(self, state: _TurnState) -> TurnResult | None:
-        """Named work-list phrases. Slash /todo stays on the command handler."""
+        """Named work-list phrases, plans, and progress asks. Slash /todo stays on the command handler."""
         if self._work is None:
             return None
         if not looks_like_work_ask(state.text):

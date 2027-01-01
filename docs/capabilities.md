@@ -123,6 +123,8 @@ When an open, doing, or blocked item reaches its due moment, Yuko posts one shor
 
 A named phrase does the same: «Юко, додай справу: замовити молоко», «Юко, список справ», «Юко, справа 3 готова», «Юко, справа 3 до завтра», «Юко, справа 3 без дати». Slash `/todo` works without her name. One item may wait on one other item in the same list. A loop is refused. Closing an item that others still wait on warns.
 
+In a group, a named plan with several steps and people becomes separate shared items. Each item keeps one assignee and a status. A later line such as «Юко, Оля закінчила переклад» updates the matching open item. «Юко, список задач», «Юко, покажи прогрес», and «Юко, покажи список і прогрес» render every open step with its assignee and status. After that plan, `/todo` and `/todo@bot` show the same open items. A chat recap is not the list.
+
 In a private chat the same command keeps that person's own list.
 
 ## Watch tasks
@@ -145,7 +147,7 @@ Ask her to watch, follow, or periodically check a subject. She clarifies an uncl
 | `/memory` | Facts in this chat |
 | `/settings` | Reading, language, delete data; taps keep the screen language |
 | `/tasks` | Watch tasks |
-| `/todo` | Shared work list: add, assign, status, blocker, dependency, due date, one due reminder, Take and Done buttons, close |
+| `/todo` | Shared work list: add, assign, status, blocker, dependency, due date, one due reminder, Take and Done buttons, close; a group plan becomes separate items |
 | `/report` | Report a message (reply) |
 | `/moderate` | Send a member's message to Support (reply) |
 | `/docs` | Architecture on Telegraph (any chat); the same first and linked pages are reused after a restart |
