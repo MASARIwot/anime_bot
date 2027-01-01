@@ -56,6 +56,9 @@ Ukrainian examples:
 "що озвучив Melodic Voice" → anime_team
 "скільки серій Melvoice озвучив у Фрірен" → anime_team, query Фрірен
 "останні релізи Melvoice" → anime_team
+"що там нового в аніме" → anime_airing
+"А в українській озвучці ?" after an anime what's-new ask → anime_airing for the latest Ukrainian dub releases
+"Melodic Voice" after that Ukrainian-dub follow-up → anime_team for Melvoice latest releases
 "дай посилання" after a Mikai title or team answer → anime_search or anime_team for that same title
 "скинь постер Frieren" → anime_search, query Frieren
 "покажи фото High School DxD" → anime_search, query High School DxD

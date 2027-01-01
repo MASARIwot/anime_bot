@@ -88,6 +88,20 @@ class FallbackAnimeLookup:
                 return True
         return False
 
+    def is_primary_team_only(self, text: str) -> bool:
+        for provider in self._providers:
+            check = getattr(provider, "is_primary_team_only", None)
+            if callable(check) and check(text):
+                return True
+        return False
+
+    def catalog_query(self, query: str) -> str:
+        for provider in self._providers:
+            strip = getattr(provider, "catalog_query", None)
+            if callable(strip):
+                return str(strip(query) or "")
+        return query
+
     async def primary_team_context(self, title_query: str | None = None) -> str | None:
         for provider in self._providers:
             fetch = getattr(provider, "primary_team_context", None)
@@ -111,6 +125,10 @@ class FallbackAnimeLookup:
 
     async def latest_team_releases(self, limit: int = 8) -> list[dict[str, Any]]:
         rows = await self._first_provider_result("latest_team_releases", limit)
+        return rows if isinstance(rows, list) else []
+
+    async def latest_ukrainian_releases(self, limit: int = 8) -> list[dict[str, Any]]:
+        rows = await self._first_provider_result("latest_ukrainian_releases", limit)
         return rows if isinstance(rows, list) else []
 
     async def _first_provider_result(self, name: str, *args: Any) -> Any:

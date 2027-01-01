@@ -11,7 +11,9 @@ from yuko.integrations.mikai import (
     format_latest_releases_reply,
     format_team_works_reply,
     looks_like_latest_releases_ask,
+    looks_like_anime_whats_new_ask,
     looks_like_link_ask,
+    looks_like_ukrainian_dub_ask,
     ordered_releases,
     show_from_mikai,
     title_page_url,
@@ -246,7 +248,15 @@ async def test_latest_releases_keep_newest_melvoice_episodes_first() -> None:
     assert "серія 4" in reply
     assert "https://mikai.me/anime/11-test-title" in reply
     assert looks_like_latest_releases_ask("Юко, останні релізи Melvoice")
+    voice = await client.latest_ukrainian_releases(limit=8)
+    assert [row["title"] for row in voice] == ["Тестовий тайтл", "Старіший тайтл"]
+    assert voice[1]["team"] == "Other Team"
+    assert looks_like_ukrainian_dub_ask("А в українській озвучці ?")
+    assert looks_like_anime_whats_new_ask("Юко що там нового в аніме")
+    assert client.is_primary_team_only("Melodic Voice")
     assert looks_like_link_ask("дай посилання")
+    assert not looks_like_link_ask("Юко, що там по посиланню в новинах?")
+    assert not looks_like_link_ask("blink the café lights")
 
 
 @pytest.mark.asyncio

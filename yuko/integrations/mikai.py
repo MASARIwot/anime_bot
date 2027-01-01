@@ -55,7 +55,8 @@ _STATUS_MAP = {
 _LINK_ASK = re.compile(
     r"(?:"
     r"дай\s+посилан\w*|скинь\s+посилан\w*|надішли\s+посилан\w*|"
-    r"посилання|лінк|link|url"
+    r"give(?:\s+me)?\s+(?:the\s+)?link|send(?:\s+me)?\s+(?:the\s+)?link|"
+    r"^\s*(?:юко|yuko)?\s*[,:]?\s*(?:посилання|лінк|link)\s*[.!?]*\s*$"
     r")",
     re.IGNORECASE,
 )
@@ -64,6 +65,31 @@ _LATEST_RELEASES = re.compile(
     r"останн\w*\s+реліз\w*|нові\s+реліз\w*|latest\s+releases?|"
     r"newest\s+releases?|recent\s+releases?"
     r")",
+    re.IGNORECASE,
+)
+_UKRAINIAN_DUB = re.compile(
+    r"(?:"
+    r"українськ\w*\s+озвуч\w*|українською\s+озвуч\w*|"
+    r"ukrainian\s+dub(?:bing|bed)?"
+    r")",
+    re.IGNORECASE,
+)
+_ANIME_WHATS_NEW = re.compile(
+    r"(?:"
+    r"що\s+(?:там\s+)?нового\s+в\s+аніме|"
+    r"what(?:'s|\s+is)\s+new\s+in\s+anime"
+    r")",
+    re.IGNORECASE,
+)
+_TEAM_WORKS_ASK = re.compile(
+    r"(?:"
+    r"озвучив|озвучила|озвучує|озвучують|роботи|тайтли|"
+    r"скільки\s+серій|прогрес|dubbed|works?"
+    r")",
+    re.IGNORECASE,
+)
+_BOT_NAME = re.compile(
+    r"@?\b(?:yuko|юко|yoko|youko|юка|йоко)(?:_bot)?\b",
     re.IGNORECASE,
 )
 _MIKAI_URL = re.compile(r"https://mikai\.me/[^\s)>\]]+")
@@ -127,6 +153,41 @@ def looks_like_link_ask(text: str) -> bool:
 
 def looks_like_latest_releases_ask(text: str) -> bool:
     return bool(_LATEST_RELEASES.search(text or ""))
+
+
+def looks_like_ukrainian_dub_ask(text: str) -> bool:
+    return bool(_UKRAINIAN_DUB.search(text or ""))
+
+
+def looks_like_anime_whats_new_ask(text: str) -> bool:
+    return bool(_ANIME_WHATS_NEW.search(text or ""))
+
+
+def looks_like_team_works_ask(text: str) -> bool:
+    return bool(_TEAM_WORKS_ASK.search(text or ""))
+
+
+def looks_like_anime_follow_up(text: str) -> bool:
+    cleaned = _BOT_NAME.sub(" ", text or "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ?!.,")
+    if not cleaned:
+        return False
+    if looks_like_ukrainian_dub_ask(cleaned) or looks_like_latest_releases_ask(cleaned):
+        return True
+    words = cleaned.split()
+    return len(words) <= 6 and (
+        cleaned.casefold().startswith(("а ", "and "))
+        or len(words) <= 3
+    )
+
+
+def primary_team_only(text: str, aliases: tuple[str, ...] = DEFAULT_PRIMARY_TEAM_ALIASES) -> bool:
+    cleaned = _BOT_NAME.sub(" ", text or "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ?!.,")
+    if not cleaned:
+        return False
+    folded = cleaned.casefold()
+    return any(folded == alias.casefold() for alias in aliases if alias)
 
 
 def mikai_urls_in(text: str) -> list[str]:
@@ -332,6 +393,8 @@ class MikaiClient:
         self._airing_at: datetime | None = None
         self._updates: list[dict[str, Any]] | None = None
         self._updates_at: datetime | None = None
+        self._voice_updates: list[dict[str, Any]] | None = None
+        self._voice_updates_at: datetime | None = None
         self._introduced = False
 
     @property
@@ -343,6 +406,9 @@ class MikaiClient:
         if not haystack:
             return False
         return any(alias.casefold() in haystack for alias in self._aliases)
+
+    def is_primary_team_only(self, text: str) -> bool:
+        return primary_team_only(text, self._aliases)
 
     def catalog_query(self, query: str) -> str:
         """Drop the primary team name so a title search still hits Mikai."""
@@ -505,28 +571,46 @@ class MikaiClient:
 
     async def latest_team_releases(self, limit: int = 8) -> list[dict[str, Any]]:
         """Newest Melvoice episodes from ``/updates``, newest first."""
+        return await self._latest_updates(limit=limit, team_only=True, voice_only=False)
+
+    async def latest_ukrainian_releases(self, limit: int = 8) -> list[dict[str, Any]]:
+        """Newest Ukrainian dub episodes from ``/updates``, newest first."""
+        return await self._latest_updates(limit=limit, team_only=False, voice_only=True)
+
+    async def _latest_updates(
+        self, *, limit: int, team_only: bool, voice_only: bool
+    ) -> list[dict[str, Any]]:
         now = datetime.now()
+        cached = self._updates if team_only else self._voice_updates
+        cached_at = self._updates_at if team_only else self._voice_updates_at
         if (
-            self._updates is not None
-            and self._updates_at is not None
-            and now - self._updates_at < timedelta(seconds=_AIRING_CACHE_TTL_SECONDS)
+            cached is not None
+            and cached_at is not None
+            and now - cached_at < timedelta(seconds=_AIRING_CACHE_TTL_SECONDS)
         ):
-            return self._updates[:limit]
+            return cached[:limit]
         found: list[dict[str, Any]] = []
         seen: set[tuple[Any, Any, Any]] = set()
-        for page in range(1, _UPDATE_PAGE_CAP + 1):
+        page_cap = _UPDATE_PAGE_CAP if team_only else 2
+        for page in range(1, page_cap + 1):
             data = await self._get(
                 "/updates",
                 {"limit": _UPDATE_PAGE_LIMIT, "page": page, "order": "desc"},
                 "updates",
             )
-            rows = data.get("result") if isinstance(data, dict) else None
+            if not isinstance(data, dict):
+                if found:
+                    return found[:limit]
+                return cached[:limit] if cached else []
+            rows = data.get("result")
             if not isinstance(rows, list) or not rows:
                 break
             for row in rows:
                 if not isinstance(row, dict):
                     continue
-                if self._primary_team_id not in _team_ids(row):
+                if team_only and self._primary_team_id not in _team_ids(row):
+                    continue
+                if voice_only and row.get("kind") != "voice":
                     continue
                 anime = row.get("anime") if isinstance(row.get("anime"), dict) else {}
                 ids = anime.get("ids") if isinstance(anime.get("ids"), dict) else {}
@@ -542,6 +626,10 @@ class MikaiClient:
                 kind = "dub" if row.get("kind") == "voice" else "subtitles"
                 if row.get("kind") not in {"voice", "sub"}:
                     kind = str(row.get("kind") or "release")
+                teams = row.get("teams") if isinstance(row.get("teams"), list) else []
+                team_name = ""
+                if teams and isinstance(teams[0], dict):
+                    team_name = str(teams[0].get("name") or "").strip()
                 found.append(
                     {
                         "title": title,
@@ -550,14 +638,19 @@ class MikaiClient:
                         "episode": row.get("episode"),
                         "published_at": row.get("publishedAt"),
                         "url": title_page_url(ids),
+                        "team": team_name,
                     }
                 )
                 if len(found) >= max(limit, 8):
                     break
             if len(found) >= max(limit, 8):
                 break
-        self._updates = found
-        self._updates_at = now
+        if team_only:
+            self._updates = found
+            self._updates_at = now
+        else:
+            self._voice_updates = found
+            self._voice_updates_at = now
         return found[:limit]
 
     async def _team_catalog(
@@ -592,8 +685,8 @@ class MikaiClient:
     def _team_work_item(self, show: dict[str, Any]) -> dict[str, Any]:
         progress = str(show.get("primary_team_progress") or "").strip()
         total = show.get("episodes_total")
-        unfinished = str(show.get("status") or "") == "Currently Airing"
-        if not unfinished and progress and total not in (None, "", 0, "0"):
+        unfinished = False
+        if progress and total not in (None, "", 0, "0"):
             counts = re.findall(r"(\d+) episodes", progress)
             try:
                 total_n = int(total)
@@ -825,18 +918,30 @@ def format_team_works_reply(snapshot: dict[str, Any], language: str) -> str:
     return "\n".join(lines)
 
 
-def format_latest_releases_reply(rows: list[dict[str, Any]], language: str) -> str:
+def format_latest_releases_reply(
+    rows: list[dict[str, Any]],
+    language: str,
+    *,
+    heading: str | None = None,
+    empty: str | None = None,
+    show_team: bool = False,
+) -> str:
     english = (language or "uk").strip().lower() == "en"
     if not rows:
+        if empty:
+            return empty
         return (
             "Mikai has no recent Melvoice releases right now."
             if english
             else "Зараз на Mikai немає свіжих релізів Melvoice."
         )
     lines = [
-        "Latest Melvoice releases, newest first:"
-        if english
-        else "Останні релізи Melvoice, найновіші першими:"
+        heading
+        or (
+            "Latest Melvoice releases, newest first:"
+            if english
+            else "Останні релізи Melvoice, найновіші першими:"
+        )
     ]
     for row in rows:
         title = _display_title(row, language)
@@ -847,9 +952,53 @@ def format_latest_releases_reply(rows: list[dict[str, Any]], language: str) -> s
         episode_bit = f", episode {episode}" if english else f", серія {episode}"
         if episode in (None, ""):
             episode_bit = ""
-        lines.append(f"{title} — {kind}{episode_bit}")
+        team = str(row.get("team") or "").strip()
+        team_bit = f" ({team})" if show_team and team else ""
+        lines.append(f"{title} — {kind}{episode_bit}{team_bit}")
         if row.get("url"):
             lines.append(str(row["url"]))
+    lines.append("Data: mikai.me" if english else "Дані: mikai.me")
+    return "\n".join(lines)
+
+
+def format_ukrainian_releases_reply(rows: list[dict[str, Any]], language: str) -> str:
+    english = (language or "uk").strip().lower() == "en"
+    return format_latest_releases_reply(
+        rows,
+        language,
+        heading=(
+            "Latest Ukrainian dub releases, newest first:"
+            if english
+            else "Останні релізи української озвучки, найновіші першими:"
+        ),
+        empty=(
+            "Mikai has no recent Ukrainian dub releases right now."
+            if english
+            else "Зараз на Mikai немає свіжих релізів української озвучки."
+        ),
+        show_team=True,
+    )
+
+
+def format_airing_reply(shows: list[dict[str, Any]], language: str) -> str:
+    english = (language or "uk").strip().lower() == "en"
+    if not shows:
+        return (
+            "Mikai has no fresh airing data right now."
+            if english
+            else "Зараз на Mikai немає свіжих даних про те, що виходить."
+        )
+    lines = [
+        "What's new in anime right now:"
+        if english
+        else "Що зараз нового в аніме:"
+    ]
+    for show in shows:
+        title = _display_title(show, language)
+        lines.append(title)
+        url = str(show.get("url") or "").strip()
+        if url.startswith("https://mikai.me/"):
+            lines.append(url)
     lines.append("Data: mikai.me" if english else "Дані: mikai.me")
     return "\n".join(lines)
 

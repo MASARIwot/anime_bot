@@ -43,12 +43,18 @@ from yuko.domain.work import looks_like_work_ask
 from yuko.i18n import catalog
 from yuko.integrations.anime import AnimeLookup
 from yuko.integrations.mikai import (
+    format_airing_reply,
     format_anime_evidence,
     format_latest_releases_reply,
     format_link_reply,
     format_team_works_reply,
+    format_ukrainian_releases_reply,
+    looks_like_anime_follow_up,
+    looks_like_anime_whats_new_ask,
     looks_like_latest_releases_ask,
     looks_like_link_ask,
+    looks_like_team_works_ask,
+    looks_like_ukrainian_dub_ask,
     mikai_urls_in,
 )
 from yuko.integrations.catalog_names import default_cafe_display_names
@@ -1222,18 +1228,63 @@ class TurnService:
             return None
         text = state.text
         mentions = getattr(self._anime, "mentions_primary_team", None)
-        team_named = callable(mentions) and mentions(text)
+        team_only = getattr(self._anime, "is_primary_team_only", None)
+        previous_user = await self._previous_user_text(state)
+        previous_assistant = await self._last_assistant_text(state)
+        follow_up = looks_like_anime_follow_up(text) and self._anime_conversation(
+            previous_user, previous_assistant
+        )
+        topic = f"{previous_user} {text}".strip() if follow_up else text
+        team_named_now = callable(mentions) and mentions(text)
+        team_named = team_named_now or (follow_up and callable(mentions) and mentions(topic))
+        named_team_only = callable(team_only) and team_only(text)
         if looks_like_link_ask(text):
             reply = await self._mikai_link_reply(state)
             if reply:
                 return await self._mikai_text_reply(state, reply)
-        if looks_like_latest_releases_ask(text) and team_named:
+        wants_team_releases = (
+            (looks_like_latest_releases_ask(text) and team_named)
+            or named_team_only
+            or (
+                follow_up
+                and team_named
+                and (
+                    looks_like_ukrainian_dub_ask(topic)
+                    or looks_like_anime_whats_new_ask(previous_user)
+                    or looks_like_latest_releases_ask(previous_user)
+                    or looks_like_ukrainian_dub_ask(previous_user)
+                )
+            )
+        )
+        if wants_team_releases:
             fetch = getattr(self._anime, "latest_team_releases", None)
             if callable(fetch):
                 rows = await fetch(limit=8)
                 reply = format_latest_releases_reply(list(rows or []), state.language)
                 return await self._mikai_text_reply(state, reply)
-        if team_named and not wants_poster_ask(text):
+        if looks_like_ukrainian_dub_ask(text) or (
+            follow_up and looks_like_ukrainian_dub_ask(topic)
+        ):
+            fetch = getattr(self._anime, "latest_ukrainian_releases", None)
+            if callable(fetch):
+                rows = await fetch(limit=8)
+                reply = format_ukrainian_releases_reply(list(rows or []), state.language)
+                return await self._mikai_text_reply(state, reply)
+        if looks_like_anime_whats_new_ask(text) or (
+            follow_up
+            and looks_like_anime_whats_new_ask(previous_user)
+            and not looks_like_ukrainian_dub_ask(text)
+            and not team_named
+        ):
+            shows = await self._anime.currently_airing(limit=8)
+            reply = format_airing_reply(list(shows or []), state.language)
+            return await self._mikai_text_reply(state, reply)
+        if (
+            team_named_now
+            and not wants_poster_ask(text)
+            and not self._mikai_keeps_other_path(text)
+            and (looks_like_team_works_ask(text) or not named_team_only)
+        ):
             fetch = getattr(self._anime, "team_works_snapshot", None)
             if callable(fetch):
                 snapshot = await fetch(self._team_title_query(text))
@@ -1248,9 +1299,12 @@ class TurnService:
         if urls:
             return format_link_reply(urls[0], "", state.language)
         title = (state.text or "").strip()
-        for token in ("дай посилання", "посилання", "link", "лінк"):
-            title = re.sub(token, " ", title, flags=re.IGNORECASE)
-        title = re.sub(r"\s+", " ", title).strip(" ?!.")
+        title = re.sub(
+            r"(?i)\b(?:юко|yuko|дай|скинь|надішли|give|send|me|the|посилання|лінк|link)\b",
+            " ",
+            title,
+        )
+        title = re.sub(r"\s+", " ", title).strip(" ?!.,:")
         if title and self._anime is not None and not looks_like_link_ask(title):
             hit = await self._anime.search(title)
             url = str((hit or {}).get("url") or "").strip()
@@ -1272,6 +1326,7 @@ class TurnService:
     async def _mikai_text_reply(self, state: _TurnState, text: str) -> TurnResult:
         state.steps.append("mikai_direct")
         self._clock.mark(state.request.chat_id)
+        self._note_presence(state)
         await self._messages.add(
             chat_id=state.request.chat_id,
             thread_id=state.request.thread_id,
@@ -1283,6 +1338,43 @@ class TurnService:
             state,
             "reply",
             (OutgoingMessage(text=text),),
+        )
+
+    def _anime_conversation(self, previous_user: str, previous_assistant: str) -> bool:
+        blob = f"{previous_user}\n{previous_assistant}"
+        mentions = getattr(self._anime, "mentions_primary_team", None)
+        return bool(
+            looks_like_anime_whats_new_ask(blob)
+            or looks_like_ukrainian_dub_ask(blob)
+            or looks_like_latest_releases_ask(blob)
+            or looks_like_team_works_ask(blob)
+            or "mikai.me" in blob.casefold()
+            or "аніме" in blob.casefold()
+            or "anime" in blob.casefold()
+            or (callable(mentions) and mentions(blob))
+        )
+
+    async def _previous_user_text(self, state: _TurnState) -> str:
+        recent = await self._messages.recent_in_thread(
+            state.request.chat_id, state.request.thread_id, limit=12
+        )
+        skipped_current = False
+        for row in recent:
+            if row.role != "user":
+                continue
+            content = (row.content or "").strip()
+            if not skipped_current and content == (state.text or "").strip():
+                skipped_current = True
+                continue
+            if content:
+                return content
+        return ""
+
+    def _mikai_keeps_other_path(self, text: str) -> bool:
+        lowered = (text or "").casefold()
+        return any(
+            cue in lowered
+            for cue in ("опитуван", "poll", "стеж", "watch", "слідкуй")
         )
 
     async def catalog_browse(self, state: _TurnState) -> TurnResult | None:
@@ -2073,16 +2165,30 @@ class TurnService:
     def _team_title_query(self, text: str) -> str | None:
         cleaned = text or ""
         strip_team = getattr(self._anime, "catalog_query", None)
+        mentions = getattr(self._anime, "mentions_primary_team", None)
         if callable(strip_team):
-            cleaned = strip_team(cleaned)
+            stripped = strip_team(cleaned)
+            if (
+                callable(mentions)
+                and mentions(cleaned)
+                and mentions(stripped)
+                and stripped.casefold() == cleaned.casefold()
+            ):
+                cleaned = ""
+            else:
+                cleaned = stripped
         cleaned = re.sub(
-            r"(?i)\b(?:юко|yuko|скільки|серій|озвучив|озвучила|озвучує|серія|прогрес|dubbed|episodes?)\b",
+            r"(?i)\b(?:юко|yuko|що|яке|які|зараз|нині|скільки|серій|серії|"
+            r"озвучив|озвучила|озвучує|озвучують|серія|прогрес|роботи|тайтли|"
+            r"what|which|now|dubbed|episodes?|works?)\b",
             " ",
             cleaned,
         )
         cleaned = re.sub(r"(?i)^\s*у\s+", " ", cleaned)
         cleaned = re.sub(r"\s+", " ", cleaned).strip(" ?!.,")
-        return cleaned or None
+        if not cleaned or len(cleaned) < 3:
+            return None
+        return cleaned
 
     def _ground_mikai_reply(self, state: _TurnState) -> None:
         draft = state.draft

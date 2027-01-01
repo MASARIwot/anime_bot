@@ -164,7 +164,8 @@ class CommandService:
         lines = [strings.NEWS_TITLE]
         for show in shows:
             title = html.escape(str(show.get("title") or ""))
-            score = str(show.get("score") or "").strip()
+            raw_score = show.get("score")
+            score = "" if raw_score is None else str(raw_score).strip()
             if score and score != "N/A":
                 lines.append(f"{title} — {html.escape(score)}")
             else:
