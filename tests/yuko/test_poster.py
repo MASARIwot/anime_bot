@@ -30,6 +30,14 @@ def test_should_send_poster_for_explicit_poster_ask() -> None:
         "Mushishi",
         {"title": "Mushishi", "image_url": "https://example.test/poster.jpg"},
     ) == "https://example.test/poster.jpg"
+    assert poster_image_from_hit(
+        "Frieren",
+        {
+            "title": "Фрірен, що проводжає в останню путь",
+            "title_english": "Frieren: Beyond Journey's End",
+            "image_url": "https://example.test/frieren.jpg",
+        },
+    ) == "https://example.test/frieren.jpg"
 
 
 def test_resolve_poster_title_uses_hit_when_model_omits_anime_image() -> None:

@@ -42,6 +42,7 @@ from yuko.domain.view import Button, ConfirmationPrompt, Screen
 from yuko.domain.work import looks_like_work_ask
 from yuko.i18n import catalog
 from yuko.integrations.anime import AnimeLookup
+from yuko.integrations.mikai import format_anime_evidence
 from yuko.integrations.catalog_names import default_cafe_display_names
 from yuko.integrations.franchise import (
     CatalogRegistry,
@@ -579,11 +580,14 @@ def poster_image_from_hit(title: str | None, hit: dict | None, airing: list[dict
     if airing:
         candidates.extend(airing)
     for show in candidates:
-        name = str(show.get("title") or "").strip().lower()
         image = show.get("image_url")
         if not image:
             continue
-        if needle == name or needle in name or name in needle:
+        names = [
+            str(show.get("title") or "").strip().lower(),
+            str(show.get("title_english") or "").strip().lower(),
+        ]
+        if any(name and (needle == name or needle in name or name in needle) for name in names):
             return str(image)
     return None
 
@@ -1311,6 +1315,7 @@ class TurnService:
         poll = await self._maybe_poll_turn(state)
         if poll is not None:
             return poll
+        self._apply_primary_team_route(state)
         await self._apply_web_search_route(state)
         await self._apply_verify_route(state)
         self._keep_franchise_off_steam(state)
@@ -1356,6 +1361,32 @@ class TurnService:
                 (OutgoingMessage(text=catalog(state.language).WATCH_LATER),),
             )
         return None
+
+    def _apply_primary_team_route(self, state: _TurnState) -> None:
+        """A question about the primary dub team stays on the Mikai team card."""
+        if self._anime is None or looks_like_explicit_web_search(state.text):
+            return
+        mentions = getattr(self._anime, "mentions_primary_team", None)
+        if not callable(mentions) or not mentions(state.text):
+            return
+        if state.intent in {
+            "watch_create",
+            "poll_create",
+            "vision",
+            "video",
+            "steam_search",
+            "steam_news",
+            "game_search",
+            "stock",
+            "anime_airing",
+        }:
+            return
+        if wants_poster_ask(state.text):
+            return
+        query = (state.query or "").strip()
+        if state.intent == "anime_search" and query and not mentions(query):
+            return
+        state.intent = "anime_team"
 
     async def _apply_web_search_route(self, state: _TurnState) -> None:
         """Force a real web search for «погугли» / current-info asks.
@@ -1529,6 +1560,24 @@ class TurnService:
                             chat_id=state.request.chat_id,
                             thread_id=state.request.thread_id,
                         )
+            elif state.intent == "anime_team" and self._anime is not None:
+                fetch = getattr(self._anime, "primary_team_context", None)
+                block = None
+                if callable(fetch):
+                    block = await timed(
+                        self._metrics,
+                        MetricName.TOOL_ANIME,
+                        fetch(state.query),
+                    )
+                if block:
+                    state.tool_context = block
+                    state.anime_context = block
+                else:
+                    await timed(
+                        self._metrics,
+                        MetricName.TOOL_WEB,
+                        self._fallback_anime_miss_to_web(state),
+                    )
             elif state.intent == "anime_search" and state.query and self._anime is not None:
                 anime = await timed(
                     self._metrics, MetricName.TOOL_ANIME, self._anime.search(state.query)
@@ -1551,6 +1600,7 @@ class TurnService:
                         f"Score: {anime.get('score')} | Status: {anime.get('status')}\n"
                         f"Synopsis: {anime.get('synopsis')}\n"
                         f"URL: {anime.get('url')}\n"
+                        f"{format_anime_evidence(anime)}\n"
                         f"{poster_note}"
                     )
                     state.anime_context = state.tool_context

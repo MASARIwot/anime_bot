@@ -15,6 +15,7 @@ from typing import Literal
 from yuko.domain.franchise import CatalogEntry
 from yuko.domain.steam import SteamGame
 from yuko.integrations.anime import AnimeLookup
+from yuko.integrations.mikai import format_anime_evidence
 from yuko.integrations.franchise import (
     CatalogRegistry,
     ensure_franchise_image_note,
@@ -205,6 +206,7 @@ class EntityLookupChain:
             f"Score: {hit.get('score')} | Status: {hit.get('status')}\n"
             f"Synopsis: {hit.get('synopsis')}\n"
             f"URL: {hit.get('url')}\n"
+            f"{format_anime_evidence(hit)}\n"
             f"{poster_note}"
         )
         return EntityLookupHit(

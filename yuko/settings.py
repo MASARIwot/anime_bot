@@ -98,6 +98,17 @@ class Settings(BaseSettings):
         alias="STARRAIL_ASSET_BASE",
     )
     anilist_api_url: str = Field(default="https://graphql.anilist.co", alias="ANILIST_API_URL")
+    mikai_api_url: str = Field(
+        default="https://api.mikai.me/public/v1", alias="MIKAI_API_URL"
+    )
+    mikai_api_key: str | None = Field(default=None, alias="MIKAI_API_KEY")
+    # Melvoice is the Mikai catalog name of the team also called Melodic Voice.
+    mikai_primary_team_id: int = Field(default=30, alias="MIKAI_PRIMARY_TEAM_ID")
+    mikai_primary_team_name: str = Field(default="Melvoice", alias="MIKAI_PRIMARY_TEAM_NAME")
+    mikai_primary_team_aliases: str = Field(
+        default="Melvoice,Melodic Voice,MelodicVoice,Мелвойс,Мелодік Войс",
+        alias="MIKAI_PRIMARY_TEAM_ALIASES",
+    )
     stock_api_url: str = Field(default="http://api:8000", alias="STOCK_API_URL")
     steam_store_base: str = Field(
         default="https://store.steampowered.com",
@@ -217,6 +228,27 @@ class Settings(BaseSettings):
         if value is None or (isinstance(value, str) and not value.strip()):
             return "https://graphql.anilist.co"
         return str(value).strip().rstrip("/")
+
+    @field_validator("mikai_api_url", mode="before")
+    @classmethod
+    def _mikai_url(cls, value: Any) -> str:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "https://api.mikai.me/public/v1"
+        return str(value).strip().rstrip("/")
+
+    @field_validator("mikai_api_key", mode="before")
+    @classmethod
+    def _mikai_key(cls, value: Any) -> str | None:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        return str(value).strip()
+
+    @field_validator("mikai_primary_team_name", mode="before")
+    @classmethod
+    def _mikai_team_name(cls, value: Any) -> str:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "Melvoice"
+        return str(value).strip()
 
     @field_validator("stock_api_url", mode="before")
     @classmethod
@@ -380,6 +412,30 @@ class ConfigLoader:
     @property
     def anilist_api_url(self) -> str:
         return self._settings.anilist_api_url
+
+    @property
+    def mikai_api_url(self) -> str:
+        return self._settings.mikai_api_url
+
+    @property
+    def mikai_api_key(self) -> str | None:
+        return self._settings.mikai_api_key
+
+    @property
+    def mikai_primary_team_id(self) -> int:
+        return self._settings.mikai_primary_team_id
+
+    @property
+    def mikai_primary_team_name(self) -> str:
+        return self._settings.mikai_primary_team_name
+
+    @property
+    def mikai_primary_team_aliases(self) -> tuple[str, ...]:
+        return tuple(
+            part.strip()
+            for part in self._settings.mikai_primary_team_aliases.split(",")
+            if part.strip()
+        )
 
     @property
     def stock_api_url(self) -> str:

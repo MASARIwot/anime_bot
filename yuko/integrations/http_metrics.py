@@ -50,6 +50,8 @@ def classify_outbound_call(url: str, *, content_type: str | None = None) -> str:
         return MetricName.API_JIKAN
     if host == "graphql.anilist.co":
         return MetricName.API_ANILIST
+    if host == "api.mikai.me":
+        return MetricName.API_MIKAI
     if host == "store.steampowered.com" or host.endswith(".steampowered.com"):
         if "/feeds/news/" in path:
             return MetricName.API_STEAM_NEWS

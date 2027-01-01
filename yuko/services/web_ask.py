@@ -142,7 +142,7 @@ _ONLINE_WATCH_EXTRAS = frozenset(
     }
 )
 _DEDICATED_FIND_INTENTS = frozenset(
-    {"watch_create", "poll_create", "steam_news", "stock", "anime_airing"}
+    {"watch_create", "poll_create", "steam_news", "stock", "anime_airing", "anime_team"}
 )
 
 # Current-events phrasing that should hit live search even without «погугли».

@@ -92,6 +92,8 @@ def test_franchise_and_anilist_defaults(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.delenv("STARRAIL_ASSET_BASE", raising=False)
     monkeypatch.delenv("STEAM_STORE_BASE", raising=False)
     monkeypatch.delenv("ANILIST_API_URL", raising=False)
+    monkeypatch.delenv("MIKAI_API_URL", raising=False)
+    monkeypatch.delenv("MIKAI_PRIMARY_TEAM_ID", raising=False)
     monkeypatch.delenv("STOCK_API_URL", raising=False)
     config = ConfigLoader.from_environment(_env_file=None)
     assert config.genshin_api_base == "https://gi.yatta.moe/api/v2/en"
@@ -101,6 +103,10 @@ def test_franchise_and_anilist_defaults(monkeypatch: pytest.MonkeyPatch) -> None
     assert config.starrail_asset_base == "https://sr.yatta.moe/hsr/assets/UI"
     assert config.steam_store_base == "https://store.steampowered.com"
     assert config.anilist_api_url == "https://graphql.anilist.co"
+    assert config.mikai_api_url == "https://api.mikai.me/public/v1"
+    assert config.mikai_primary_team_id == 30
+    assert config.mikai_primary_team_name == "Melvoice"
+    assert "Melodic Voice" in config.mikai_primary_team_aliases
     assert config.stock_api_url == "http://api:8000"
     monkeypatch.setenv("GENSHIN_API_BASE", "https://genshin.example/api/")
     monkeypatch.setenv("GENSHIN_ASSET_BASE", "https://cdn.example/ui/")

@@ -18,6 +18,8 @@ def test_rewrite_composition_wires_anilist_without_jikan() -> None:
     source = Path(__file__).resolve().parents[2] / "yuko" / "app.py"
     text = source.read_text(encoding="utf-8")
     assert "AniListClient" in text
+    assert "MikaiClient" in text
+    assert "FallbackAnimeLookup" in text
     assert "JikanClient" not in text
     assert "api.jikan.moe" not in text
 

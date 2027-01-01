@@ -33,6 +33,7 @@ class _Sink:
     [
         ("https://api.jikan.moe/v4/anime?q=totoro", "application/json", MetricName.API_JIKAN),
         ("https://graphql.anilist.co", "application/json", MetricName.API_ANILIST),
+        ("https://api.mikai.me/public/v1/anime?search=Frieren", "application/json", MetricName.API_MIKAI),
         (
             "https://store.steampowered.com/api/storesearch/?term=hades",
             "application/json",

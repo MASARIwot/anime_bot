@@ -24,7 +24,8 @@ from yuko.agents.tarot_analysis import PydanticTarotAnalysisAgent
 from yuko.data.tarot import TarotDeck
 from yuko.agents.vibe import PydanticVibeAgent
 from yuko.integrations.anilist import AniListClient
-from yuko.integrations.anime import AnimeLookup
+from yuko.integrations.anime import AnimeLookup, FallbackAnimeLookup
+from yuko.integrations.mikai import MikaiClient
 from yuko.integrations.franchise import CatalogRegistry
 from yuko.integrations.gallery40k import Gallery40kImageClient
 from yuko.integrations.genshin import GenshinCatalogClient
@@ -181,7 +182,21 @@ async def build_runtime(
     # One keep-alive ClientSession for outbound catalog/poster HTTP (closed in main).
     # The session records each call into the metrics queue (fire-and-forget).
     http_session = create_outbound_session(metrics=metrics_recorder)
-    anime = AniListClient(endpoint=config.anilist_api_url, session=http_session)
+    mikai = MikaiClient(
+        endpoint=config.mikai_api_url,
+        api_key=config.mikai_api_key,
+        primary_team_id=config.mikai_primary_team_id,
+        primary_team_name=config.mikai_primary_team_name,
+        primary_team_aliases=config.mikai_primary_team_aliases,
+        session=http_session,
+    )
+    await mikai.introduce()
+    anime = FallbackAnimeLookup(
+        (
+            mikai,
+            AniListClient(endpoint=config.anilist_api_url, session=http_session),
+        )
+    )
     # One live public catalog per franchise. Misses stay honest — no dead-host chain.
     genshin = GenshinCatalogClient(
         base_url=config.genshin_api_base,
