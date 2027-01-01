@@ -164,8 +164,11 @@ class CommandService:
         lines = [strings.NEWS_TITLE]
         for show in shows:
             title = html.escape(str(show.get("title") or ""))
-            score = html.escape(str(show.get("score") or ""))
-            lines.append(f"{title} — {score}")
+            score = str(show.get("score") or "").strip()
+            if score and score != "N/A":
+                lines.append(f"{title} — {html.escape(score)}")
+            else:
+                lines.append(title)
         return "\n".join(lines)
 
     async def search_screen(self, query: str, language: str):

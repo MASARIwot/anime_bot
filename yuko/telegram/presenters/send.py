@@ -488,6 +488,9 @@ async def _send_poster(
     if score not in (None, "", "N/A"):
         caption_bits.append(str(score))
     plain = " — ".join(caption_bits)
+    credit = (result.poster_credit or "").strip() or str(anime.get("poster_credit") or "").strip()
+    if credit:
+        plain += "\n" + credit
     if anime.get("trailer_url"):
         plain += "\n" + str(anime["trailer_url"])
     caption = TEXT_LAYOUT.caption(plain, html=False, autolink=False)

@@ -105,3 +105,29 @@ class FallbackAnimeLookup:
             if block:
                 return block
         return None
+
+    async def team_works_snapshot(self, title_query: str | None = None) -> dict[str, Any] | None:
+        return await self._first_provider_result("team_works_snapshot", title_query)
+
+    async def latest_team_releases(self, limit: int = 8) -> list[dict[str, Any]]:
+        rows = await self._first_provider_result("latest_team_releases", limit)
+        return rows if isinstance(rows, list) else []
+
+    async def _first_provider_result(self, name: str, *args: Any) -> Any:
+        for provider in self._providers:
+            fetch = getattr(provider, name, None)
+            if not callable(fetch):
+                continue
+            try:
+                result = await fetch(*args)
+            except Exception as exc:
+                logger.info(
+                    "Anime %s fallback: %s failed (%s)",
+                    name,
+                    type(provider).__name__,
+                    type(exc).__name__,
+                )
+                continue
+            if result:
+                return result
+        return None

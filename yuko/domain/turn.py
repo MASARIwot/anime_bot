@@ -198,6 +198,7 @@ class TurnResult:
     poster_title: str | None = None
     poster_url: str | None = None
     poster_caption: str | None = None
+    poster_credit: str | None = None
     steps: tuple[str, ...] = ()
     reply_to_user_message: bool = True
     confirmations: tuple[ConfirmationPrompt, ...] = ()
