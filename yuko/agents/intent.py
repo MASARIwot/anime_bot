@@ -16,7 +16,8 @@ Classify the latest message in Ukrainian or English.
 Use recent context to resolve follow-ups.
 intent is one of:
 - anime_airing: asking what is currently airing
-- anime_search: asking about a specific anime; query is the English or romaji title
+- anime_search: asking about a specific anime; query is the title as the person named it, including a Ukrainian title
+- anime_team: asking about the primary Ukrainian dubbing team Melvoice / Melodic Voice, its releases, or its dubbing progress; query is an anime title named in the same message, otherwise empty
 - game_search: asking about a game franchise entity (character, unit, weapon, …) when the franchise is clear (e.g. Genshin Impact, Warhammer 40k, Honkai: Star Rail); query is the English entity name
 - steam_search: asking about a Steam / PC game title, price, platforms, or store page; query is the game name (English when you know it)
 - steam_news: asking for Steam news, what is new in games, or news about a named Steam game; query is the game name, or empty for the general Steam news board
@@ -50,7 +51,9 @@ Ukrainian examples:
 "дайджест акцій" → stock, query digest
 "stock digest" → stock, query digest
 "MVS-Index" → stock, query index
-"розкажи про Атаку Титанів" → anime_search, query Attack on Titan
+"розкажи про Атаку Титанів" → anime_search, query Атака Титанів
+"що озвучив Melodic Voice" → anime_team
+"скільки серій Melvoice озвучив у Фрірен" → anime_team, query Фрірен
 "скинь постер Frieren" → anime_search, query Frieren
 "покажи фото High School DxD" → anime_search, query High School DxD
 "find images of Sousou no Frieren" → anime_search, query Sousou no Frieren

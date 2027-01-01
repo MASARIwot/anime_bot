@@ -28,6 +28,7 @@ class MetricName:
     CATALOG_BROWSE_CARD: Final = "catalog_browse.card"
     API_JIKAN: Final = "api.jikan"
     API_ANILIST: Final = "api.anilist"
+    API_MIKAI: Final = "api.mikai"
     API_STEAM: Final = "api.steam"
     API_STEAM_NEWS: Final = "api.steam_news"
     API_DDG: Final = "api.ddg"
@@ -82,6 +83,7 @@ STATS_GROUPS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
         (
             MetricName.API_JIKAN,
             MetricName.API_ANILIST,
+            MetricName.API_MIKAI,
             MetricName.API_STEAM,
             MetricName.API_STEAM_NEWS,
             MetricName.API_DDG,
@@ -115,6 +117,7 @@ STATS_LABELS: Final[dict[str, str]] = {
     MetricName.CATALOG_BROWSE_CARD: "card",
     MetricName.API_JIKAN: "jikan",
     MetricName.API_ANILIST: "anilist",
+    MetricName.API_MIKAI: "mikai",
     MetricName.API_STEAM: "steam",
     MetricName.API_STEAM_NEWS: "steam_news",
     MetricName.API_DDG: "ddg",

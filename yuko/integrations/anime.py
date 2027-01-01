@@ -1,7 +1,7 @@
 """Anime lookup protocol and optional provider fallback. No Telegram types.
 
-The live rewrite uses AniList as the sole ``AnimeLookup``. ``FallbackAnimeLookup``
-stays available if a second provider is wired later.
+The live rewrite asks Mikai first and keeps AniList as the fallback.
+``FallbackAnimeLookup`` tries each provider in order.
 """
 
 from __future__ import annotations
@@ -80,3 +80,28 @@ class FallbackAnimeLookup:
             if shows:
                 return shows
         return []
+
+    def mentions_primary_team(self, text: str) -> bool:
+        for provider in self._providers:
+            check = getattr(provider, "mentions_primary_team", None)
+            if callable(check) and check(text):
+                return True
+        return False
+
+    async def primary_team_context(self, title_query: str | None = None) -> str | None:
+        for provider in self._providers:
+            fetch = getattr(provider, "primary_team_context", None)
+            if not callable(fetch):
+                continue
+            try:
+                block = await fetch(title_query)
+            except Exception as exc:
+                logger.info(
+                    "Anime team fallback: %s failed (%s)",
+                    type(provider).__name__,
+                    type(exc).__name__,
+                )
+                continue
+            if block:
+                return block
+        return None

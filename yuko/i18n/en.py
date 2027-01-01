@@ -21,7 +21,7 @@ HELP_PRIVATE = (
     "/news — what is airing now. Steam news: ask “Steam news” or “what’s new in games”.\n"
     "Polls: ask me to make a poll — I will show a draft and send it after you confirm.\n"
     "/search query — search the web.\n"
-    "“google” and a general “find” also search the web. “find” with an anime title, such as “find Frieren anime”, looks up the anime card. A generic ask such as “find a good anime” searches the web. If the catalog misses, I also search the web.\n"
+    "“google” and a general “find” also search the web. “find” with an anime title, such as “find Frieren anime”, looks up the anime card. A Ukrainian title works too. The card uses Mikai for the Ukrainian description and dub releases, and Melvoice (Melodic Voice) releases are listed first. “What did Melodic Voice dub” shows that team's works and progress. A generic ask such as “find a good anime” searches the web. If the catalog misses, I also search the web.\n"
     "/settings — reading, language, and delete my data. Settings buttons keep the screen language.\n"
     "/memory — facts remembered in this chat, in ordinary language. Save, Skip, Forget, and Delete keep the screen language.\n"
     "/todo — work list: who is doing what, status, blockers, due dates. The open list has Take and Done buttons. When an item reaches its due moment, I remind this chat once. In a group, a plan with several steps becomes separate items, and “task list” or “show progress” shows each open step with its assignee and status.\n"
@@ -48,7 +48,7 @@ HELP_GROUP = (
     "Commands:\n"
     "/help, /menu, /news, /search, /todo, /report, /moderate, /privacy, /idea, /docs, /capabilities, /taro\n\n"
     "/todo is the shared work list. The open list has Take and Done buttons. When an item reaches its due moment, I remind this chat once. A plan with several steps and people becomes separate items. After that, /todo shows those same open steps. “Task list” or “show progress” shows each open step with its assignee and status.\n\n"
-    "“google” and a general “find” search the web. “find” with an anime title looks up the anime card. A generic ask such as “find a good anime” searches the web. If the catalog misses, I also search the web.\n\n"
+    "“google” and a general “find” search the web. “find” with an anime title looks up the anime card. A Ukrainian title works too. The card uses Mikai, and Melvoice (Melodic Voice) releases are listed first. “What did Melodic Voice dub” shows that team's works and progress. A generic ask such as “find a good anime” searches the web. If the catalog misses, I also search the web.\n\n"
     "Personal commands, including /settings and /memory, are available in the direct chat. /memory shows facts in ordinary language. Memory buttons keep the screen language. Settings buttons keep the screen language.\n"
     "If a fact still needs Save / Skip, the group reply is “Alright.” with no poster, caption, or buttons.\n"
     "Mention me, reply to my message, or say my name, and I will answer.\n"
@@ -158,6 +158,7 @@ STATS_METRIC_LABELS = {
     "catalog_browse.card": "card",
     "api.jikan": "jikan",
     "api.anilist": "anilist",
+    "api.mikai": "mikai",
     "api.steam": "steam",
     "api.steam_news": "steam news",
     "api.ddg": "ddg",
