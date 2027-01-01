@@ -120,6 +120,17 @@ class _Session:
         if "/anime/11" in url:
             return _Response(_DETAIL)
         if "/anime?" in url or url.endswith("/anime"):
+            if "statuses=ongoing" in url:
+                rows = []
+                for index in range(8):
+                    rows.append(
+                        {
+                            "ids": {"mikai": 100 + index, "mal": 200 + index},
+                            "titles": {"ua": f"Тайтл {index}", "english": f"Title {index}"},
+                            "status": "ongoing",
+                        }
+                    )
+                return _Response({"ok": True, "result": rows})
             return _Response(_SEARCH)
         return _Response({"ok": False}, status=404)
 
@@ -207,3 +218,29 @@ async def test_fallback_uses_anilist_when_mikai_misses() -> None:
     lookup = FallbackAnimeLookup((_Miss(), _Hit()))
     hit = await lookup.search("missing")
     assert hit == {"title": "Fallback", "source": "anilist"}
+
+
+@pytest.mark.asyncio
+async def test_airing_cache_keeps_enough_titles_for_a_larger_limit() -> None:
+    session = _Session()
+    client = MikaiClient(endpoint="https://mikai.test/public/v1", session=session)  # type: ignore[arg-type]
+    first = await client.currently_airing(limit=5)
+    second = await client.currently_airing(limit=8)
+    assert len(first) == 5
+    assert len(second) == 8
+    airing_calls = [url for method, url, _headers in session.calls if method == "GET" and "statuses=ongoing" in url]
+    assert len(airing_calls) == 1
+    assert "limit=20" in airing_calls[0]
+
+
+def test_poster_credit_requires_the_ukrainian_poster_image() -> None:
+    item = dict(_DETAIL["result"])
+    item["uaPosters"] = [{"author": "Poster Author", "team": {"name": "Melvoice"}, "images": {}}]
+    show = show_from_mikai(
+        item,
+        synopsis_limit=200,
+        primary_team_id=30,
+        primary_team_name="Melvoice",
+    )
+    assert show["poster_credit"] == ""
+    assert show["image_url"] is None

@@ -40,6 +40,7 @@ _REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=6, connect=2.5, sock_read=4)
 _INTRODUCE_TIMEOUT = aiohttp.ClientTimeout(total=3, connect=2, sock_read=2)
 _CACHE_TTL_SECONDS = 300
 _AIRING_CACHE_TTL_SECONDS = 60
+_AIRING_FETCH_LIMIT = 20
 _TEAM_PROGRESS_TITLES = 3
 _RELEASE_LINES = 6
 
@@ -170,12 +171,13 @@ def show_from_mikai(
     if isinstance(posters, list) and posters and isinstance(posters[0], dict):
         poster = posters[0]
         image_url = _image_url(poster.get("images"))
-        author = str(poster.get("author") or "").strip()
-        team = poster.get("team") if isinstance(poster.get("team"), dict) else {}
-        team_name = str(team.get("name") or "").strip()
-        credit_bits = [bit for bit in (author, team_name) if bit]
-        if credit_bits:
-            poster_credit = "Poster: " + ", ".join(credit_bits)
+        if image_url:
+            author = str(poster.get("author") or "").strip()
+            team = poster.get("team") if isinstance(poster.get("team"), dict) else {}
+            team_name = str(team.get("name") or "").strip()
+            credit_bits = [bit for bit in (author, team_name) if bit]
+            if credit_bits:
+                poster_credit = "Poster: " + ", ".join(credit_bits)
     if not image_url:
         image_url = _image_url(item.get("images"))
     mal_id = ids.get("mal")
@@ -346,7 +348,7 @@ class MikaiClient:
                 "statuses": "ongoing",
                 "sort": "updated",
                 "order": "desc",
-                "limit": max(1, min(limit, 20)),
+                "limit": _AIRING_FETCH_LIMIT,
             },
             "airing",
         )

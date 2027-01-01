@@ -580,11 +580,14 @@ def poster_image_from_hit(title: str | None, hit: dict | None, airing: list[dict
     if airing:
         candidates.extend(airing)
     for show in candidates:
-        name = str(show.get("title") or "").strip().lower()
         image = show.get("image_url")
         if not image:
             continue
-        if needle == name or needle in name or name in needle:
+        names = [
+            str(show.get("title") or "").strip().lower(),
+            str(show.get("title_english") or "").strip().lower(),
+        ]
+        if any(name and (needle == name or needle in name or name in needle) for name in names):
             return str(image)
     return None
 
@@ -1366,7 +1369,22 @@ class TurnService:
         mentions = getattr(self._anime, "mentions_primary_team", None)
         if not callable(mentions) or not mentions(state.text):
             return
-        if state.intent in {"watch_create", "poll_create", "vision", "video"}:
+        if state.intent in {
+            "watch_create",
+            "poll_create",
+            "vision",
+            "video",
+            "steam_search",
+            "steam_news",
+            "game_search",
+            "stock",
+            "anime_airing",
+        }:
+            return
+        if wants_poster_ask(state.text):
+            return
+        query = (state.query or "").strip()
+        if state.intent == "anime_search" and query and not mentions(query):
             return
         state.intent = "anime_team"
 
