@@ -33,6 +33,8 @@ def test_language_follows_clear_conversation_then_preference() -> None:
     assert choose_language("ok", preferred="en", language_code="uk") == "en"
     assert choose_language("ok", preferred=None, language_code="en-US") == "en"
     assert choose_language("ok", preferred=None, language_code=None) == "uk"
+    assert choose_language("Melodic Voice", preferred=None, language_code="uk") == "uk"
+    assert choose_language("Melvoice", preferred="en", language_code="uk") == "en"
 
 
 def test_slash_commands_use_preferred_not_latin_detect() -> None:

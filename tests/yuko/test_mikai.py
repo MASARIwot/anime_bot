@@ -8,8 +8,15 @@ from yuko.integrations.anime import FallbackAnimeLookup
 from yuko.integrations.mikai import (
     MikaiClient,
     format_anime_evidence,
+    format_latest_releases_reply,
+    format_team_works_reply,
+    looks_like_latest_releases_ask,
+    looks_like_anime_whats_new_ask,
+    looks_like_link_ask,
+    looks_like_ukrainian_dub_ask,
     ordered_releases,
     show_from_mikai,
+    title_page_url,
 )
 
 
@@ -29,7 +36,7 @@ _SEARCH = {
 _DETAIL = {
     "ok": True,
     "result": {
-        "ids": {"mikai": 11, "mal": 21, "al": 22},
+        "ids": {"mikai": 11, "slug": "test-title", "mal": 21, "al": 22},
         "titles": {"ua": "Тестовий тайтл", "english": "Test Title"},
         "description": "Український опис тайтлу.",
         "status": "ongoing",
@@ -69,6 +76,7 @@ _TEAM = {
     "ok": True,
     "result": {
         "id": 30,
+        "slug": "melvoice",
         "name": "Melvoice",
         "hasVoice": True,
         "hasSubs": True,
@@ -113,13 +121,40 @@ class _Session:
     def get(self, url: str, **kwargs: Any) -> _Response:
         headers = dict(kwargs.get("headers") or {})
         self.calls.append(("GET", url, headers))
-        if "/teams/30/anime" in url:
-            return _Response(_TEAM_ANIME)
+        if "/updates" in url:
+            return _Response(
+                {
+                    "ok": True,
+                    "result": [
+                        {
+                            "anime": {
+                                "ids": {"mikai": 11, "slug": "test-title"},
+                                "titles": {"ua": "Тестовий тайтл", "english": "Test Title"},
+                            },
+                            "teams": [{"id": 30, "name": "Melvoice"}],
+                            "kind": "voice",
+                            "episode": 4,
+                            "publishedAt": "2026-12-31T09:55:17Z",
+                        },
+                        {
+                            "anime": {
+                                "ids": {"mikai": 12, "slug": "older-title"},
+                                "titles": {"ua": "Старіший тайтл"},
+                            },
+                            "teams": [{"id": 2, "name": "Other Team"}],
+                            "kind": "voice",
+                            "episode": 1,
+                        },
+                    ],
+                }
+            )
         if url.rstrip("/").endswith("/teams/30"):
             return _Response(_TEAM)
         if "/anime/11" in url:
             return _Response(_DETAIL)
         if "/anime?" in url or url.endswith("/anime"):
+            if "teams=30" in url:
+                return _Response(_TEAM_ANIME)
             if "statuses=ongoing" in url:
                 rows = []
                 for index in range(8):
@@ -155,9 +190,13 @@ def test_primary_team_releases_come_first() -> None:
     assert "4 episodes" in show["primary_team_progress"]
     assert "last episode 4" in show["primary_team_progress"]
     assert show["poster_credit"] == "Poster: Poster Author, Melvoice"
+    assert show["url"] == "https://mikai.me/anime/11-test-title"
+    assert show["title_ukrainian"] == "Тестовий тайтл"
     evidence = format_anime_evidence(show)
     assert evidence.index("Melvoice") < evidence.index("Other Team")
     assert "Poster Author" in evidence
+    assert "https://mikai.me/anime/11-test-title" in evidence
+    assert "lead with this Ukrainian title" in evidence
 
 
 def test_client_recognizes_melodic_voice_aliases() -> None:
@@ -191,6 +230,81 @@ async def test_team_context_reports_release_progress() -> None:
     assert "Melodic Voice" in block
     assert "Тестовий тайтл" in block
     assert "last episode 4" in block
+    assert "https://mikai.me/anime/11-test-title" in block
+    assert "Recently updated titles:" in block
+    assert "/teams/30/anime" not in " ".join(url for _method, url, _headers in session.calls)
+
+
+@pytest.mark.asyncio
+async def test_latest_releases_keep_newest_melvoice_episodes_first() -> None:
+    session = _Session()
+    client = MikaiClient(endpoint="https://mikai.test/public/v1", session=session)  # type: ignore[arg-type]
+    rows = await client.latest_team_releases(limit=8)
+    assert [row["title"] for row in rows] == ["Тестовий тайтл"]
+    assert rows[0]["episode"] == 4
+    assert rows[0]["url"] == "https://mikai.me/anime/11-test-title"
+    reply = format_latest_releases_reply(rows, "uk")
+    assert reply.startswith("Останні релізи Melvoice")
+    assert "серія 4" in reply
+    assert "https://mikai.me/anime/11-test-title" in reply
+    assert looks_like_latest_releases_ask("Юко, останні релізи Melvoice")
+    voice = await client.latest_ukrainian_releases(limit=8)
+    assert [row["title"] for row in voice] == ["Тестовий тайтл", "Старіший тайтл"]
+    assert voice[1]["team"] == "Other Team"
+    assert looks_like_ukrainian_dub_ask("А в українській озвучці ?")
+    assert looks_like_anime_whats_new_ask("Юко що там нового в аніме")
+    assert client.is_primary_team_only("Melodic Voice")
+    assert looks_like_link_ask("дай посилання")
+    assert not looks_like_link_ask("Юко, що там по посиланню в новинах?")
+    assert not looks_like_link_ask("blink the café lights")
+
+
+@pytest.mark.asyncio
+async def test_team_search_strips_the_primary_team_name() -> None:
+    session = _Session()
+    client = MikaiClient(endpoint="https://mikai.test/public/v1", session=session)  # type: ignore[arg-type]
+    show = await client.search("Test Title Melodic Voice")
+    assert show is not None
+    search_urls = [url for method, url, _headers in session.calls if method == "GET" and "search=" in url]
+    assert search_urls
+    assert "Melodic" not in search_urls[0]
+    assert "Test" in search_urls[0]
+
+
+def test_team_reply_keeps_progress_and_full_links() -> None:
+    reply = format_team_works_reply(
+        {
+            "name": "Melvoice",
+            "anime_count": 2,
+            "team_url": "https://mikai.me/team/melvoice",
+            "recent": [
+                {
+                    "title": "Тестовий тайтл",
+                    "title_ukrainian": "Тестовий тайтл",
+                    "progress": "Melvoice (dub): 4 episodes, last episode 4 of 12",
+                    "url": "https://mikai.me/anime/11-test-title",
+                }
+            ],
+            "unfinished": [
+                {
+                    "title": "Тестовий тайтл",
+                    "title_ukrainian": "Тестовий тайтл",
+                    "progress": "Melvoice (dub): 4 episodes, last episode 4 of 12",
+                    "url": "https://mikai.me/anime/11-test-title",
+                }
+            ],
+        },
+        "uk",
+    )
+    assert "Тестовий тайтл" in reply
+    assert "4 episodes" in reply
+    assert "https://mikai.me/anime/11-test-title" in reply
+    assert "https://mikai." != reply[-14:]
+
+
+def test_title_page_url_needs_the_slug() -> None:
+    assert title_page_url({"mikai": 11, "slug": "test-title"}) == "https://mikai.me/anime/11-test-title"
+    assert title_page_url({"mikai": 11}) == ""
 
 
 @pytest.mark.asyncio

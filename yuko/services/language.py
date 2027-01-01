@@ -13,6 +13,10 @@ _INGEST_MEDIA_MARKER = re.compile(
     re.IGNORECASE,
 )
 _INGEST_FORWARD_PREFIX = re.compile(r"^\[Forwarded(?: from |])", re.IGNORECASE)
+_PRIMARY_TEAM_ONLY = re.compile(
+    r"^\s*(?:@?(?:yuko|юко)\b[\s,]*)?(?:melvoice|melodic\s*voice|мелвойс|мелодік\s+войс)\s*[.!?]*\s*$",
+    re.IGNORECASE,
+)
 
 
 def conversation_text(text: str) -> str:
@@ -78,7 +82,11 @@ def choose_language(
 ) -> str:
     spoken = conversation_text(text)
     # Slash commands like /tasks are Latin tokens; do not let them override UI language.
-    detected = None if _is_slash_command(spoken or text) else detect_language(spoken)
+    detected = (
+        None
+        if _is_slash_command(spoken or text) or _PRIMARY_TEAM_ONLY.match(spoken or "")
+        else detect_language(spoken)
+    )
     if detected:
         return detected
     if preferred in {"uk", "en"}:

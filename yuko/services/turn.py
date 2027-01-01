@@ -42,7 +42,21 @@ from yuko.domain.view import Button, ConfirmationPrompt, Screen
 from yuko.domain.work import looks_like_work_ask
 from yuko.i18n import catalog
 from yuko.integrations.anime import AnimeLookup
-from yuko.integrations.mikai import format_anime_evidence
+from yuko.integrations.mikai import (
+    format_airing_reply,
+    format_anime_evidence,
+    format_latest_releases_reply,
+    format_link_reply,
+    format_team_works_reply,
+    format_ukrainian_releases_reply,
+    looks_like_anime_follow_up,
+    looks_like_anime_whats_new_ask,
+    looks_like_latest_releases_ask,
+    looks_like_link_ask,
+    looks_like_team_works_ask,
+    looks_like_ukrainian_dub_ask,
+    mikai_urls_in,
+)
 from yuko.integrations.catalog_names import default_cafe_display_names
 from yuko.integrations.franchise import (
     CatalogRegistry,
@@ -787,6 +801,9 @@ class TurnService:
         early = await self.work_list(state)
         if early is not None:
             return early
+        early = await self.mikai_direct(state)
+        if early is not None:
+            return early
         early = await self._maybe_poll_turn(state)
         if early is not None:
             return early
@@ -805,6 +822,7 @@ class TurnService:
         if not state.reply_failed:
             await self._refuse_forecast_odds(state)
             await self._soften_group_trailing_emoji(state)
+            self._ground_mikai_reply(state)
         await self._settle_failed_reply(state)
         self._honest_art_reply(state)
         await self.persist(state)
@@ -1204,6 +1222,161 @@ class TurnService:
             screen=screen,
         )
 
+    async def mikai_direct(self, state: _TurnState) -> TurnResult | None:
+        """Latest Melvoice releases, team works, and Mikai links skip the reply model."""
+        if self._anime is None:
+            return None
+        text = state.text
+        mentions = getattr(self._anime, "mentions_primary_team", None)
+        team_only = getattr(self._anime, "is_primary_team_only", None)
+        previous_user = await self._previous_user_text(state)
+        previous_assistant = await self._last_assistant_text(state)
+        follow_up = looks_like_anime_follow_up(text) and self._anime_conversation(
+            previous_user, previous_assistant
+        )
+        topic = f"{previous_user} {text}".strip() if follow_up else text
+        team_named_now = callable(mentions) and mentions(text)
+        team_named = team_named_now or (follow_up and callable(mentions) and mentions(topic))
+        named_team_only = callable(team_only) and team_only(text)
+        if looks_like_link_ask(text):
+            reply = await self._mikai_link_reply(state)
+            if reply:
+                return await self._mikai_text_reply(state, reply)
+        wants_team_releases = (
+            (looks_like_latest_releases_ask(text) and team_named)
+            or named_team_only
+            or (
+                follow_up
+                and team_named
+                and (
+                    looks_like_ukrainian_dub_ask(topic)
+                    or looks_like_anime_whats_new_ask(previous_user)
+                    or looks_like_latest_releases_ask(previous_user)
+                    or looks_like_ukrainian_dub_ask(previous_user)
+                )
+            )
+        )
+        if wants_team_releases:
+            fetch = getattr(self._anime, "latest_team_releases", None)
+            if callable(fetch):
+                rows = await fetch(limit=8)
+                reply = format_latest_releases_reply(list(rows or []), state.language)
+                return await self._mikai_text_reply(state, reply)
+        if looks_like_ukrainian_dub_ask(text) or (
+            follow_up and looks_like_ukrainian_dub_ask(topic)
+        ):
+            fetch = getattr(self._anime, "latest_ukrainian_releases", None)
+            if callable(fetch):
+                rows = await fetch(limit=8)
+                reply = format_ukrainian_releases_reply(list(rows or []), state.language)
+                return await self._mikai_text_reply(state, reply)
+        if looks_like_anime_whats_new_ask(text) or (
+            follow_up
+            and looks_like_anime_whats_new_ask(previous_user)
+            and not looks_like_ukrainian_dub_ask(text)
+            and not team_named
+        ):
+            shows = await self._anime.currently_airing(limit=8)
+            reply = format_airing_reply(list(shows or []), state.language)
+            return await self._mikai_text_reply(state, reply)
+        if (
+            team_named_now
+            and not wants_poster_ask(text)
+            and not self._mikai_keeps_other_path(text)
+            and (looks_like_team_works_ask(text) or not named_team_only)
+        ):
+            fetch = getattr(self._anime, "team_works_snapshot", None)
+            if callable(fetch):
+                snapshot = await fetch(self._team_title_query(text))
+                if snapshot is not None:
+                    reply = format_team_works_reply(snapshot, state.language)
+                    return await self._mikai_text_reply(state, reply)
+        return None
+
+    async def _mikai_link_reply(self, state: _TurnState) -> str | None:
+        previous = await self._last_assistant_text(state)
+        urls = mikai_urls_in(state.text) or mikai_urls_in(previous)
+        if urls:
+            return format_link_reply(urls[0], "", state.language)
+        title = (state.text or "").strip()
+        title = re.sub(
+            r"(?i)\b(?:юко|yuko|дай|скинь|надішли|give|send|me|the|посилання|лінк|link)\b",
+            " ",
+            title,
+        )
+        title = re.sub(r"\s+", " ", title).strip(" ?!.,:")
+        if title and self._anime is not None and not looks_like_link_ask(title):
+            hit = await self._anime.search(title)
+            url = str((hit or {}).get("url") or "").strip()
+            if url:
+                shown = str((hit or {}).get("title") or title)
+                if state.language != "en":
+                    shown = str((hit or {}).get("title_ukrainian") or shown)
+                return format_link_reply(url, shown, state.language)
+        if previous and self._anime is not None:
+            hit = await self._anime.search(previous.split("\n", 1)[0][:80])
+            url = str((hit or {}).get("url") or "").strip()
+            if url:
+                shown = str((hit or {}).get("title") or "")
+                if state.language != "en":
+                    shown = str((hit or {}).get("title_ukrainian") or shown)
+                return format_link_reply(url, shown, state.language)
+        return None
+
+    async def _mikai_text_reply(self, state: _TurnState, text: str) -> TurnResult:
+        state.steps.append("mikai_direct")
+        self._clock.mark(state.request.chat_id)
+        self._note_presence(state)
+        await self._messages.add(
+            chat_id=state.request.chat_id,
+            thread_id=state.request.thread_id,
+            user_id=state.request.user_id,
+            role="assistant",
+            content=text,
+        )
+        return self._result(
+            state,
+            "reply",
+            (OutgoingMessage(text=text),),
+        )
+
+    def _anime_conversation(self, previous_user: str, previous_assistant: str) -> bool:
+        blob = f"{previous_user}\n{previous_assistant}"
+        mentions = getattr(self._anime, "mentions_primary_team", None)
+        return bool(
+            looks_like_anime_whats_new_ask(blob)
+            or looks_like_ukrainian_dub_ask(blob)
+            or looks_like_latest_releases_ask(blob)
+            or looks_like_team_works_ask(blob)
+            or "mikai.me" in blob.casefold()
+            or "аніме" in blob.casefold()
+            or "anime" in blob.casefold()
+            or (callable(mentions) and mentions(blob))
+        )
+
+    async def _previous_user_text(self, state: _TurnState) -> str:
+        recent = await self._messages.recent_in_thread(
+            state.request.chat_id, state.request.thread_id, limit=12
+        )
+        skipped_current = False
+        for row in recent:
+            if row.role != "user":
+                continue
+            content = (row.content or "").strip()
+            if not skipped_current and content == (state.text or "").strip():
+                skipped_current = True
+                continue
+            if content:
+                return content
+        return ""
+
+    def _mikai_keeps_other_path(self, text: str) -> bool:
+        lowered = (text or "").casefold()
+        return any(
+            cue in lowered
+            for cue in ("опитуван", "poll", "стеж", "watch", "слідкуй")
+        )
+
     async def catalog_browse(self, state: _TurnState) -> TurnResult | None:
         """Named catalog menu: parse the ask and open the set before recall or models.
 
@@ -1378,7 +1551,6 @@ class TurnService:
             "steam_news",
             "game_search",
             "stock",
-            "anime_airing",
         }:
             return
         if wants_poster_ask(state.text):
@@ -1550,7 +1722,13 @@ class TurnService:
                     source = str(shows[0].get("source") or "anime API")
                     lines = [f"[Live currently-airing anime from {source}, {today}:]"]
                     for show in shows:
-                        lines.append(f"• {show.get('title')} — {show.get('score')} | {show.get('synopsis')}")
+                        score = show.get("score")
+                        score_bit = (
+                            f" — {score}"
+                            if score not in (None, "", "N/A")
+                            else ""
+                        )
+                        lines.append(f"• {show.get('title')}{score_bit} | {show.get('synopsis')}")
                     state.tool_context = "\n".join(lines)
                     state.anime_context = state.tool_context
                     if self._picker is not None:
@@ -1984,6 +2162,70 @@ class TurnService:
         state.steps.append("reply_length")
         state.draft = replace(draft, text=fitted)
 
+    def _team_title_query(self, text: str) -> str | None:
+        cleaned = text or ""
+        strip_team = getattr(self._anime, "catalog_query", None)
+        mentions = getattr(self._anime, "mentions_primary_team", None)
+        if callable(strip_team):
+            stripped = strip_team(cleaned)
+            if (
+                callable(mentions)
+                and mentions(cleaned)
+                and mentions(stripped)
+                and stripped.casefold() == cleaned.casefold()
+            ):
+                cleaned = ""
+            else:
+                cleaned = stripped
+        cleaned = re.sub(
+            r"(?i)\b(?:юко|yuko|що|яке|які|зараз|нині|скільки|серій|серії|"
+            r"озвучив|озвучила|озвучує|озвучують|серія|прогрес|роботи|тайтли|"
+            r"what|which|now|dubbed|episodes?|works?)\b",
+            " ",
+            cleaned,
+        )
+        cleaned = re.sub(r"(?i)^\s*у\s+", " ", cleaned)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip(" ?!.,")
+        if not cleaned or len(cleaned) < 3:
+            return None
+        return cleaned
+
+    def _ground_mikai_reply(self, state: _TurnState) -> None:
+        draft = state.draft
+        if draft is None or not (draft.text or "").strip():
+            return
+        if "dedupe_reply" in state.steps:
+            return
+        hit = state.anime_hit if isinstance(state.anime_hit, dict) else None
+        if not hit or str(hit.get("source") or "") != "mikai":
+            return
+        fitted = self._lead_with_ukrainian_title(state, draft.text)
+        fitted = self._keep_mikai_url(state, fitted)
+        if fitted != draft.text:
+            state.draft = replace(draft, text=fitted)
+
+    def _lead_with_ukrainian_title(self, state: _TurnState, text: str) -> str:
+        if state.language == "en" or not isinstance(state.anime_hit, dict):
+            return text
+        ukrainian = str(
+            state.anime_hit.get("title_ukrainian") or state.anime_hit.get("title") or ""
+        ).strip()
+        english = str(state.anime_hit.get("title_english") or "").strip()
+        body = (text or "").strip()
+        if not ukrainian or not body or ukrainian in body[: max(len(ukrainian) + 8, 40)]:
+            return text
+        if english and body.casefold().startswith(english.casefold()):
+            return ukrainian + body[len(english) :]
+        return f"{ukrainian}. {body}"
+
+    def _keep_mikai_url(self, state: _TurnState, text: str) -> str:
+        hit = state.anime_hit if isinstance(state.anime_hit, dict) else None
+        url = str((hit or {}).get("url") or "").strip()
+        body = text or ""
+        if url.startswith("https://mikai.me/") and url not in body:
+            return f"{body.rstrip()}\n{url}"
+        return text
+
     def _poster_url_for(self, state: _TurnState) -> str | None:
         draft = state.draft or ReplyDraft(text="")
         poster_title = resolve_poster_title(
@@ -2187,16 +2429,31 @@ class TurnService:
                 poster_title = steam_title
                 poster_url = steam_url
                 poster_source = "steam"
+        poster_credit: str | None = None
         if poster_title:
             poster_caption = default_cafe_display_names().caption_name(
                 poster_title,
                 language=state.language,
                 source=poster_source,
             )
+        hit = state.anime_hit if isinstance(state.anime_hit, dict) else None
+        if (
+            hit
+            and str(hit.get("source") or "") == "mikai"
+            and poster_url
+            and poster_url == hit.get("image_url")
+        ):
+            ukrainian = str(hit.get("title_ukrainian") or hit.get("title") or "").strip()
+            if state.language != "en" and ukrainian:
+                poster_caption = ukrainian
+            credit = str(hit.get("poster_credit") or "").strip()
+            if credit:
+                poster_credit = credit
         if looks_like_look_again(state.text) or draft.text in _ALREADY_SAID.values():
             poster_title = None
             poster_url = None
             poster_caption = None
+            poster_credit = None
         reply_text = (state.draft or draft).text
         kind = "fallback" if reply_text == catalog(state.language).FALLBACK else "reply"
         return self._result(
@@ -2207,6 +2464,7 @@ class TurnService:
             poster_title=poster_title,
             poster_url=poster_url,
             poster_caption=poster_caption,
+            poster_credit=poster_credit,
             screen=state.retry_screen or state.picker_screen,
         )
 

@@ -246,3 +246,30 @@ async def test_send_turn_result_uses_ua_poster_caption() -> None:
     )
     assert sink.photos == ["https://example.test/furina.png"]
     assert sink.captions == ["Фуріна"]
+
+
+@pytest.mark.asyncio
+async def test_send_turn_result_puts_poster_credit_in_the_caption() -> None:
+    sink = _Sink(_message())
+    result = TurnResult(
+        kind="reply",
+        messages=(OutgoingMessage(text="Ось постер."),),
+        chat_id=7,
+        user_id=7,
+        language="uk",
+        chat_type="private",
+        poster_title="Test Title",
+        poster_caption="Тестовий тайтл",
+        poster_credit="Poster: uaposters, uaposters",
+        poster_url="https://example.test/ua.jpg",
+    )
+    await send_turn_result(
+        bot=_Bot(),  # type: ignore[arg-type]
+        message=sink,  # type: ignore[arg-type]
+        result=result,
+        catalog=StickerCatalog.load(),
+        cooldown=StickerCooldown(),
+        turns=_Turns(),  # type: ignore[arg-type]
+        poster_lookup=None,
+    )
+    assert sink.captions == ["Тестовий тайтл\nPoster: uaposters, uaposters"]

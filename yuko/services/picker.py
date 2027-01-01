@@ -114,7 +114,12 @@ class AnimePickerService:
         if steam_row is not None:
             rows.append(steam_row)
         items = tuple(
-            f"{show.get('title') or '?'} — {show.get('score') if show.get('score') is not None else ''}".strip()
+            (
+                f"{show.get('title') or '?'} — {show.get('score')}"
+                if show.get("score") is not None
+                and str(show.get("score")).strip() not in {"", "N/A"}
+                else str(show.get("title") or "?")
+            )
             for show in shows
         )
         return Screen(
