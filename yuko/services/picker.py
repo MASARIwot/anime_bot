@@ -11,6 +11,7 @@ from yuko.domain.view import Button, CallbackOutcome, RichDocument, RichSection,
 from yuko.services.rich_docs import anime_document, plain
 from yuko.i18n import catalog
 from yuko.integrations.anime import AnimeLookup
+from yuko.integrations.melvoice_channel import supplement_post_releases
 from yuko.integrations.mikai import format_melvoice_news_block, release_list_lines
 from yuko.repositories.messages import MessageRepository
 from yuko.repositories.pending_actions import PendingActionRepository
@@ -119,6 +120,8 @@ class AnimePickerService:
                 item["meta"],
                 item["watch_label"],
                 item["watch_url"],
+                item["video_label"],
+                item["video_url"],
             )
             for item in release_list_lines(releases[:5], language)
         )
@@ -192,6 +195,14 @@ class AnimePickerService:
         )
 
     async def _melvoice_releases(self) -> list[dict[str, Any]]:
+        posted = getattr(self._melvoice_channel, "latest_post_releases", None)
+        if callable(posted):
+            try:
+                rows = await posted(limit=5)
+            except Exception:
+                rows = None
+            if rows is not None:
+                return await supplement_post_releases(list(rows), self._anime)
         fetch = getattr(self._anime, "latest_team_releases", None)
         if not callable(fetch):
             return []

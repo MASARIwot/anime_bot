@@ -9,7 +9,10 @@ from yuko.integrations.melvoice_channel import (
     MelvoiceChannelClient,
     confident_post_url,
     parse_release_post,
+    parse_release_posts,
+    pick_mikai_match,
     post_confirms_release,
+    titles_close,
 )
 from yuko.integrations.mikai import format_airing_reply, looks_like_anime_whats_new_ask
 
@@ -63,6 +66,7 @@ def test_parse_release_post_reads_title_episode_and_public_links() -> None:
     )
     assert banner is not None
     assert banner["title"] == "Перекур за супермаркетом з тобою"
+    assert banner["episode"] == 11
     assert confident_post_url(
         {
             "title": "Перекур за супермаркетом з тобою",
@@ -233,3 +237,175 @@ async def test_channel_client_links_only_a_confirmed_public_post() -> None:
     assert all("t.me/c/" not in url for url in session.calls)
     assert all("/s/melvoice" not in url for url in session.calls)
     assert all(not url.startswith("https://t.me/melvoice") or url == "https://t.me/melvoice/4193" for url in session.calls)
+
+
+def test_multi_episode_announcement_keeps_each_episode() -> None:
+    rows = parse_release_posts(
+        "Перекур за супермаркетом з тобою | Super no Ura de Yani Suu Futari (2026) "
+        "Серія 11 Озвучення - https://t.me/melvoice/4182 "
+        "Серія 12 Озвучення - https://t.me/melvoice/4184 Субтитри - https://t.me/melvoice/4185"
+    )
+    assert [row["episode"] for row in rows] == [11, 12]
+    assert parse_release_post(
+        "Перекур за супермаркетом з тобою | Super no Ura de Yani Suu Futari (2026) "
+        "Серія 11 Озвучення - https://t.me/melvoice/4182 "
+        "Серія 12 Озвучення - https://t.me/melvoice/4184"
+    )["episode"] == 12
+    assert titles_close("Перекур за супермаркетом з тобою", "Перекури за супермаркетом")
+    matched = pick_mikai_match(
+        {
+            "title": "Військова історія маленької дівчинки сезон 2",
+            "title_english": "Youjo Senki II",
+        },
+        [
+            {
+                "title": "Військова історія маленької дівчинки",
+                "title_english": "Saga of Tanya the Evil",
+                "title_original": "Youjo Senki",
+            },
+            {
+                "title": "Військова історія маленької дівчинки сезон 2",
+                "title_english": "Saga of Tanya the Evil Season 2",
+                "title_original": "Youjo Senki II",
+            },
+        ],
+    )
+    assert matched is not None
+    assert matched["title_original"] == "Youjo Senki II"
+    film = parse_release_post(
+        "Повнометражний фільм Вайолет Еверґарден: Вічність і Автозапам'ятовуюча лялька / "
+        "#Violet Evergarden: Eternity and the Auto Memory Doll 🎙 "
+        "Озвучення - https://t.me/melvoice/3987 "
+        "Субтитри - https://t.me/melvoice/3988"
+    )
+    assert film is not None
+    assert film["episode"] is None
+    assert film["title_english"].startswith("Violet Evergarden")
+    assert film["dub_url"] == "https://t.me/melvoice/3987"
+    atri = parse_release_post(
+        "Атрі: Мої дорогі миті / Atri: My Dear Moments (2024) 🎙04 - Чи мріють гуманоїди "
+        "Субтитри - https://t.me/melvoice/3689"
+    )
+    assert atri is not None
+    assert atri["episode"] == 4
+    assert atri["sub_url"] == "https://t.me/melvoice/3689"
+    assert post_confirms_release(
+        "◀️ (Озвучення) 12 - Я повернулася\n\nНазва аніме:\n"
+        "Синій Архів / Blue Archive the Animation\nПошук по теґу: #Archive_DUB",
+        {
+            "title": "Синій Архів",
+            "title_ukrainian": "Синій Архів",
+            "title_english": "Blue Archive the Animation",
+            "episode": 12,
+        },
+    )
+    assert post_confirms_release(
+        "◀️ (Озвучення) Вайолет Еверґарден: Вічність і Автозапам'ятовуюча лялька\n"
+        "Епізод 13",
+        {
+            "title": "Вайолет Еверґарден: Вічність і Автозапам'ятовуюча лялька",
+            "title_ukrainian": "Вайолет Еверґарден: Вічність і Автозапам'ятовуюча лялька",
+            "episode": None,
+        },
+    )
+    nokotan = parse_release_post(
+        "Моя подруга-оленичка Нокотан / Shikanoko Nokonoko Koshitantan (2024) "
+        "◀️ 12 - Прощавай "
+        "Дивитися в PeerTube: Озвучення - https://peertube.in.ua/w/9Mba9gT4UuHn6ZwbkWXq6U "
+        "Субтитри - https://peertube.in.ua/w/uNUPucidPdPU9sJHkNgjV6 "
+        "Озвучення - https://t.me/melvoice/3736"
+    )
+    assert nokotan is not None
+    assert nokotan["dub_video"] == "https://peertube.in.ua/w/9Mba9gT4UuHn6ZwbkWXq6U"
+    glued = parse_release_post(
+        "Моя подруга-оленичка Нокотан / Shikanoko Nokonoko Koshitantan (2024) "
+        "◀️ 12 - Прощавай "
+        "Озвучення - https://peertube.in.ua/w/9Mba9gT4UuHn6ZwbkWXq6U"
+        "Cубтитри - https://peertube.in.ua/w/uNUPucidPdPU9sJHkNgjV6"
+        "Озвучення - https://t.me/melvoice/3736"
+    )
+    assert glued is not None
+    assert glued["dub_video"] == "https://peertube.in.ua/w/9Mba9gT4UuHn6ZwbkWXq6U"
+
+
+class _PostSession:
+    def __init__(self, *, fail_lookup: bool = False) -> None:
+        self.fail_lookup = fail_lookup
+        self.calls: list[str] = []
+
+    def get(self, url: str, **kwargs: Any) -> _Response:
+        self.calls.append(url)
+        if self.fail_lookup:
+            return _Response("", status=503)
+        if "accounts/lookup" in url:
+            return _Response('{"id":"112"}')
+        if "/statuses" in url:
+            return _Response(
+                json.dumps(
+                    [
+                        {
+                            "id": "8",
+                            "created_at": "2026-12-14T18:26:01Z",
+                            "content": (
+                                "Військова історія маленької дівчинки сезон 2 / Youjo Senki II (2026) "
+                                "Серія 09 Озвучення - https://t.me/melvoice/4193"
+                            ),
+                        },
+                        {
+                            "id": "7",
+                            "created_at": "2026-11-07T19:50:37Z",
+                            "content": (
+                                "Перекур за супермаркетом з тобою | Super no Ura de Yani Suu Futari (2026) "
+                                "Серія 11 Озвучення - https://t.me/melvoice/4182 "
+                                "Серія 12 Озвучення - https://t.me/melvoice/4184"
+                            ),
+                        },
+                        {"content": "<p>Каталог оновлено</p>", "created_at": "2026-11-30T20:48:58Z", "id": "9"},
+                    ]
+                )
+            )
+        if url == "https://t.me/melvoice/4193":
+            return _Response(
+                '<meta property="og:description" content="Серія 09 Військова історія маленької дівчинки сезон 2 / Youjo Senki II (2026) Дивитися на сайті: peertube.in.ua">'
+            )
+        if url == "https://t.me/melvoice/4184":
+            return _Response(
+                '<meta property="og:description" content="Серія 12 Перекур за супермаркетом з тобою / Super no Ura de Yani Suu Futari (2026)">'
+            )
+        if "peertube.in.ua/api/v1/search/videos" in url:
+            return _Response(
+                json.dumps(
+                    {
+                        "data": [
+                            {
+                                "name": "(Серія 09) Військова історія маленької дівчинки сезон 2",
+                                "url": "https://peertube.in.ua/videos/watch/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                            }
+                        ]
+                    }
+                )
+            )
+        return _Response("", status=404)
+
+
+@pytest.mark.asyncio
+async def test_post_list_uses_post_dates_and_skips_non_releases() -> None:
+    client = MelvoiceChannelClient(session=_PostSession())  # type: ignore[arg-type]
+    rows = await client.latest_post_releases(limit=8)
+    assert rows is not None
+    assert [row["title"] for row in rows] == [
+        "Військова історія маленької дівчинки сезон 2",
+        "Перекур за супермаркетом з тобою",
+    ]
+    assert rows[0]["added_at"] == "2026-12-14T18:26:01Z"
+    assert rows[0]["episode"] == 9
+    assert rows[0]["video_url"].startswith("https://peertube.in.ua/")
+    assert rows[1]["episode"] == 12
+    assert rows[1]["telegram_url"] == "https://t.me/melvoice/4184"
+    assert "video_url" not in rows[1]
+
+
+@pytest.mark.asyncio
+async def test_post_list_returns_none_when_the_source_is_unavailable() -> None:
+    client = MelvoiceChannelClient(session=_PostSession(fail_lookup=True))  # type: ignore[arg-type]
+    assert await client.latest_post_releases(limit=5) is None

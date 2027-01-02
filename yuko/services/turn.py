@@ -1271,9 +1271,10 @@ class TurnService:
         )
         if wants_team_releases:
             fetch = getattr(self._anime, "latest_team_releases", None)
-            if callable(fetch):
-                rows = await fetch(limit=8)
-                rows = await self._with_melvoice_links(list(rows or []))
+            if callable(fetch) or callable(
+                getattr(self._melvoice_channel, "latest_post_releases", None)
+            ):
+                rows = await self._latest_melvoice_rows(limit=8)
                 reply = format_latest_releases_reply(rows, state.language)
                 return await self._mikai_text_reply(state, reply, html=True)
         if looks_like_ukrainian_dub_ask(text) or (
@@ -1313,11 +1314,27 @@ class TurnService:
         return None
 
     async def _news_melvoice_releases(self) -> list[dict]:
+        try:
+            return await self._latest_melvoice_rows(limit=5)
+        except Exception:
+            return []
+
+    async def _latest_melvoice_rows(self, *, limit: int) -> list[dict]:
+        posted = getattr(self._melvoice_channel, "latest_post_releases", None)
+        if callable(posted):
+            try:
+                rows = await posted(limit=limit)
+            except Exception:
+                rows = None
+            if rows is not None:
+                from yuko.integrations.melvoice_channel import supplement_post_releases
+
+                return await supplement_post_releases(list(rows), self._anime)
         fetch = getattr(self._anime, "latest_team_releases", None)
         if not callable(fetch):
             return []
         try:
-            rows = await fetch(limit=5)
+            rows = await fetch(limit=limit)
         except Exception:
             return []
         return await self._with_melvoice_links(list(rows or []))

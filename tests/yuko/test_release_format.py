@@ -45,6 +45,11 @@ def test_ukrainian_release_list_uses_linked_titles_and_no_raw_urls() -> None:
         "Військова історія &lt;маленької&gt; дівчинки &amp; сезон 2</a>"
     ) in reply
     assert "🎙 9 серій · 14 грудня · " in reply
+    older = format_latest_releases_reply(
+        [{**_rows()[0], "added_at": "2025-12-01T21:28:48Z", "telegram_url": ""}],
+        "uk",
+    )
+    assert "1 грудня 2025" in older
     assert '<a href="https://t.me/melvoice/4193">Дивитися в Telegram</a>' in reply
     assert "💬 12 серій · субтитри · 7 листопада" in reply
     assert "🎙 ·" not in reply
@@ -124,6 +129,17 @@ def test_news_rich_release_rows_use_links_not_raw_urls() -> None:
                         "💬 12 серій · субтитри · 7 листопада",
                         "Дивитися в Telegram",
                         "https://t.me/melvoice/4193",
+                        "Дивитися відео",
+                        "https://peertube.in.ua/videos/watch/4a8cdc3b-6901-4881-a482-46acfc600291",
+                    ),
+                    (
+                        "СІТІ: Анімація",
+                        "https://mikai.me/anime/3057-siti-animatsiia",
+                        "🎙 12 серій · 1 грудня 2025",
+                        "Дивитися в Telegram",
+                        "https://t.me/melvoice/3970",
+                        "",
+                        "",
                     ),
                 ),
             ),
@@ -145,9 +161,13 @@ def test_news_rich_release_rows_use_links_not_raw_urls() -> None:
                     texts.append(part)
                 else:
                     texts.append(part.text)
-                    assert part.url == "https://t.me/melvoice/4193"
+                    assert part.url.startswith("https://")
     joined = "\n".join(texts)
     assert "Перекури за супермаркетом" in joined
     assert "Дивитися в Telegram" in joined
+    assert "Дивитися відео" in joined
+    assert "СІТІ: Анімація" in joined
     assert "https://" not in joined
     assert "<a " not in joined
+    assert any(getattr(block, "text", None) == " " for block in blocks)
+    assert joined.index("Перекури за супермаркетом") < joined.index("СІТІ: Анімація")

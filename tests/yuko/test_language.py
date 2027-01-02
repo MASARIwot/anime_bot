@@ -151,10 +151,10 @@ def test_help_says_captionless_media_uses_saved_language() -> None:
     assert "no caption" in en.HELP_PRIVATE
     assert "латинська назва команди чи тайтлу" in uk.HELP_PRIVATE
     assert "Latin team or title name" in en.HELP_PRIVATE
-    assert "по одному найновішому за першим додаванням релізу на тайтл" in uk.HELP_PRIVATE
-    assert "по одному найновішому за першим додаванням релізу на тайтл" in uk.HELP_GROUP
-    assert "one newest first-added episode per title" in en.HELP_PRIVATE
-    assert "one newest first-added episode per title" in en.HELP_GROUP
+    assert "останні публічні пости студії" in uk.HELP_PRIVATE
+    assert "останні публічні пости студії" in uk.HELP_GROUP
+    assert "latest public posts" in en.HELP_PRIVATE
+    assert "latest public posts" in en.HELP_GROUP
     assert "по одному найновішому релізу української озвучки на тайтл" in uk.HELP_PRIVATE
     assert "по одному найновішому релізу української озвучки на тайтл" in uk.HELP_GROUP
     assert "one newest Ukrainian dub episode per title" in en.HELP_PRIVATE

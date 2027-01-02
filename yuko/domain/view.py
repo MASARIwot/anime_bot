@@ -38,8 +38,8 @@ class RichSection:
     links: tuple[tuple[str, str], ...] = ()
     # Search hits: (title, url, snippet). Rendered as one clickable numbered line each.
     results: tuple[tuple[str, str, str], ...] = ()
-    # Latest releases: (title, url, meta, watch label, watch url). Plain text.
-    releases: tuple[tuple[str, str, str, str, str], ...] = ()
+    # Latest releases: (title, url, meta, watch label, watch url, video label, video url).
+    releases: tuple[tuple[str, str, str, str, str, str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
