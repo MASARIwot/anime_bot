@@ -46,6 +46,7 @@ from yuko.integrations.mikai import (
     format_airing_reply,
     format_anime_evidence,
     format_latest_releases_reply,
+    looks_like_release_list_html,
     format_link_reply,
     format_team_works_reply,
     format_ukrainian_releases_reply,
@@ -1274,7 +1275,7 @@ class TurnService:
                 rows = await fetch(limit=8)
                 rows = await self._with_melvoice_links(list(rows or []))
                 reply = format_latest_releases_reply(rows, state.language)
-                return await self._mikai_text_reply(state, reply)
+                return await self._mikai_text_reply(state, reply, html=True)
         if looks_like_ukrainian_dub_ask(text) or (
             follow_up and looks_like_ukrainian_dub_ask(topic)
         ):
@@ -1282,7 +1283,7 @@ class TurnService:
             if callable(fetch):
                 rows = await fetch(limit=8)
                 reply = format_ukrainian_releases_reply(list(rows or []), state.language)
-                return await self._mikai_text_reply(state, reply)
+                return await self._mikai_text_reply(state, reply, html=True)
         if looks_like_anime_whats_new_ask(text) or (
             follow_up
             and looks_like_anime_whats_new_ask(previous_user)
@@ -1296,7 +1297,7 @@ class TurnService:
                 state.language,
                 releases=releases,
             )
-            return await self._mikai_text_reply(state, reply)
+            return await self._mikai_text_reply(state, reply, html=True)
         if (
             team_named_now
             and not wants_poster_ask(text)
@@ -1361,7 +1362,13 @@ class TurnService:
                 return format_link_reply(url, shown, state.language)
         return None
 
-    async def _mikai_text_reply(self, state: _TurnState, text: str) -> TurnResult:
+    async def _mikai_text_reply(
+        self,
+        state: _TurnState,
+        text: str,
+        *,
+        html: bool = False,
+    ) -> TurnResult:
         state.steps.append("mikai_direct")
         self._clock.mark(state.request.chat_id)
         self._note_presence(state)
@@ -1375,7 +1382,7 @@ class TurnService:
         return self._result(
             state,
             "reply",
-            (OutgoingMessage(text=text),),
+            (OutgoingMessage(text=text, html=html, disable_preview=html),),
         )
 
     def _anime_conversation(self, previous_user: str, previous_assistant: str) -> bool:
@@ -2512,10 +2519,18 @@ class TurnService:
             poster_credit = None
         reply_text = (state.draft or draft).text
         kind = "fallback" if reply_text == catalog(state.language).FALLBACK else "reply"
+        formatted = looks_like_release_list_html(reply_text)
         return self._result(
             state,
             kind,
-            (OutgoingMessage(text=reply_text, sticker_mood=mood),),
+            (
+                OutgoingMessage(
+                    text=reply_text,
+                    sticker_mood=mood,
+                    html=formatted,
+                    disable_preview=formatted,
+                ),
+            ),
             sticker_mood=mood,
             poster_title=poster_title,
             poster_url=poster_url,

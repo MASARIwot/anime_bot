@@ -174,7 +174,7 @@ async def test_news_picker_snapshot_survives_a_new_service(sessions, settings) -
     assert screen.rows
     assert "Аніме цього сезону" in screen.text
     assert "Обери, що тебе цікавить" in screen.text
-    assert "Останні релізи Melvoice" not in screen.text
+    assert "Останні релізи Melodic Voice" not in screen.text
     token_data = screen.rows[0][0].callback_data
     assert token_data is not None
     stored = await PostgresPendingActionRepository(sessions).get(token_data.split(":")[1])
@@ -240,12 +240,16 @@ async def test_news_screen_appends_latest_melvoice_releases(sessions) -> None:
         melvoice_channel=_NewsChannel(),
     ).news_screen("uk", -100)
     assert "Аніме цього сезону" in screen.text
-    assert "Останні релізи Melvoice" in screen.text
-    assert "серія 4" in screen.text
-    assert "Відео і Telegram: https://t.me/melvoice/4193" in screen.text
-    assert "https://mikai.me/anime/11-test-title" in screen.text
+    assert "<b>Останні релізи Melodic Voice</b>" in screen.text
+    assert "4 серії" in screen.text
+    assert 'href="https://t.me/melvoice/4193"' in screen.text
+    assert "Дивитися в Telegram" in screen.text
+    assert 'href="https://mikai.me/anime/11-test-title"' in screen.text
+    assert "\nhttps://" not in screen.text
+    assert screen.disable_preview is True
     assert screen.rich is not None
-    assert any("Останні релізи Melvoice" in item for section in screen.rich.sections for item in section.items)
+    assert any(section.heading == "Останні релізи Melodic Voice" for section in screen.rich.sections)
+    assert any(section.releases for section in screen.rich.sections)
 
 
 @pytest.mark.asyncio
@@ -257,7 +261,7 @@ async def test_news_screen_keeps_airing_when_melvoice_lookup_fails(sessions) -> 
     screen = await _picker(sessions, anime=_Broken()).news_screen("uk", -100)
     assert "Аніме цього сезону" in screen.text
     assert screen.rows and screen.rows[0][0].text == "Frieren"
-    assert "Останні релізи Melvoice" not in screen.text
+    assert "Останні релізи Melodic Voice" not in screen.text
 
 
 @pytest.mark.asyncio
