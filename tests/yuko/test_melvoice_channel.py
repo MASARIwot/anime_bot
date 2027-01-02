@@ -136,19 +136,21 @@ def test_airing_reply_appends_melvoice_and_keeps_news_when_releases_are_missing(
     ]
     reply = format_airing_reply(shows, "uk", releases=releases)
     assert "Що зараз нового в аніме" in reply
-    assert "Останні релізи Melvoice" in reply
-    assert "серія 9" in reply
-    assert "Відео і Telegram: https://t.me/melvoice/4193" in reply
+    assert "Останні релізи Melodic Voice" in reply
+    assert "9 серій" in reply
+    assert 'href="https://t.me/melvoice/4193"' in reply
+    assert "Дивитися в Telegram" in reply
     plain = format_airing_reply(shows, "uk", releases=[])
     assert "Тестовий тайтл" in plain
-    assert "Останні релізи Melvoice" not in plain
+    assert "Останні релізи Melodic Voice" not in plain
     unmatched = format_airing_reply(
         shows,
         "uk",
         releases=[{**releases[0], "telegram_url": ""}],
     )
-    assert "https://mikai.me/anime/11-test-title" in unmatched
+    assert 'href="https://mikai.me/anime/11-test-title"' in unmatched
     assert "t.me/melvoice" not in unmatched
+    assert "\nhttps://" not in unmatched
 
 
 class _Response:

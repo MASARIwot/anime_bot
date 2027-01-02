@@ -327,10 +327,11 @@ async def test_latest_releases_keep_newest_melvoice_episodes_first() -> None:
     assert rows[0]["url"] == "https://mikai.me/anime/11-test-title"
     assert rows[-1]["title"] == "Старий тайтл"
     reply = format_latest_releases_reply(rows, "uk")
-    assert reply.startswith("Останні релізи Melvoice")
-    assert "серія 4" in reply
-    assert "14.12.2026" in reply
-    assert "https://mikai.me/anime/11-test-title" in reply
+    assert reply.startswith("<b>Останні релізи Melodic Voice</b>")
+    assert "4 серії" in reply
+    assert "14 грудня" in reply
+    assert 'href="https://mikai.me/anime/11-test-title"' in reply
+    assert "\nhttps://mikai.me/" not in reply
     assert reply.index("Тестовий тайтл") < reply.index("Старий тайтл")
     assert reply.count("Тестовий тайтл") == 1
     assert "/updates" not in " ".join(url for _method, url, _headers in session.calls)

@@ -117,6 +117,34 @@ _EN_MONTHS = (
     "Nov",
     "Dec",
 )
+_UK_MONTHS = (
+    "січня",
+    "лютого",
+    "березня",
+    "квітня",
+    "травня",
+    "червня",
+    "липня",
+    "серпня",
+    "вересня",
+    "жовтня",
+    "листопада",
+    "грудня",
+)
+_EN_MONTHS_LONG = (
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+)
 
 
 def _strip_html(text: str) -> str:
@@ -178,6 +206,17 @@ def format_added_date(value: Any, language: str) -> str:
     if (language or "uk").strip().lower() == "en":
         return f"{local.day} {_EN_MONTHS[local.month - 1]} {local.year}"
     return f"{local.day:02d}.{local.month:02d}.{local.year}"
+
+
+def format_release_day(value: Any, language: str) -> str:
+    """Show a release date as a day and month, without the year."""
+    stamp = value if isinstance(value, datetime) else _parse_added_at(value)
+    if stamp is None:
+        return ""
+    local = stamp.astimezone(_OSLO)
+    if (language or "uk").strip().lower() == "en":
+        return f"{local.day} {_EN_MONTHS_LONG[local.month - 1]}"
+    return f"{local.day} {_UK_MONTHS[local.month - 1]}"
 
 
 def title_page_url(ids: Any) -> str:
@@ -1274,6 +1313,86 @@ def format_team_works_reply(snapshot: dict[str, Any], language: str) -> str:
     return "\n".join(lines)
 
 
+def _channel_url(row: dict[str, Any]) -> str:
+    channel = str(row.get("telegram_url") or row.get("video_url") or "").strip()
+    if channel.startswith("https://t.me/melvoice/"):
+        return channel
+    return ""
+
+
+def _mikai_url(row: dict[str, Any]) -> str:
+    url = str(row.get("url") or "").strip()
+    if url.startswith("https://mikai.me/"):
+        return url
+    return ""
+
+
+def release_list_lines(
+    rows: list[dict[str, Any]],
+    language: str,
+    *,
+    show_team: bool = False,
+) -> list[dict[str, str]]:
+    """Plain fields for one latest-release item. Titles stay unescaped."""
+    english = (language or "uk").strip().lower() == "en"
+    lines: list[dict[str, str]] = []
+    for row in rows:
+        kind = str(row.get("kind") or "release")
+        mark = "💬" if kind == "subtitles" else "🎙"
+        bits: list[str] = []
+        episode = row.get("episode")
+        if episode not in (None, ""):
+            if english:
+                bits.append(f"episode {episode}")
+            else:
+                bits.append(f"{episode} {_episode_noun(episode, language)}")
+        if kind == "subtitles":
+            bits.append("subtitles" if english else "субтитри")
+        elif kind not in {"dub", "release", ""}:
+            bits.append(kind)
+        team = str(row.get("team") or "").strip()
+        if show_team and team:
+            bits.append(team)
+        added = format_release_day(row.get("added_at"), language)
+        if added:
+            bits.append(added)
+        channel = _channel_url(row)
+        meta = mark if not bits else f"{mark} " + " · ".join(bits)
+        lines.append(
+            {
+                "title": _display_title(row, language),
+                "url": _mikai_url(row),
+                "meta": meta,
+                "watch_label": (
+                    ("Watch in Telegram" if english else "Дивитися в Telegram")
+                    if channel
+                    else ""
+                ),
+                "watch_url": channel,
+            }
+        )
+    return lines
+
+
+def _html_title(title: str, url: str) -> str:
+    label = html.escape(title or "", quote=False)
+    if url:
+        href = html.escape(url, quote=True)
+        return f'<a href="{href}">{label}</a>'
+    return label
+
+
+def looks_like_release_list_html(text: str) -> bool:
+    """True when a reply already carries a formatted latest-release list."""
+    body = text or ""
+    return (
+        "<b>Останні релізи Melodic Voice</b>" in body
+        or "<b>Latest Melodic Voice releases</b>" in body
+        or "<b>Останні релізи української озвучки</b>" in body
+        or "<b>Latest Ukrainian dub releases</b>" in body
+    )
+
+
 def format_latest_releases_reply(
     rows: list[dict[str, Any]],
     language: str,
@@ -1291,39 +1410,20 @@ def format_latest_releases_reply(
             if english
             else "Зараз на Mikai немає свіжих релізів Melvoice."
         )
-    lines = [
-        heading
-        or (
-            "Latest Melvoice releases, newest first:"
-            if english
-            else "Останні релізи Melvoice, найновіші першими:"
-        )
-    ]
-    for row in rows:
-        title = _display_title(row, language)
-        kind = str(row.get("kind") or "release")
-        if not english:
-            kind = "озвучення" if kind == "dub" else "субтитри" if kind == "subtitles" else kind
-        episode = row.get("episode")
-        episode_bit = f", episode {episode}" if english else f", серія {episode}"
-        if episode in (None, ""):
-            episode_bit = ""
-        team = str(row.get("team") or "").strip()
-        team_bit = f" ({team})" if show_team and team else ""
-        added = format_added_date(row.get("added_at"), language)
-        added_bit = f", {added}" if added else ""
-        lines.append(f"{title} — {kind}{episode_bit}{team_bit}{added_bit}")
-        channel = str(row.get("telegram_url") or row.get("video_url") or "").strip()
-        if channel.startswith("https://t.me/melvoice/"):
-            lines.append(
-                f"Video and Telegram: {channel}"
-                if english
-                else f"Відео і Telegram: {channel}"
-            )
-        if row.get("url"):
-            lines.append(str(row["url"]))
-    lines.append("Data: mikai.me" if english else "Дані: mikai.me")
-    return "\n".join(lines)
+    title = heading or (
+        "Latest Melodic Voice releases" if english else "Останні релізи Melodic Voice"
+    )
+    parts = [f"<b>{html.escape(title, quote=False)}</b>"]
+    for item in release_list_lines(rows, language, show_team=show_team):
+        meta = html.escape(item["meta"], quote=False)
+        if item["watch_url"]:
+            href = html.escape(item["watch_url"], quote=True)
+            label = html.escape(item["watch_label"], quote=False)
+            meta = f'{meta} · <a href="{href}">{label}</a>'
+        parts.append(f"{_html_title(item['title'], item['url'])}\n{meta}")
+    credit = "Data: mikai.me" if english else "Дані: mikai.me"
+    parts.append(f"<i>{credit}</i>")
+    return "\n\n".join(parts)
 
 
 def format_ukrainian_releases_reply(rows: list[dict[str, Any]], language: str) -> str:
@@ -1332,9 +1432,9 @@ def format_ukrainian_releases_reply(rows: list[dict[str, Any]], language: str) -
         rows,
         language,
         heading=(
-            "Latest Ukrainian dub releases, one newest episode per title:"
+            "Latest Ukrainian dub releases"
             if english
-            else "Останні релізи української озвучки, по одному найновішому релізу на тайтл:"
+            else "Останні релізи української озвучки"
         ),
         empty=(
             "Mikai has no recent Ukrainian dub releases right now."
@@ -1353,9 +1453,9 @@ def format_melvoice_news_block(rows: list[dict[str, Any]], language: str) -> str
         rows[:_NEWS_MELVOICE_SHOW],
         language,
         heading=(
-            "Latest Melvoice releases:"
+            "Latest Melodic Voice releases"
             if english
-            else "Останні релізи Melvoice:"
+            else "Останні релізи Melodic Voice"
         ),
     )
     return block
@@ -1376,11 +1476,10 @@ def format_airing_reply(
         )
         for show in shows:
             title = _display_title(show, language)
-            lines.append(title)
-            url = str(show.get("url") or "").strip()
-            if url.startswith("https://mikai.me/"):
-                lines.append(url)
-        lines.append("Data: mikai.me" if english else "Дані: mikai.me")
+            lines.append(_html_title(title, _mikai_url(show)))
+        if not releases:
+            credit = "Data: mikai.me" if english else "Дані: mikai.me"
+            lines.append(f"<i>{credit}</i>")
     elif not releases:
         return (
             "Mikai has no fresh airing data right now."

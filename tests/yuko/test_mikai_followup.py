@@ -114,10 +114,12 @@ async def test_latest_releases_and_link_follow_up_skip_the_reply_model(sessions)
     turns, reply, _intent, _vibe = await build_turns(sessions, anime=_TeamAnime())
     releases = await turns.handle(turn(text="Юко, останні релізи Melvoice"))
     assert "mikai_direct" in releases.steps
-    assert "Останні релізи Melvoice" in releases.messages[0].text
-    assert "серія 4" in releases.messages[0].text
-    assert "14.12.2026" in releases.messages[0].text
-    assert "https://mikai.me/anime/11-test-title" in releases.messages[0].text
+    assert "Останні релізи Melodic Voice" in releases.messages[0].text
+    assert "4 серії" in releases.messages[0].text
+    assert "14 грудня" in releases.messages[0].text
+    assert 'href="https://mikai.me/anime/11-test-title"' in releases.messages[0].text
+    assert releases.messages[0].html is True
+    assert releases.messages[0].disable_preview is True
     assert reply.calls == 0
 
     link = await turns.handle(turn(text="Юко, дай посилання", telegram_message_id=11))
@@ -201,14 +203,14 @@ async def test_anime_follow_ups_keep_mikai_releases_over_old_context(sessions) -
     assert "mikai_direct" in first.steps
     assert "Тестовий тайтл" in first.messages[0].text
     assert "https://mikai.me/anime/11-test-title" in first.messages[0].text
-    assert "Останні релізи Melvoice" in first.messages[0].text
-    assert "серія 4" in first.messages[0].text
+    assert "Останні релізи Melodic Voice" in first.messages[0].text
+    assert "4 серії" in first.messages[0].text
     assert "Вигаданий серіал" not in first.messages[0].text
     assert reply.calls == 0
 
     news = await turns.handle(turn(text="Юко, новини аніме", telegram_message_id=24))
     assert "mikai_direct" in news.steps
-    assert "Останні релізи Melvoice" in news.messages[0].text
+    assert "Останні релізи Melodic Voice" in news.messages[0].text
     assert reply.calls == 0
 
     dub = await turns.handle(turn(text="А в українській озвучці ?", telegram_message_id=22))
@@ -216,17 +218,17 @@ async def test_anime_follow_ups_keep_mikai_releases_over_old_context(sessions) -
     assert "mikai_direct" in dub.steps
     assert "української озвучки" in dub.messages[0].text
     assert "Інший тестовий тайтл" in dub.messages[0].text
-    assert "серія 2" in dub.messages[0].text
-    assert "https://mikai.me/anime/12-other-title" in dub.messages[0].text
+    assert "2 серії" in dub.messages[0].text
+    assert 'href="https://mikai.me/anime/12-other-title"' in dub.messages[0].text
     assert "Вигаданий серіал" not in dub.messages[0].text
     assert reply.calls == 0
 
     team = await turns.handle(turn(text="Melodic Voice", telegram_message_id=23))
     assert team.kind == "reply"
     assert "mikai_direct" in team.steps
-    assert "Останні релізи Melvoice" in team.messages[0].text
-    assert "серія 4" in team.messages[0].text
-    assert "https://mikai.me/anime/11-test-title" in team.messages[0].text
+    assert "Останні релізи Melodic Voice" in team.messages[0].text
+    assert "4 серії" in team.messages[0].text
+    assert 'href="https://mikai.me/anime/11-test-title"' in team.messages[0].text
     assert "Вигаданий серіал" not in team.messages[0].text
     assert reply.calls == 0
 
@@ -254,7 +256,7 @@ async def test_anime_news_still_answers_when_melvoice_lookup_fails(sessions) -> 
     assert "mikai_direct" in result.steps
     assert "Тестовий тайтл" in result.messages[0].text
     assert "https://mikai.me/anime/11-test-title" in result.messages[0].text
-    assert "Останні релізи Melvoice" not in result.messages[0].text
+    assert "Останні релізи Melodic Voice" not in result.messages[0].text
     assert reply.calls == 0
 
 
@@ -267,9 +269,10 @@ async def test_anime_news_adds_a_confident_channel_link(sessions) -> None:
     )
     result = await turns.handle(turn(text="Юко, новини аніме", telegram_message_id=42))
     text = result.messages[0].text
-    assert "Останні релізи Melvoice" in text
-    assert "Відео і Telegram: https://t.me/melvoice/4193" in text
-    assert "https://mikai.me/anime/11-test-title" in text
+    assert "Останні релізи Melodic Voice" in text
+    assert 'href="https://t.me/melvoice/4193"' in text
+    assert "Дивитися в Telegram" in text
+    assert 'href="https://mikai.me/anime/11-test-title"' in text
     assert reply.calls == 0
 
 
@@ -292,8 +295,8 @@ async def test_latin_team_name_keeps_ukrainian_when_telegram_language_is_english
     )
     assert team.kind == "reply"
     assert team.language == "uk"
-    assert "Останні релізи Melvoice" in team.messages[0].text
-    assert "Latest Melvoice releases" not in team.messages[0].text
+    assert "Останні релізи Melodic Voice" in team.messages[0].text
+    assert "Latest Melodic Voice releases" not in team.messages[0].text
     assert reply.calls == 0
 
     english = await turns.handle(
@@ -337,5 +340,5 @@ async def test_bare_team_name_follows_the_ukrainian_ask_not_a_latin_heavy_reply(
         turn(text="Melodic Voice", language_code="en", telegram_message_id=42)
     )
     assert team.language == "uk"
-    assert "Останні релізи Melvoice" in team.messages[0].text
+    assert "Останні релізи Melodic Voice" in team.messages[0].text
     assert reply.calls == 0

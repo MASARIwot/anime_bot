@@ -11,7 +11,7 @@ from yuko.domain.view import Button, CallbackOutcome, RichDocument, RichSection,
 from yuko.services.rich_docs import anime_document, plain
 from yuko.i18n import catalog
 from yuko.integrations.anime import AnimeLookup
-from yuko.integrations.mikai import format_melvoice_news_block
+from yuko.integrations.mikai import format_melvoice_news_block, release_list_lines
 from yuko.repositories.messages import MessageRepository
 from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.services.memory import callback_data
@@ -112,10 +112,44 @@ class AnimePickerService:
             )
         releases = await self._melvoice_releases()
         block = format_melvoice_news_block(releases, language)
+        release_rows = tuple(
+            (
+                item["title"],
+                item["url"],
+                item["meta"],
+                item["watch_label"],
+                item["watch_url"],
+            )
+            for item in release_list_lines(releases[:5], language)
+        )
         if not shows:
             rows = (steam_row,) if steam_row is not None else ()
-            text = strings.NEWS_EMPTY if not block else f"{strings.NEWS_EMPTY}\n\n{html.escape(block)}"
-            return Screen(text=text, rows=rows, html=True)
+            text = strings.NEWS_EMPTY if not block else f"{strings.NEWS_EMPTY}\n\n{block}"
+            return Screen(
+                text=text,
+                rows=rows,
+                html=True,
+                disable_preview=bool(block),
+                rich=(
+                    RichDocument(
+                        kind="anime",
+                        title=plain(strings.NEWS_EMPTY),
+                        sections=(
+                            RichSection(
+                                heading=(
+                                    "Latest Melodic Voice releases"
+                                    if language == "en"
+                                    else "Останні релізи Melodic Voice"
+                                ),
+                                releases=release_rows,
+                            ),
+                        ),
+                        footer="Data: mikai.me" if language == "en" else "Дані: mikai.me",
+                    )
+                    if block
+                    else None
+                ),
+            )
         rows = list(await self.buttons_for(shows, chat_id=chat_id, thread_id=thread_id, language=language))
         if steam_row is not None:
             rows.append(steam_row)
@@ -130,19 +164,30 @@ class AnimePickerService:
         )
         text = f"{strings.NEWS_TITLE}\n\n{strings.NEWS_PICK}"
         if block:
-            text = f"{text}\n\n{html.escape(block)}"
+            text = f"{text}\n\n{block}"
         sections = [RichSection(items=items)]
         if block:
-            sections.append(RichSection(items=tuple(block.splitlines())))
+            sections.append(
+                RichSection(
+                    heading=(
+                        "Latest Melodic Voice releases"
+                        if language == "en"
+                        else "Останні релізи Melodic Voice"
+                    ),
+                    releases=release_rows,
+                )
+            )
         return Screen(
             text=text,
             rows=tuple(rows),
             html=True,
+            disable_preview=bool(block),
             rich=RichDocument(
                 kind="anime",
                 title=plain(strings.NEWS_TITLE),
                 intro=strings.NEWS_PICK,
                 sections=tuple(sections),
+                footer=("Data: mikai.me" if language == "en" else "Дані: mikai.me") if block else "",
             ),
         )
 
