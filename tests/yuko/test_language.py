@@ -163,6 +163,10 @@ def test_help_says_captionless_media_uses_saved_language() -> None:
     assert "з прогресом українською" in uk.HELP_GROUP
     assert "progress in the reply language" in en.HELP_PRIVATE
     assert "progress in the reply language" in en.HELP_GROUP
+    assert "новини аніме" in uk.HELP_PRIVATE
+    assert "новини аніме" in uk.HELP_GROUP
+    assert "anime news" in en.HELP_PRIVATE
+    assert "anime news" in en.HELP_GROUP
 
 
 def test_help_says_anime_title_find_is_not_web_search() -> None:

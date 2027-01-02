@@ -201,7 +201,14 @@ async def test_anime_follow_ups_keep_mikai_releases_over_old_context(sessions) -
     assert "mikai_direct" in first.steps
     assert "Тестовий тайтл" in first.messages[0].text
     assert "https://mikai.me/anime/11-test-title" in first.messages[0].text
+    assert "Останні релізи Melvoice" in first.messages[0].text
+    assert "серія 4" in first.messages[0].text
     assert "Вигаданий серіал" not in first.messages[0].text
+    assert reply.calls == 0
+
+    news = await turns.handle(turn(text="Юко, новини аніме", telegram_message_id=24))
+    assert "mikai_direct" in news.steps
+    assert "Останні релізи Melvoice" in news.messages[0].text
     assert reply.calls == 0
 
     dub = await turns.handle(turn(text="А в українській озвучці ?", telegram_message_id=22))
@@ -221,6 +228,48 @@ async def test_anime_follow_ups_keep_mikai_releases_over_old_context(sessions) -
     assert "серія 4" in team.messages[0].text
     assert "https://mikai.me/anime/11-test-title" in team.messages[0].text
     assert "Вигаданий серіал" not in team.messages[0].text
+    assert reply.calls == 0
+
+
+class _BrokenMelvoice(_TeamAnime):
+    async def latest_team_releases(self, limit: int = 8) -> list[dict]:
+        raise RuntimeError("melvoice ranking unavailable")
+
+
+class _ChannelLinks:
+    async def attach(self, rows: list[dict]) -> list[dict]:
+        linked = []
+        for row in rows:
+            item = dict(row)
+            item["telegram_url"] = "https://t.me/melvoice/4193"
+            item["video_url"] = "https://t.me/melvoice/4193"
+            linked.append(item)
+        return linked
+
+
+@pytest.mark.asyncio
+async def test_anime_news_still_answers_when_melvoice_lookup_fails(sessions) -> None:
+    turns, reply, _intent, _vibe = await build_turns(sessions, anime=_BrokenMelvoice())
+    result = await turns.handle(turn(text="Юко що там нового в аніме", telegram_message_id=41))
+    assert "mikai_direct" in result.steps
+    assert "Тестовий тайтл" in result.messages[0].text
+    assert "https://mikai.me/anime/11-test-title" in result.messages[0].text
+    assert "Останні релізи Melvoice" not in result.messages[0].text
+    assert reply.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_anime_news_adds_a_confident_channel_link(sessions) -> None:
+    turns, reply, _intent, _vibe = await build_turns(
+        sessions,
+        anime=_TeamAnime(),
+        melvoice_channel=_ChannelLinks(),
+    )
+    result = await turns.handle(turn(text="Юко, новини аніме", telegram_message_id=42))
+    text = result.messages[0].text
+    assert "Останні релізи Melvoice" in text
+    assert "Відео і Telegram: https://t.me/melvoice/4193" in text
+    assert "https://mikai.me/anime/11-test-title" in text
     assert reply.calls == 0
 
 

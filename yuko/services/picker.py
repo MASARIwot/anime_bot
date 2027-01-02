@@ -11,6 +11,7 @@ from yuko.domain.view import Button, CallbackOutcome, RichDocument, RichSection,
 from yuko.services.rich_docs import anime_document, plain
 from yuko.i18n import catalog
 from yuko.integrations.anime import AnimeLookup
+from yuko.integrations.mikai import format_melvoice_news_block
 from yuko.repositories.messages import MessageRepository
 from yuko.repositories.pending_actions import PendingActionRepository
 from yuko.services.memory import callback_data
@@ -45,12 +46,14 @@ class AnimePickerService:
         translator: Translator,
         messages: MessageRepository | None = None,
         steam_news: SteamNewsPickerService | None = None,
+        melvoice_channel: object | None = None,
     ) -> None:
         self._pending = pending
         self._anime = anime
         self._translator = translator
         self._messages = messages
         self._steam_news = steam_news
+        self._melvoice_channel = melvoice_channel
 
     async def _nav_button(
         self,
@@ -107,9 +110,12 @@ class AnimePickerService:
                     chat_id=chat_id, thread_id=thread_id, language=language
                 ),
             )
+        releases = await self._melvoice_releases()
+        block = format_melvoice_news_block(releases, language)
         if not shows:
             rows = (steam_row,) if steam_row is not None else ()
-            return Screen(text=strings.NEWS_EMPTY, rows=rows, html=True)
+            text = strings.NEWS_EMPTY if not block else f"{strings.NEWS_EMPTY}\n\n{html.escape(block)}"
+            return Screen(text=text, rows=rows, html=True)
         rows = list(await self.buttons_for(shows, chat_id=chat_id, thread_id=thread_id, language=language))
         if steam_row is not None:
             rows.append(steam_row)
@@ -122,17 +128,41 @@ class AnimePickerService:
             )
             for show in shows
         )
+        text = f"{strings.NEWS_TITLE}\n\n{strings.NEWS_PICK}"
+        if block:
+            text = f"{text}\n\n{html.escape(block)}"
+        sections = [RichSection(items=items)]
+        if block:
+            sections.append(RichSection(items=tuple(block.splitlines())))
         return Screen(
-            text=f"{strings.NEWS_TITLE}\n\n{strings.NEWS_PICK}",
+            text=text,
             rows=tuple(rows),
             html=True,
             rich=RichDocument(
                 kind="anime",
                 title=plain(strings.NEWS_TITLE),
                 intro=strings.NEWS_PICK,
-                sections=(RichSection(items=items),),
+                sections=tuple(sections),
             ),
         )
+
+    async def _melvoice_releases(self) -> list[dict[str, Any]]:
+        fetch = getattr(self._anime, "latest_team_releases", None)
+        if not callable(fetch):
+            return []
+        try:
+            rows = await fetch(limit=5)
+        except Exception:
+            return []
+        found = list(rows or [])
+        attach = getattr(self._melvoice_channel, "attach", None)
+        if not found or not callable(attach):
+            return found
+        try:
+            linked = await attach(found)
+        except Exception:
+            return found
+        return list(linked or found)
 
     async def airing_screen(
         self,

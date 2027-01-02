@@ -25,6 +25,7 @@ from yuko.data.tarot import TarotDeck
 from yuko.agents.vibe import PydanticVibeAgent
 from yuko.integrations.anilist import AniListClient
 from yuko.integrations.anime import AnimeLookup, FallbackAnimeLookup
+from yuko.integrations.melvoice_channel import MelvoiceChannelClient
 from yuko.integrations.mikai import MikaiClient
 from yuko.integrations.franchise import CatalogRegistry
 from yuko.integrations.gallery40k import Gallery40kImageClient
@@ -266,12 +267,14 @@ async def build_runtime(
         cache=CatalogBrowseCache(),
         primarch_images=Gallery40kImageClient(session=http_session),
     )
+    melvoice_channel = MelvoiceChannelClient(session=http_session)
     picker = AnimePickerService(
         pending,
         anime,
         translator,
         messages_repo,
         steam_news=steam_news_board,
+        melvoice_channel=melvoice_channel,
     )
     menu_board = MenuService(menu, pending, config)
     ops_service = OpsService(ops, config, chats)
@@ -331,6 +334,7 @@ async def build_runtime(
         intent=PydanticIntentAgent(models),
         reply=PydanticReplyAgent(models),
         anime=anime,
+        melvoice_channel=melvoice_channel,
         catalogs=catalogs,
         steam=steam,
         web=web,

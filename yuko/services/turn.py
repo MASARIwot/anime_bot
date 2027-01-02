@@ -671,6 +671,7 @@ class TurnService:
         intent: IntentClassifier,
         reply: ReplyGenerator,
         anime: AnimeLookup | None = None,
+        melvoice_channel: object | None = None,
         catalogs: CatalogRegistry | None = None,
         steam: SteamLookup | None = None,
         web: WebSearch | None = None,
@@ -708,6 +709,7 @@ class TurnService:
         self._intent = intent
         self._reply = reply
         self._anime = anime
+        self._melvoice_channel = melvoice_channel
         self._catalogs = catalogs or CatalogRegistry()
         self._steam = steam
         self._web = web
@@ -1270,7 +1272,8 @@ class TurnService:
             fetch = getattr(self._anime, "latest_team_releases", None)
             if callable(fetch):
                 rows = await fetch(limit=8)
-                reply = format_latest_releases_reply(list(rows or []), state.language)
+                rows = await self._with_melvoice_links(list(rows or []))
+                reply = format_latest_releases_reply(rows, state.language)
                 return await self._mikai_text_reply(state, reply)
         if looks_like_ukrainian_dub_ask(text) or (
             follow_up and looks_like_ukrainian_dub_ask(topic)
@@ -1287,7 +1290,12 @@ class TurnService:
             and not team_named
         ):
             shows = await self._anime.currently_airing(limit=8)
-            reply = format_airing_reply(list(shows or []), state.language)
+            releases = await self._news_melvoice_releases()
+            reply = format_airing_reply(
+                list(shows or []),
+                state.language,
+                releases=releases,
+            )
             return await self._mikai_text_reply(state, reply)
         if (
             team_named_now
@@ -1302,6 +1310,26 @@ class TurnService:
                     reply = format_team_works_reply(snapshot, state.language)
                     return await self._mikai_text_reply(state, reply)
         return None
+
+    async def _news_melvoice_releases(self) -> list[dict]:
+        fetch = getattr(self._anime, "latest_team_releases", None)
+        if not callable(fetch):
+            return []
+        try:
+            rows = await fetch(limit=5)
+        except Exception:
+            return []
+        return await self._with_melvoice_links(list(rows or []))
+
+    async def _with_melvoice_links(self, rows: list[dict]) -> list[dict]:
+        attach = getattr(self._melvoice_channel, "attach", None)
+        if not rows or not callable(attach):
+            return rows
+        try:
+            linked = await attach(rows)
+        except Exception:
+            return rows
+        return list(linked or rows)
 
     async def _mikai_link_reply(self, state: _TurnState) -> str | None:
         previous = await self._last_assistant_text(state)

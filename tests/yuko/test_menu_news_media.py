@@ -53,12 +53,13 @@ def _menu(sessions, settings) -> MenuService:
     return MenuService(PostgresMenuRepository(sessions), PostgresPendingActionRepository(sessions), settings)
 
 
-def _picker(sessions, translator=None, anime=None) -> AnimePickerService:
+def _picker(sessions, translator=None, anime=None, melvoice_channel=None) -> AnimePickerService:
     return AnimePickerService(
         PostgresPendingActionRepository(sessions),
         anime or FakeAnime(),
         translator or FakeTranslator(),
         PostgresMessageRepository(sessions),
+        melvoice_channel=melvoice_channel,
     )
 
 
@@ -173,6 +174,7 @@ async def test_news_picker_snapshot_survives_a_new_service(sessions, settings) -
     assert screen.rows
     assert "Аніме цього сезону" in screen.text
     assert "Обери, що тебе цікавить" in screen.text
+    assert "Останні релізи Melvoice" not in screen.text
     token_data = screen.rows[0][0].callback_data
     assert token_data is not None
     stored = await PostgresPendingActionRepository(sessions).get(token_data.split(":")[1])
@@ -202,6 +204,60 @@ async def test_news_picker_snapshot_survives_a_new_service(sessions, settings) -
     assert again.post is None
     assert "переклад:" in again.edit.text
     assert translator.calls == 2
+
+
+class _NewsAnime(FakeAnime):
+    async def latest_team_releases(self, limit: int = 8) -> list[dict]:
+        return [
+            {
+                "title": "Тестовий тайтл",
+                "title_ukrainian": "Тестовий тайтл",
+                "kind": "dub",
+                "episode": 4,
+                "added_at": "2026-12-14T22:46:30Z",
+                "url": "https://mikai.me/anime/11-test-title",
+                "team": "Melvoice",
+            }
+        ]
+
+
+class _NewsChannel:
+    async def attach(self, rows: list[dict]) -> list[dict]:
+        linked = []
+        for row in rows:
+            item = dict(row)
+            item["telegram_url"] = "https://t.me/melvoice/4193"
+            item["video_url"] = "https://t.me/melvoice/4193"
+            linked.append(item)
+        return linked
+
+
+@pytest.mark.asyncio
+async def test_news_screen_appends_latest_melvoice_releases(sessions) -> None:
+    screen = await _picker(
+        sessions,
+        anime=_NewsAnime(),
+        melvoice_channel=_NewsChannel(),
+    ).news_screen("uk", -100)
+    assert "Аніме цього сезону" in screen.text
+    assert "Останні релізи Melvoice" in screen.text
+    assert "серія 4" in screen.text
+    assert "Відео і Telegram: https://t.me/melvoice/4193" in screen.text
+    assert "https://mikai.me/anime/11-test-title" in screen.text
+    assert screen.rich is not None
+    assert any("Останні релізи Melvoice" in item for section in screen.rich.sections for item in section.items)
+
+
+@pytest.mark.asyncio
+async def test_news_screen_keeps_airing_when_melvoice_lookup_fails(sessions) -> None:
+    class _Broken(_NewsAnime):
+        async def latest_team_releases(self, limit: int = 8) -> list[dict]:
+            raise RuntimeError("melvoice ranking unavailable")
+
+    screen = await _picker(sessions, anime=_Broken()).news_screen("uk", -100)
+    assert "Аніме цього сезону" in screen.text
+    assert screen.rows and screen.rows[0][0].text == "Frieren"
+    assert "Останні релізи Melvoice" not in screen.text
 
 
 @pytest.mark.asyncio
