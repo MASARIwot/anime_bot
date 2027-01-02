@@ -44,6 +44,7 @@ class _TeamAnime(FakeAnime):
                     "title_ukrainian": "Тестовий тайтл",
                     "progress": "Melvoice (dub): 4 episodes of 12",
                     "url": "https://mikai.me/anime/11-test-title",
+                    "added_at": "2026-12-14T22:46:30Z",
                 }
             ],
             "unfinished": [
@@ -52,6 +53,7 @@ class _TeamAnime(FakeAnime):
                     "title_ukrainian": "Тестовий тайтл",
                     "progress": "Melvoice (dub): 4 episodes of 12",
                     "url": "https://mikai.me/anime/11-test-title",
+                    "added_at": "2026-12-14T22:46:30Z",
                 }
             ],
             "named": None,
@@ -64,6 +66,7 @@ class _TeamAnime(FakeAnime):
                 "title_ukrainian": "Тестовий тайтл",
                 "kind": "dub",
                 "episode": 4,
+                "added_at": "2026-12-14T22:46:30Z",
                 "url": "https://mikai.me/anime/11-test-title",
                 "team": "Melvoice",
             }
@@ -113,6 +116,7 @@ async def test_latest_releases_and_link_follow_up_skip_the_reply_model(sessions)
     assert "mikai_direct" in releases.steps
     assert "Останні релізи Melvoice" in releases.messages[0].text
     assert "серія 4" in releases.messages[0].text
+    assert "14.12.2026" in releases.messages[0].text
     assert "https://mikai.me/anime/11-test-title" in releases.messages[0].text
     assert reply.calls == 0
 
@@ -131,6 +135,7 @@ async def test_team_works_reply_keeps_progress_and_links(sessions) -> None:
     assert anime.last_team_query is None
     assert "Тестовий тайтл" in text
     assert "4 episodes of 12" in text
+    assert "14.12.2026" in text
     assert "https://mikai.me/anime/11-test-title" in text
     assert reply.calls == 0
 

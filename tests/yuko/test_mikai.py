@@ -7,6 +7,7 @@ import pytest
 from yuko.integrations.anime import FallbackAnimeLookup
 from yuko.integrations.mikai import (
     MikaiClient,
+    format_added_date,
     format_anime_evidence,
     format_latest_releases_reply,
     format_team_works_reply,
@@ -87,14 +88,86 @@ _TEAM = {
 
 _TEAM_ANIME = {
     "ok": True,
+    "pages": 1,
     "result": [
         {
-            "ids": {"mikai": 11},
+            "ids": {"mikai": 21, "slug": "old-title"},
+            "titles": {"ua": "Старий тайтл", "english": "Old Title"},
+            "status": "finished",
+            "episodes": 12,
+        },
+        {
+            "ids": {"mikai": 11, "slug": "test-title"},
             "titles": {"ua": "Тестовий тайтл", "english": "Test Title"},
             "status": "ongoing",
             "episodes": 12,
-        }
+        },
     ],
+}
+
+_PLAYER_OLD = {
+    "ok": True,
+    "result": {
+        "anime": {
+            "ids": {"mikai": 21, "slug": "old-title"},
+            "titles": {"ua": "Старий тайтл", "english": "Old Title"},
+        },
+        "releases": [
+            {
+                "kind": "voice",
+                "teams": [{"id": 30, "name": "Melvoice"}],
+                "episodesCount": 12,
+                "lastEpisode": 12,
+                "updatedAt": "2026-12-31T09:55:17Z",
+                "episodes": [
+                    {
+                        "number": 1,
+                        "label": "1",
+                        "addedAt": "2025-09-01T23:59:29Z",
+                    }
+                ],
+            }
+        ],
+    },
+}
+
+_PLAYER_NEW = {
+    "ok": True,
+    "result": {
+        "anime": {
+            "ids": {"mikai": 11, "slug": "test-title"},
+            "titles": {"ua": "Тестовий тайтл", "english": "Test Title"},
+        },
+        "releases": [
+            {
+                "kind": "voice",
+                "teams": [{"id": 30, "name": "Melvoice"}],
+                "episodesCount": 4,
+                "lastEpisode": 4,
+                "updatedAt": "2026-12-14T22:46:30Z",
+                "episodes": [
+                    {
+                        "number": 4,
+                        "label": "4",
+                        "addedAt": "2026-12-14T22:46:30Z",
+                    }
+                ],
+            },
+            {
+                "kind": "sub",
+                "teams": [{"id": 30, "name": "Melvoice"}],
+                "episodesCount": 6,
+                "lastEpisode": 6,
+                "episodes": [
+                    {
+                        "number": 6,
+                        "label": "6",
+                        "addedAt": "2026-11-10T23:08:16Z",
+                    }
+                ],
+            },
+        ],
+    },
 }
 
 
@@ -150,6 +223,10 @@ class _Session:
             )
         if url.rstrip("/").endswith("/teams/30"):
             return _Response(_TEAM)
+        if "/anime/21/player" in url:
+            return _Response(_PLAYER_OLD)
+        if "/anime/11/player" in url:
+            return _Response(_PLAYER_NEW)
         if "/anime/11" in url:
             return _Response(_DETAIL)
         if "/anime?" in url or url.endswith("/anime"):
@@ -231,7 +308,8 @@ async def test_team_context_reports_release_progress() -> None:
     assert "Тестовий тайтл" in block
     assert "last episode 4" in block
     assert "https://mikai.me/anime/11-test-title" in block
-    assert "Recently updated titles:" in block
+    assert "Newest by first-added episode:" in block
+    assert "14.12.2026" in block
     assert "/teams/30/anime" not in " ".join(url for _method, url, _headers in session.calls)
 
 
@@ -240,13 +318,18 @@ async def test_latest_releases_keep_newest_melvoice_episodes_first() -> None:
     session = _Session()
     client = MikaiClient(endpoint="https://mikai.test/public/v1", session=session)  # type: ignore[arg-type]
     rows = await client.latest_team_releases(limit=8)
-    assert [row["title"] for row in rows] == ["Тестовий тайтл"]
+    assert [row["title"] for row in rows] == ["Тестовий тайтл", "Тестовий тайтл", "Старий тайтл"]
     assert rows[0]["episode"] == 4
+    assert rows[0]["added_at"] == "2026-12-14T22:46:30Z"
     assert rows[0]["url"] == "https://mikai.me/anime/11-test-title"
+    assert rows[-1]["title"] == "Старий тайтл"
     reply = format_latest_releases_reply(rows, "uk")
     assert reply.startswith("Останні релізи Melvoice")
     assert "серія 4" in reply
+    assert "14.12.2026" in reply
     assert "https://mikai.me/anime/11-test-title" in reply
+    assert reply.index("Тестовий тайтл") < reply.index("Старий тайтл")
+    assert "/updates" not in " ".join(url for _method, url, _headers in session.calls)
     assert looks_like_latest_releases_ask("Юко, останні релізи Melvoice")
     voice = await client.latest_ukrainian_releases(limit=8)
     assert [row["title"] for row in voice] == ["Тестовий тайтл", "Старіший тайтл"]
@@ -283,6 +366,7 @@ def test_team_reply_keeps_progress_and_full_links() -> None:
                     "title_ukrainian": "Тестовий тайтл",
                     "progress": "Melvoice (dub): 4 episodes, last episode 4 of 12",
                     "url": "https://mikai.me/anime/11-test-title",
+                    "added_at": "2026-12-14T22:46:30Z",
                 }
             ],
             "unfinished": [
@@ -291,6 +375,7 @@ def test_team_reply_keeps_progress_and_full_links() -> None:
                     "title_ukrainian": "Тестовий тайтл",
                     "progress": "Melvoice (dub): 4 episodes, last episode 4 of 12",
                     "url": "https://mikai.me/anime/11-test-title",
+                    "added_at": "2026-12-14T22:46:30Z",
                 }
             ],
         },
@@ -298,8 +383,79 @@ def test_team_reply_keeps_progress_and_full_links() -> None:
     )
     assert "Тестовий тайтл" in reply
     assert "4 episodes" in reply
+    assert "14.12.2026" in reply
     assert "https://mikai.me/anime/11-test-title" in reply
     assert "https://mikai." != reply[-14:]
+
+
+def test_added_date_uses_oslo_calendar_day() -> None:
+    assert format_added_date("2026-12-14T22:46:30Z", "uk") == "14.12.2026"
+    assert format_added_date("2026-12-14T22:46:30Z", "en") == "14 Dec 2026"
+    assert format_added_date("2025-09-01T23:59:29Z", "uk") == "02.09.2025"
+
+
+@pytest.mark.asyncio
+async def test_latest_releases_look_past_a_short_updated_page() -> None:
+    class _WideCatalog(_Session):
+        def get(self, url: str, **kwargs: Any) -> _Response:
+            headers = dict(kwargs.get("headers") or {})
+            self.calls.append(("GET", url, headers))
+            if "/player" in url:
+                mikai_id = url.rstrip("/").split("/")[-2]
+                added = "2026-12-14T22:46:30Z" if mikai_id == "40" else "2025-01-01T00:00:00Z"
+                title = "Новий тайтл" if mikai_id == "40" else f"Старий {mikai_id}"
+                slug = "new-title" if mikai_id == "40" else f"old-{mikai_id}"
+                return _Response(
+                    {
+                        "ok": True,
+                        "result": {
+                            "releases": [
+                                {
+                                    "kind": "voice",
+                                    "teams": [{"id": 30, "name": "Melvoice"}],
+                                    "episodesCount": 1,
+                                    "lastEpisode": 1,
+                                    "episodes": [
+                                        {"number": 1, "addedAt": added},
+                                    ],
+                                }
+                            ]
+                        },
+                    }
+                )
+            if "teams=30" in url:
+                rows = []
+                for index in range(20):
+                    mikai_id = 21 + index
+                    rows.append(
+                        {
+                            "ids": {
+                                "mikai": mikai_id,
+                                "slug": "new-title" if mikai_id == 40 else f"old-{mikai_id}",
+                            },
+                            "titles": {
+                                "ua": "Новий тайтл" if mikai_id == 40 else f"Старий {mikai_id}"
+                            },
+                            "status": "finished",
+                            "episodes": 1,
+                        }
+                    )
+                return _Response({"ok": True, "pages": 1, "result": rows})
+            return super().get(url, **kwargs)
+
+    session = _WideCatalog()
+    client = MikaiClient(endpoint="https://mikai.test/public/v1", session=session)  # type: ignore[arg-type]
+    rows = await client.latest_team_releases(limit=8)
+    assert rows[0]["title"] == "Новий тайтл"
+    assert rows[0]["url"] == "https://mikai.me/anime/40-new-title"
+    first_calls = len(session.calls)
+    again = await client.latest_team_releases(limit=8)
+    assert again[0]["title"] == "Новий тайтл"
+    assert len(session.calls) == first_calls
+    works = await client.team_works_snapshot()
+    assert works is not None
+    assert works["recent"][0]["title"] == "Новий тайтл"
+    assert works["recent"][0]["added_at"] == "2026-12-14T22:46:30Z"
 
 
 def test_title_page_url_needs_the_slug() -> None:
