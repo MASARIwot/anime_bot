@@ -16,6 +16,7 @@ from yuko.services.commands import CommandService
 from yuko.i18n import en, uk
 from yuko.services.language import (
     choose_language,
+    conversation_language,
     conversation_text,
     detect_language,
     memory_callback_language,
@@ -35,6 +36,37 @@ def test_language_follows_clear_conversation_then_preference() -> None:
     assert choose_language("ok", preferred=None, language_code=None) == "uk"
     assert choose_language("Melodic Voice", preferred=None, language_code="uk") == "uk"
     assert choose_language("Melvoice", preferred="en", language_code="uk") == "en"
+    assert choose_language("Melodic Voice", preferred=None, language_code="en") == "uk"
+    assert choose_language("Frieren", preferred=None, language_code="en") == "uk"
+    assert (
+        choose_language("Юко, що озвучив Melodic Voice", preferred=None, language_code="en")
+        == "uk"
+    )
+    assert choose_language("Latest Melvoice releases", preferred=None, language_code="uk") == "en"
+    assert (
+        choose_language(
+            "Melodic Voice",
+            preferred=None,
+            language_code="en",
+            conversation="uk",
+        )
+        == "uk"
+    )
+    assert (
+        choose_language(
+            "Melodic Voice",
+            preferred=None,
+            language_code="uk",
+            conversation="en",
+        )
+        == "en"
+    )
+    assert conversation_language(["Melodic Voice", "Юко, останні релізи Melvoice"]) == "uk"
+    assert conversation_language(["What's new in anime?"]) == "en"
+    assert choose_language("Yuko, what do you see in this picture?", preferred="uk") == "en"
+    assert choose_language("Good morning", preferred="uk", language_code="en") == "en"
+    assert choose_language("My Hero Academia", preferred=None, language_code="en") == "uk"
+    assert choose_language("Is the Order a Rabbit", preferred=None, language_code="en") == "uk"
 
 
 def test_slash_commands_use_preferred_not_latin_detect() -> None:
@@ -117,6 +149,12 @@ def test_help_says_settings_buttons_keep_the_screen_language() -> None:
 def test_help_says_captionless_media_uses_saved_language() -> None:
     assert "без підпису" in uk.HELP_PRIVATE
     assert "no caption" in en.HELP_PRIVATE
+    assert "латинська назва команди чи тайтлу" in uk.HELP_PRIVATE
+    assert "Latin team or title name" in en.HELP_PRIVATE
+    assert "по одному найновішому за першим додаванням релізу на тайтл" in uk.HELP_PRIVATE
+    assert "по одному найновішому за першим додаванням релізу на тайтл" in uk.HELP_GROUP
+    assert "one newest first-added episode per title" in en.HELP_PRIVATE
+    assert "one newest first-added episode per title" in en.HELP_GROUP
 
 
 def test_help_says_anime_title_find_is_not_web_search() -> None:

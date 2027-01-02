@@ -593,22 +593,24 @@ class MikaiClient:
         }
 
     async def latest_team_releases(self, limit: int = 8) -> list[dict[str, Any]]:
-        """Newest Melvoice episodes by the date each was first added."""
+        """Newest Melvoice title by the date its newest episode was first added."""
         now = datetime.now()
         if (
             self._team_releases is not None
             and self._team_releases_at is not None
             and now - self._team_releases_at < timedelta(seconds=_CACHE_TTL_SECONDS)
         ):
-            return self._team_releases[:limit]
+            return _newest_release_per_title(self._team_releases)[:limit]
         episodes, complete = await self._team_episodes_by_added()
         if episodes and complete:
             self._team_releases = episodes
             self._team_releases_at = now
-            return episodes[:limit]
+            return _newest_release_per_title(episodes)[:limit]
         if episodes:
-            return episodes[:limit]
-        return self._team_releases[:limit] if self._team_releases else []
+            return _newest_release_per_title(episodes)[:limit]
+        if self._team_releases:
+            return _newest_release_per_title(self._team_releases)[:limit]
+        return []
 
     async def latest_ukrainian_releases(self, limit: int = 8) -> list[dict[str, Any]]:
         """Newest Ukrainian dub episodes from ``/updates``, newest first."""
@@ -1013,6 +1015,19 @@ def _episode_added_key(item: dict[str, Any]) -> tuple[str, int]:
     except (TypeError, ValueError):
         number = 0
     return str(item.get("added_at") or ""), number
+
+
+def _newest_release_per_title(episodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep each title's newest first-added episode, in the existing addedAt order."""
+    grouped: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in episodes:
+        key = str(row.get("url") or row.get("title") or "").strip()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        grouped.append(row)
+    return grouped
 
 
 def _display_title(item: dict[str, Any], language: str) -> str:

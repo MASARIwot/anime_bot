@@ -318,7 +318,7 @@ async def test_latest_releases_keep_newest_melvoice_episodes_first() -> None:
     session = _Session()
     client = MikaiClient(endpoint="https://mikai.test/public/v1", session=session)  # type: ignore[arg-type]
     rows = await client.latest_team_releases(limit=8)
-    assert [row["title"] for row in rows] == ["Тестовий тайтл", "Тестовий тайтл", "Старий тайтл"]
+    assert [row["title"] for row in rows] == ["Тестовий тайтл", "Старий тайтл"]
     assert rows[0]["episode"] == 4
     assert rows[0]["added_at"] == "2026-12-14T22:46:30Z"
     assert rows[0]["url"] == "https://mikai.me/anime/11-test-title"
@@ -329,7 +329,111 @@ async def test_latest_releases_keep_newest_melvoice_episodes_first() -> None:
     assert "14.12.2026" in reply
     assert "https://mikai.me/anime/11-test-title" in reply
     assert reply.index("Тестовий тайтл") < reply.index("Старий тайтл")
+    assert reply.count("Тестовий тайтл") == 1
     assert "/updates" not in " ".join(url for _method, url, _headers in session.calls)
+
+
+@pytest.mark.asyncio
+async def test_latest_releases_keep_one_newest_episode_per_title() -> None:
+    class _ManyEpisodes(_Session):
+        def get(self, url: str, **kwargs: Any) -> _Response:
+            headers = dict(kwargs.get("headers") or {})
+            self.calls.append(("GET", url, headers))
+            if "/anime/11/player" in url:
+                return _Response(
+                    {
+                        "ok": True,
+                        "result": {
+                            "releases": [
+                                {
+                                    "kind": "voice",
+                                    "teams": [{"id": 30, "name": "Melvoice"}],
+                                    "episodesCount": 8,
+                                    "lastEpisode": 8,
+                                    "episodes": [
+                                        {
+                                            "number": number,
+                                            "addedAt": f"2026-12-{10 + number:02d}T12:00:00Z",
+                                        }
+                                        for number in range(2, 10)
+                                    ],
+                                }
+                            ]
+                        },
+                    }
+                )
+            if "/anime/12/player" in url:
+                return _Response(
+                    {
+                        "ok": True,
+                        "result": {
+                            "releases": [
+                                {
+                                    "kind": "voice",
+                                    "teams": [{"id": 30, "name": "Melvoice"}],
+                                    "episodesCount": 1,
+                                    "lastEpisode": 1,
+                                    "episodes": [
+                                        {"number": 1, "addedAt": "2026-12-13T12:00:00Z"}
+                                    ],
+                                }
+                            ]
+                        },
+                    }
+                )
+            if "/anime/13/player" in url:
+                return _Response(
+                    {
+                        "ok": True,
+                        "result": {
+                            "releases": [
+                                {
+                                    "kind": "sub",
+                                    "teams": [{"id": 30, "name": "Melvoice"}],
+                                    "episodesCount": 3,
+                                    "lastEpisode": 3,
+                                    "episodes": [
+                                        {"number": 3, "addedAt": "2026-12-11T12:00:00Z"}
+                                    ],
+                                }
+                            ]
+                        },
+                    }
+                )
+            if "teams=30" in url:
+                return _Response(
+                    {
+                        "ok": True,
+                        "pages": 1,
+                        "result": [
+                            {
+                                "ids": {"mikai": 11, "slug": "test-title"},
+                                "titles": {"ua": "Тестовий тайтл"},
+                            },
+                            {
+                                "ids": {"mikai": 12, "slug": "other-title"},
+                                "titles": {"ua": "Інший тайтл"},
+                            },
+                            {
+                                "ids": {"mikai": 13, "slug": "third-title"},
+                                "titles": {"ua": "Третій тайтл"},
+                            },
+                        ],
+                    }
+                )
+            return super().get(url, **kwargs)
+
+    session = _ManyEpisodes()
+    client = MikaiClient(endpoint="https://mikai.test/public/v1", session=session)  # type: ignore[arg-type]
+    rows = await client.latest_team_releases(limit=8)
+    assert [row["title"] for row in rows] == ["Тестовий тайтл", "Інший тайтл", "Третій тайтл"]
+    assert rows[0]["episode"] == 9
+    assert rows[0]["added_at"] == "2026-12-19T12:00:00Z"
+    assert rows[1]["episode"] == 1
+    first_calls = len(session.calls)
+    again = await client.latest_team_releases(limit=2)
+    assert [row["title"] for row in again] == ["Тестовий тайтл", "Інший тайтл"]
+    assert len(session.calls) == first_calls
     assert looks_like_latest_releases_ask("Юко, останні релізи Melvoice")
     voice = await client.latest_ukrainian_releases(limit=8)
     assert [row["title"] for row in voice] == ["Тестовий тайтл", "Старіший тайтл"]
@@ -475,7 +579,7 @@ async def test_partial_player_failure_is_not_cached() -> None:
     session = _FlakyPlayer()
     client = MikaiClient(endpoint="https://mikai.test/public/v1", session=session)  # type: ignore[arg-type]
     first = await client.latest_team_releases(limit=8)
-    assert [row["title"] for row in first] == ["Тестовий тайтл", "Тестовий тайтл"]
+    assert [row["title"] for row in first] == ["Тестовий тайтл"]
     session.fail_old = False
     failed_calls = len([url for _method, url, _headers in session.calls if "/anime/21/player" in url])
     second = await client.latest_team_releases(limit=8)

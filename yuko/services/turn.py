@@ -88,7 +88,11 @@ from yuko.services.entity_lookup import (
 from yuko.services.gap_notes import GapNoteService
 from yuko.services.gate import ReplyClock, decide
 from yuko.services.presence import ConversationPresence
-from yuko.services.language import choose_language
+from yuko.services.language import (
+    choose_language,
+    conversation_language,
+    is_language_neutral_name,
+)
 from yuko.services.memory import MemoryService, callback_data
 from yuko.services.moderation import (
     NUDGE_STICKER_MOOD,
@@ -872,6 +876,9 @@ class TurnService:
         user = await self._users.get(state.request.user_id)
         state.preferred_language = user.preferred_language if user else None
         caption = (state.request.text or "").strip()
+        conversation = None
+        if is_language_neutral_name(caption):
+            conversation = await self._recent_conversation_language(state)
         state.language = choose_language(
             caption,
             preferred=state.preferred_language,
@@ -879,6 +886,7 @@ class TurnService:
             chat_type=state.request.chat_type,
             unclear=not caption
             and bool(state.request.media_marker or state.request.forward_label),
+            conversation=conversation,
         )
         if not state.text:
             return self._result(state, "silence")
@@ -1353,6 +1361,21 @@ class TurnService:
             or "anime" in blob.casefold()
             or (callable(mentions) and mentions(blob))
         )
+
+    async def _recent_conversation_language(self, state: _TurnState) -> str | None:
+        recent = await self._messages.recent_in_thread(
+            state.request.chat_id, state.request.thread_id, limit=12
+        )
+        own = [
+            row.content or ""
+            for row in recent
+            if row.role == "user" and row.user_id == state.request.user_id
+        ]
+        found = conversation_language(own)
+        if found:
+            return found
+        chat = [row.content or "" for row in recent if row.role == "user"]
+        return conversation_language(chat)
 
     async def _previous_user_text(self, state: _TurnState) -> str:
         recent = await self._messages.recent_in_thread(
