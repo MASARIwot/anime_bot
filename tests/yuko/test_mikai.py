@@ -458,6 +458,32 @@ async def test_latest_releases_look_past_a_short_updated_page() -> None:
     assert works["recent"][0]["added_at"] == "2026-12-14T22:46:30Z"
 
 
+@pytest.mark.asyncio
+async def test_partial_player_failure_is_not_cached() -> None:
+    class _FlakyPlayer(_Session):
+        def __init__(self) -> None:
+            super().__init__()
+            self.fail_old = True
+
+        def get(self, url: str, **kwargs: Any) -> _Response:
+            if self.fail_old and "/anime/21/player" in url:
+                headers = dict(kwargs.get("headers") or {})
+                self.calls.append(("GET", url, headers))
+                return _Response({"ok": False}, status=503)
+            return super().get(url, **kwargs)
+
+    session = _FlakyPlayer()
+    client = MikaiClient(endpoint="https://mikai.test/public/v1", session=session)  # type: ignore[arg-type]
+    first = await client.latest_team_releases(limit=8)
+    assert [row["title"] for row in first] == ["Тестовий тайтл", "Тестовий тайтл"]
+    session.fail_old = False
+    failed_calls = len([url for _method, url, _headers in session.calls if "/anime/21/player" in url])
+    second = await client.latest_team_releases(limit=8)
+    assert second[-1]["title"] == "Старий тайтл"
+    player_calls = [url for _method, url, _headers in session.calls if "/anime/21/player" in url]
+    assert len(player_calls) > failed_calls
+
+
 def test_title_page_url_needs_the_slug() -> None:
     assert title_page_url({"mikai": 11, "slug": "test-title"}) == "https://mikai.me/anime/11-test-title"
     assert title_page_url({"mikai": 11}) == ""

@@ -601,10 +601,12 @@ class MikaiClient:
             and now - self._team_releases_at < timedelta(seconds=_CACHE_TTL_SECONDS)
         ):
             return self._team_releases[:limit]
-        episodes = await self._team_episodes_by_added()
-        if episodes:
+        episodes, complete = await self._team_episodes_by_added()
+        if episodes and complete:
             self._team_releases = episodes
             self._team_releases_at = now
+            return episodes[:limit]
+        if episodes:
             return episodes[:limit]
         return self._team_releases[:limit] if self._team_releases else []
 
@@ -687,21 +689,25 @@ class MikaiClient:
         catalog = await self._all_team_catalog()
         players = await self._players_for(catalog)
         works: list[dict[str, Any]] = []
+        complete = bool(catalog) and all(player is not None for _row, player in players)
         for row, player in players:
             item = self._team_work_from_player(row, player)
             if item is None:
                 continue
             works.append(item)
         works.sort(key=lambda item: str(item.get("added_at") or ""), reverse=True)
-        if works:
+        if works and complete:
             self._team_works = works
             self._team_works_at = now
             return works
+        if works:
+            return works
         return self._team_works or []
 
-    async def _team_episodes_by_added(self) -> list[dict[str, Any]]:
+    async def _team_episodes_by_added(self) -> tuple[list[dict[str, Any]], bool]:
         catalog = await self._all_team_catalog()
         players = await self._players_for(catalog)
+        complete = bool(catalog) and all(player is not None for _row, player in players)
         found: list[dict[str, Any]] = []
         seen: set[tuple[Any, Any, Any]] = set()
         for row, player in players:
@@ -744,7 +750,7 @@ class MikaiClient:
                         }
                     )
         found.sort(key=_episode_added_key, reverse=True)
-        return found
+        return found, complete
 
     async def _all_team_catalog(self) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
