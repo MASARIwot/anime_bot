@@ -38,6 +38,24 @@ def test_parse_release_post_reads_title_episode_and_public_links() -> None:
     assert parsed["dub_url"] == "https://t.me/melvoice/4193"
     assert parsed["sub_url"] == "https://t.me/melvoice/4194"
     assert parse_release_post("Каталог оновлено https://t.me/melvoice/4191") is None
+    mastodon = (
+        "<p>🪖 Військова історія маленької дівчинки сезон 2 / Youjo Senki II (2026)<br>🎙</p>"
+        "<p>◀️  Серія 09 - Екскурсія</p>"
+        '<p>Озвучення - <a href="https://t.me/melvoice/4193">'
+        '<span class="invisible">https://</span><span class="">t.me/melvoice/4193</span></a><br>'
+        'Cубтитри - <a href="https://t.me/melvoice/4194">'
+        '<span class="invisible">https://</span><span class="">t.me/melvoice/4194</span></a></p>'
+    )
+    parsed_html = parse_release_post(mastodon)
+    assert parsed_html is not None
+    assert parsed_html["dub_url"] == "https://t.me/melvoice/4193"
+    assert parsed_html["sub_url"] == "https://t.me/melvoice/4194"
+    pipe = parse_release_post(
+        "Перекур за супермаркетом з тобою | Super no Ura de Yani Suu Futari (2026) "
+        "Серія 09 Озвучення - https://t.me/melvoice/4165"
+    )
+    assert pipe is not None
+    assert pipe["title_english"] == "Super no Ura de Yani Suu Futari"
 
 
 def test_confident_match_requires_one_title_and_episode() -> None:
@@ -59,6 +77,14 @@ def test_confident_match_requires_one_title_and_episode() -> None:
     row["title_ukrainian"] = "Інший тайтл"
     row["title_english"] = "Other Title"
     assert confident_post_url(row, posts) == ""
+    season_one = {
+        "title": "Військова історія маленької дівчинки",
+        "title_ukrainian": "Військова історія маленької дівчинки",
+        "title_english": "Youjo Senki",
+        "episode": 9,
+        "kind": "dub",
+    }
+    assert confident_post_url(season_one, posts) == ""
     assert post_confirms_release(
         "Серія 09\nВійськова історія маленької дівчинки сезон 2 / Youjo Senki II (2026)",
         {
@@ -66,6 +92,10 @@ def test_confident_match_requires_one_title_and_episode() -> None:
             "title_ukrainian": "Військова історія маленької дівчинки сезон 2",
             "episode": 9,
         },
+    )
+    assert not post_confirms_release(
+        "Серія 09\nВійськова історія маленької дівчинки сезон 2 / Youjo Senki II (2026)",
+        season_one,
     )
 
 
@@ -138,10 +168,11 @@ class _Session:
                         {
                             "content": (
                                 "<p>🪖 Військова історія маленької дівчинки сезон 2 / "
-                                "Youjo Senki II (2026)</p>"
-                                "<p>Серія 09</p>"
+                                "Youjo Senki II (2026)<br>🎙</p>"
+                                "<p>◀️  Серія 09 - Екскурсія</p>"
                                 '<p>Озвучення - <a href="https://t.me/melvoice/4193">'
-                                "https://t.me/melvoice/4193</a></p>"
+                                '<span class="invisible">https://</span>'
+                                '<span class="">t.me/melvoice/4193</span></a></p>'
                             )
                         }
                     ]

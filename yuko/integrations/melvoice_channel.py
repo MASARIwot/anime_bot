@@ -34,12 +34,13 @@ _DUB_LINK = re.compile(
     re.IGNORECASE,
 )
 _SUB_LINK = re.compile(
-    r"субтитри\s*[-–—:]\s*(https://t\.me/melvoice/\d+)",
+    r"[сc]убтитри\s*[-–—:]\s*(https://t\.me/melvoice/\d+)",
     re.IGNORECASE,
 )
 _TITLE_LINE = re.compile(
-    r"(?P<title>[^\n]{4,120}?)\s*/\s*(?P<english>[^\n/(]{2,80})\s*\((?:19|20)\d{2}\)"
+    r"(?P<title>[^\n]{4,120}?)\s*[/|]\s*(?P<english>[^\n/(]{2,80})\s*\((?:19|20)\d{2}\)"
 )
+_BROKEN_POST_URL = re.compile(r"https://\s*t\.me/melvoice/(\d+)", re.IGNORECASE)
 
 
 def normalize_title(value: str) -> str:
@@ -52,18 +53,19 @@ def normalize_title(value: str) -> str:
 def titles_match(left: str, right: str) -> bool:
     first = normalize_title(left)
     second = normalize_title(right)
-    if not first or not second:
-        return False
-    if first == second:
-        return True
-    shorter, longer = (first, second) if len(first) <= len(second) else (second, first)
-    return len(shorter) >= 8 and shorter in longer
+    return bool(first) and first == second
+
+
+def _plain_post_text(text: str) -> str:
+    """Flatten a public announcement, including Mastodon split link spans."""
+    plain = html.unescape(re.sub(r"<[^>]+>", "", text or ""))
+    plain = _BROKEN_POST_URL.sub(r"https://t.me/melvoice/\1", plain)
+    return re.sub(r"[ \t]+", " ", plain)
 
 
 def parse_release_post(text: str) -> dict[str, Any] | None:
     """Return title, episode, and public post links from one announcement."""
-    plain = html.unescape(re.sub(r"<[^>]+>", " ", text or ""))
-    plain = re.sub(r"[ \t]+", " ", plain)
+    plain = _plain_post_text(text)
     episode_match = _EPISODE.search(plain)
     title_match = _TITLE_LINE.search(plain)
     if episode_match is None or title_match is None:
@@ -123,7 +125,19 @@ def post_confirms_release(description: str, row: dict[str, Any]) -> bool:
         str(row.get("title") or "").strip(),
         str(row.get("title_english") or "").strip(),
     ]
-    return any(titles_match(title, plain) or normalize_title(title) in normalize_title(plain) for title in titles if title)
+    parsed = parse_release_post(plain)
+    page_titles = []
+    if parsed is not None:
+        page_titles.extend([str(parsed.get("title") or ""), str(parsed.get("title_english") or "")])
+    title_match = _TITLE_LINE.search(plain)
+    if title_match is not None:
+        page_titles.extend([title_match.group("title"), title_match.group("english")])
+    return any(
+        titles_match(title, candidate)
+        for title in titles
+        for candidate in page_titles
+        if title and candidate
+    )
 
 
 class MelvoiceChannelClient:
