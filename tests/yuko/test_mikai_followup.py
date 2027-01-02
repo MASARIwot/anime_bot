@@ -257,3 +257,34 @@ async def test_latin_team_name_keeps_ukrainian_when_telegram_language_is_english
     assert english.language == "en"
     assert "Data: mikai.me" in english.messages[0].text
     assert "Дані: mikai.me" not in english.messages[0].text
+
+
+class _LatinTitleAnime(_TeamAnime):
+    async def team_works_snapshot(self, title_query: str | None = None) -> dict:
+        snapshot = await super().team_works_snapshot(title_query)
+        for section in ("recent", "unfinished"):
+            for item in snapshot[section]:
+                item["title"] = "Violet Evergarden"
+                item["title_ukrainian"] = ""
+                item["title_english"] = "Violet Evergarden"
+                item["progress"] = "Melvoice (dub): 4 episodes, last episode 4 of 12"
+        return snapshot
+
+
+@pytest.mark.asyncio
+async def test_bare_team_name_follows_the_ukrainian_ask_not_a_latin_heavy_reply(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="en")
+    turns, reply, _intent, _vibe = await build_turns(sessions, anime=_LatinTitleAnime())
+    asked = await turns.handle(
+        turn(text="Юко, що озвучив Melodic Voice", language_code="en", telegram_message_id=41)
+    )
+    assert asked.language == "uk"
+    assert "Violet Evergarden" in asked.messages[0].text
+
+    team = await turns.handle(
+        turn(text="Melodic Voice", language_code="en", telegram_message_id=42)
+    )
+    assert team.language == "uk"
+    assert "Останні релізи Melvoice" in team.messages[0].text
+    assert reply.calls == 0

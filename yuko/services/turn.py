@@ -1366,7 +1366,16 @@ class TurnService:
         recent = await self._messages.recent_in_thread(
             state.request.chat_id, state.request.thread_id, limit=12
         )
-        return conversation_language(row.content or "" for row in recent)
+        own = [
+            row.content or ""
+            for row in recent
+            if row.role == "user" and row.user_id == state.request.user_id
+        ]
+        found = conversation_language(own)
+        if found:
+            return found
+        chat = [row.content or "" for row in recent if row.role == "user"]
+        return conversation_language(chat)
 
     async def _previous_user_text(self, state: _TurnState) -> str:
         recent = await self._messages.recent_in_thread(

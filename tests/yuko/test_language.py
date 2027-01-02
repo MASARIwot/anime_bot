@@ -64,6 +64,9 @@ def test_language_follows_clear_conversation_then_preference() -> None:
     assert conversation_language(["Melodic Voice", "Юко, останні релізи Melvoice"]) == "uk"
     assert conversation_language(["What's new in anime?"]) == "en"
     assert choose_language("Yuko, what do you see in this picture?", preferred="uk") == "en"
+    assert choose_language("Good morning", preferred="uk", language_code="en") == "en"
+    assert choose_language("My Hero Academia", preferred=None, language_code="en") == "uk"
+    assert choose_language("Is the Order a Rabbit", preferred=None, language_code="en") == "uk"
 
 
 def test_slash_commands_use_preferred_not_latin_detect() -> None:

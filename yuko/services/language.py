@@ -28,10 +28,11 @@ _ENGLISH_CUE = re.compile(
     r"\b(?:what|who|whom|whose|how|why|where|when|which|"
     r"latest|newest|recent|releases?|dub|dubbed|subs?|subtitles?|"
     r"link|please|show|give|tell|find|search|hello|hi|hey|"
-    r"thanks|thank|see|look|photo|picture|anime|"
-    r"is|are|was|were|do|does|did|can|could|would|should|will|"
-    r"i|you|we|they|me|my|your|this|that|these|those)\b",
+    r"thanks|thank|see|look|photo|picture)\b",
     re.IGNORECASE,
+)
+_TITLE_PARTICLE = frozenset(
+    {"a", "an", "the", "of", "and", "or", "to", "in", "on", "for", "with", "no"}
 )
 
 
@@ -100,6 +101,25 @@ def _without_names(text: str) -> str:
     return " ".join(sample.split()).strip(" .!?")
 
 
+def _looks_like_latin_title(remaining: str) -> bool:
+    """True for a bare Latin title, not a sentence-case English phrase."""
+    words = remaining.split()
+    latin = len(_LATIN.findall(remaining))
+    if latin < 4 or not (1 <= len(words) <= 8):
+        return False
+    if len(words) == 1:
+        return True
+    for word in words:
+        letters = "".join(ch for ch in word if ch.isalpha())
+        if not letters:
+            continue
+        if letters.casefold() in _TITLE_PARTICLE:
+            continue
+        if not (letters[:1].isupper() or letters.isupper()):
+            return False
+    return True
+
+
 def is_language_neutral_name(text: str) -> bool:
     """True when the message is only a Latin team or title name."""
     spoken = conversation_text(text)
@@ -112,10 +132,8 @@ def is_language_neutral_name(text: str) -> bool:
         return bool(_PRIMARY_TEAM_ALIAS.search(spoken))
     if _CYRILLIC.search(remaining) or "?" in remaining or _ENGLISH_CUE.search(remaining):
         return False
-    words = remaining.split()
-    latin = len(_LATIN.findall(remaining))
     # Short tokens such as "ok" still follow the usual unclear-message rule.
-    return latin >= 4 and 1 <= len(words) <= 8
+    return _looks_like_latin_title(remaining)
 
 
 def conversation_language(texts: Iterable[str]) -> str | None:
