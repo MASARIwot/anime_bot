@@ -4,6 +4,7 @@ from yuko.integrations.mikai import (
     format_latest_releases_reply,
     format_ukrainian_releases_reply,
     looks_like_release_list_html,
+    mikai_urls_in,
 )
 from yuko.telegram.presenters.escaping import prepared_text
 from yuko.telegram.presenters.send import reply_parts
@@ -52,6 +53,10 @@ def test_ukrainian_release_list_uses_linked_titles_and_no_raw_urls() -> None:
     assert reply.endswith("<i>Дані: mikai.me</i>")
     assert "\nhttps://" not in reply
     assert looks_like_release_list_html(reply)
+    assert mikai_urls_in(reply) == [
+        "https://mikai.me/anime/7456-viiskova-istoriia-malenkoi-divchynky-s-2",
+        "https://mikai.me/anime/12-other-title",
+    ]
 
 
 def test_english_release_list_and_ukrainian_dub_team() -> None:

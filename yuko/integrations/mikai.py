@@ -95,7 +95,7 @@ _BOT_NAME = re.compile(
     r"@?\b(?:yuko|юко|yoko|youko|юка|йоко)(?:_bot)?\b",
     re.IGNORECASE,
 )
-_MIKAI_URL = re.compile(r"https://mikai\.me/[^\s)>\]]+")
+_MIKAI_URL = re.compile(r"https://mikai\.me/[^\s)>\]\"']+")
 _UPDATE_PAGE_LIMIT = 100
 _UPDATE_PAGE_CAP = 10
 _TEAM_CATALOG_LIMIT = 100
@@ -278,7 +278,7 @@ def primary_team_only(text: str, aliases: tuple[str, ...] = DEFAULT_PRIMARY_TEAM
 def mikai_urls_in(text: str) -> list[str]:
     found: list[str] = []
     for raw in _MIKAI_URL.findall(text or ""):
-        url = raw.rstrip(".,;:!?")
+        url = raw.rstrip(".,;:!?\"'")
         if url not in found:
             found.append(url)
     return found

@@ -125,6 +125,7 @@ async def test_latest_releases_and_link_follow_up_skip_the_reply_model(sessions)
     link = await turns.handle(turn(text="Юко, дай посилання", telegram_message_id=11))
     assert "mikai_direct" in link.steps
     assert "https://mikai.me/anime/11-test-title" in link.messages[0].text
+    assert '11-test-title"' not in link.messages[0].text
     assert reply.calls == 0
 
 
