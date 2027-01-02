@@ -134,7 +134,9 @@ async def test_team_works_reply_keeps_progress_and_links(sessions) -> None:
     text = result.messages[0].text
     assert anime.last_team_query is None
     assert "Тестовий тайтл" in text
-    assert "4 episodes of 12" in text
+    assert "4 серії з 12" in text
+    assert "4 episodes" not in text
+    assert "2 тайтли" in text
     assert "14.12.2026" in text
     assert "https://mikai.me/anime/11-test-title" in text
     assert reply.calls == 0
@@ -152,7 +154,7 @@ async def test_ukrainian_poster_caption_keeps_credit(sessions) -> None:
     )
     result = await turns.handle(turn(text="Юко, постер Test Title"))
     assert result.poster_caption == "Тестовий тайтл"
-    assert result.poster_credit == "Poster: Poster Author, Melvoice"
+    assert result.poster_credit == "Постер: Poster Author, Melvoice"
     assert result.messages[0].text.startswith("Тестовий тайтл")
     assert "https://mikai.me/anime/11-test-title" in result.messages[0].text
 

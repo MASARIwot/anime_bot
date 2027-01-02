@@ -272,4 +272,4 @@ async def test_send_turn_result_puts_poster_credit_in_the_caption() -> None:
         turns=_Turns(),  # type: ignore[arg-type]
         poster_lookup=None,
     )
-    assert sink.captions == ["Тестовий тайтл\nPoster: uaposters, uaposters"]
+    assert sink.captions == ["Тестовий тайтл\nПостер: uaposters, uaposters"]

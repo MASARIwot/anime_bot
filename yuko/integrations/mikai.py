@@ -95,7 +95,7 @@ _BOT_NAME = re.compile(
 )
 _MIKAI_URL = re.compile(r"https://mikai\.me/[^\s)>\]]+")
 _UPDATE_PAGE_LIMIT = 100
-_UPDATE_PAGE_CAP = 2
+_UPDATE_PAGE_CAP = 10
 _TEAM_CATALOG_LIMIT = 100
 _TEAM_CATALOG_PAGE_CAP = 10
 _TEAM_WORK_SHOW = 5
@@ -255,27 +255,135 @@ def _team_ids(release: dict[str, Any]) -> set[int]:
     return ids
 
 
-def _team_names(release: dict[str, Any]) -> str:
+def _english(language: str) -> bool:
+    return (language or "uk").strip().lower() == "en"
+
+
+def uk_plural(count: Any, one: str, few: str, many: str) -> str:
+    try:
+        number = abs(int(count))
+    except (TypeError, ValueError):
+        return many
+    if number % 10 == 1 and number % 100 != 11:
+        return one
+    if 2 <= number % 10 <= 4 and not (12 <= number % 100 <= 14):
+        return few
+    return many
+
+
+def _episode_noun(count: Any, language: str) -> str:
+    if _english(language):
+        try:
+            return "episode" if abs(int(count)) == 1 else "episodes"
+        except (TypeError, ValueError):
+            return "episodes"
+    return uk_plural(count, "серія", "серії", "серій")
+
+
+def _title_noun(count: Any, language: str) -> str:
+    if _english(language):
+        try:
+            return "title" if abs(int(count)) == 1 else "titles"
+        except (TypeError, ValueError):
+            return "titles"
+    return uk_plural(count, "тайтл", "тайтли", "тайтлів")
+
+
+def _team_names(release: dict[str, Any], language: str = "en") -> str:
     names = [
         str(team.get("name") or "").strip()
         for team in release.get("teams") or []
         if isinstance(team, dict) and str(team.get("name") or "").strip()
     ]
-    return ", ".join(names) or "unknown team"
+    if names:
+        return ", ".join(names)
+    return "unknown team" if _english(language) else "невідома команда"
 
 
-def release_line(release: dict[str, Any], *, total: Any = None) -> str:
+def _release_kind(release: dict[str, Any], language: str) -> str:
     kind = "dub" if release.get("kind") == "voice" else "subtitles"
     if release.get("kind") not in {"voice", "sub"}:
         kind = str(release.get("kind") or "release")
+    if _english(language):
+        return kind
+    if kind == "dub":
+        return "озвучення"
+    if kind == "subtitles":
+        return "субтитри"
+    return kind
+
+
+def release_line(release: dict[str, Any], *, total: Any = None, language: str = "en") -> str:
+    kind = _release_kind(release, language)
     count = release.get("episodesCount")
     last = release.get("lastEpisode")
-    progress = f"{count} episodes" if count is not None else "episode count unknown"
+    english = _english(language)
+    if count is not None:
+        progress = f"{count} {_episode_noun(count, language)}"
+    else:
+        progress = "episode count unknown" if english else "кількість серій невідома"
     if last is not None:
-        progress += f", last episode {last}"
+        progress += f", last episode {last}" if english else f", остання серія {last}"
     if total not in (None, "", 0, "0"):
-        progress += f" of {total}"
-    return f"{_team_names(release)} ({kind}): {progress}"
+        progress += f" of {total}" if english else f" з {total}"
+    return f"{_team_names(release, language)} ({kind}): {progress}"
+
+
+def localize_release_progress(progress: str, language: str) -> str:
+    """Rewrite a stored English progress line for the reply language."""
+    text = str(progress or "").strip()
+    if not text or _english(language):
+        return text
+    text = text.replace("unknown team", "невідома команда")
+    text = text.replace("(dub)", "(озвучення)")
+    text = text.replace("(subtitles)", "(субтитри)")
+    text = text.replace("episode count unknown", "кількість серій невідома")
+    text = re.sub(
+        r"(\d+) episodes?",
+        lambda match: f"{match.group(1)} {_episode_noun(match.group(1), language)}",
+        text,
+    )
+    text = re.sub(r"last episode (\d+)", r"остання серія \1", text)
+    text = re.sub(r" of (\d+)", r" з \1", text)
+    missing = re.fullmatch(r"(.+) has no release listed for this title\.", text)
+    if missing:
+        return f"{missing.group(1)} не має релізу для цього тайтлу."
+    return text
+
+
+def localize_poster_credit(credit: str, language: str) -> str:
+    text = str(credit or "").strip()
+    if text.startswith("Poster: ") and not _english(language):
+        return "Постер: " + text[len("Poster: ") :]
+    return text
+
+
+def localize_license_note(note: str, language: str) -> str:
+    text = str(note or "").strip()
+    if not text or _english(language):
+        return text
+    held = re.fullmatch(r"Licensed in Ukraine by (.+)\.", text)
+    if held:
+        return f"Ліцензовано в Україні: {held.group(1)}."
+    if text == "Licensed in Ukraine.":
+        return "Ліцензовано в Україні."
+    return text
+
+
+_STATUS_UK = {
+    "Finished Airing": "Завершено",
+    "Currently Airing": "Зараз виходить",
+    "Not yet aired": "Ще не виходило",
+    "Cancelled": "Скасовано",
+    "Hiatus": "Пауза",
+}
+
+
+def localize_status(status: Any, language: str) -> str:
+    text = str(status or "").strip()
+    if not text or _english(language):
+        return text
+    return _STATUS_UK.get(text, text)
 
 
 def ordered_releases(
@@ -314,6 +422,11 @@ def show_from_mikai(
     releases = ordered_releases(item.get("releases") or [], primary_team_id=primary_team_id)
     dubbing = [release_line(row, total=total) for row in releases[:_RELEASE_LINES]]
     primary_rows = [row for row in releases if primary_team_id in _team_ids(row)]
+    primary_episode_counts = [
+        row.get("episodesCount")
+        for row in primary_rows
+        if row.get("episodesCount") is not None
+    ]
     if primary_rows:
         primary_progress = "; ".join(release_line(row, total=total) for row in primary_rows)
     elif releases or "releases" in item:
@@ -362,6 +475,7 @@ def show_from_mikai(
         "source": "mikai",
         "dubbing": dubbing,
         "primary_team_progress": primary_progress,
+        "primary_episode_counts": primary_episode_counts,
         "poster_credit": poster_credit,
         "license_note": license_note,
         "episodes_total": total,
@@ -370,24 +484,30 @@ def show_from_mikai(
     }
 
 
-def format_anime_evidence(show: dict[str, Any]) -> str:
+def format_anime_evidence(show: dict[str, Any], language: str = "en") -> str:
     """Extra live lines for a catalog hit. Empty when the provider sent none."""
     lines: list[str] = []
-    english = str(show.get("title_english") or "").strip()
+    english_title = str(show.get("title_english") or "").strip()
     title = str(show.get("title") or "").strip()
-    if english and english != title:
-        lines.append(f"English title: {english}")
-    progress = str(show.get("primary_team_progress") or "").strip()
+    if english_title and english_title != title:
+        lines.append(f"English title: {english_title}")
+    progress = localize_release_progress(
+        str(show.get("primary_team_progress") or "").strip(), language
+    )
     if progress:
         lines.append(f"Primary team: {progress}")
     dubbing = show.get("dubbing") or []
     if isinstance(dubbing, list) and dubbing:
         lines.append("Ukrainian releases:")
-        lines.extend(f"• {row}" for row in dubbing if str(row).strip())
-    credit = str(show.get("poster_credit") or "").strip()
+        lines.extend(
+            f"• {localize_release_progress(str(row), language)}"
+            for row in dubbing
+            if str(row).strip()
+        )
+    credit = localize_poster_credit(str(show.get("poster_credit") or "").strip(), language)
     if credit:
         lines.append(credit)
-    license_note = str(show.get("license_note") or "").strip()
+    license_note = localize_license_note(str(show.get("license_note") or "").strip(), language)
     if license_note:
         lines.append(license_note)
     url = str(show.get("url") or "").strip()
@@ -441,6 +561,7 @@ class MikaiClient:
         self._team_works_at: datetime | None = None
         self._voice_updates: list[dict[str, Any]] | None = None
         self._voice_updates_at: datetime | None = None
+        self._voice_updates_complete = False
         self._introduced = False
 
     @property
@@ -613,10 +734,11 @@ class MikaiClient:
         return []
 
     async def latest_ukrainian_releases(self, limit: int = 8) -> list[dict[str, Any]]:
-        """Newest Ukrainian dub episodes from ``/updates``, newest first."""
+        """Newest Ukrainian dub title from ``/updates``, one entry per title."""
         return await self._latest_updates(limit=limit)
 
     async def _latest_updates(self, *, limit: int) -> list[dict[str, Any]]:
+        needed = max(limit, 8)
         now = datetime.now()
         cached = self._voice_updates
         cached_at = self._voice_updates_at
@@ -625,9 +747,12 @@ class MikaiClient:
             and cached_at is not None
             and now - cached_at < timedelta(seconds=_AIRING_CACHE_TTL_SECONDS)
         ):
-            return cached[:limit]
+            grouped = _newest_release_per_title(cached)
+            if len(grouped) >= needed or self._voice_updates_complete:
+                return grouped[:limit]
         found: list[dict[str, Any]] = []
         seen: set[tuple[Any, Any, Any]] = set()
+        complete = False
         for page in range(1, _UPDATE_PAGE_CAP + 1):
             data = await self._get(
                 "/updates",
@@ -635,11 +760,13 @@ class MikaiClient:
                 "updates",
             )
             if not isinstance(data, dict):
-                if found:
-                    return found[:limit]
-                return cached[:limit] if cached else []
+                grouped = _newest_release_per_title(found)
+                if grouped:
+                    return grouped[:limit]
+                return _newest_release_per_title(cached)[:limit] if cached else []
             rows = data.get("result")
             if not isinstance(rows, list) or not rows:
+                complete = True
                 break
             for row in rows:
                 if not isinstance(row, dict):
@@ -668,17 +795,24 @@ class MikaiClient:
                         "kind": "dub",
                         "episode": row.get("episode"),
                         "published_at": row.get("publishedAt"),
+                        "added_at": row.get("publishedAt"),
                         "url": title_page_url(ids),
                         "team": team_name,
                     }
                 )
-                if len(found) >= max(limit, 8):
+                if len(_newest_release_per_title(found)) >= needed:
                     break
-            if len(found) >= max(limit, 8):
+            if len(_newest_release_per_title(found)) >= needed:
                 break
+            if len(rows) < _UPDATE_PAGE_LIMIT:
+                complete = True
+                break
+        else:
+            complete = True
         self._voice_updates = found
         self._voice_updates_at = now
-        return found[:limit]
+        self._voice_updates_complete = complete
+        return _newest_release_per_title(found)[:limit]
 
     async def _team_works_by_added(self) -> list[dict[str, Any]]:
         now = datetime.now()
@@ -862,13 +996,22 @@ class MikaiClient:
         progress = str(show.get("primary_team_progress") or "").strip()
         total = show.get("episodes_total")
         unfinished = False
-        if progress and total not in (None, "", 0, "0"):
-            counts = re.findall(r"(\d+) episodes", progress)
+        stored_counts = show.get("primary_episode_counts")
+        counts: list[int] = []
+        if isinstance(stored_counts, list):
+            for value in stored_counts:
+                try:
+                    counts.append(int(value))
+                except (TypeError, ValueError):
+                    continue
+        if not counts and progress:
+            counts = [int(value) for value in re.findall(r"(\d+) episodes", progress)]
+        if counts and total not in (None, "", 0, "0"):
             try:
                 total_n = int(total)
             except (TypeError, ValueError):
                 total_n = 0
-            if total_n and counts and any(int(count) < total_n for count in counts):
+            if total_n and any(count < total_n for count in counts):
                 unfinished = True
         return {
             "id": show.get("mikai_id"),
@@ -1040,7 +1183,7 @@ def _display_title(item: dict[str, Any], language: str) -> str:
 
 def _work_line(item: dict[str, Any], language: str) -> str:
     title = _display_title(item, language)
-    progress = str(item.get("progress") or "").strip()
+    progress = localize_release_progress(str(item.get("progress") or "").strip(), language)
     added = format_added_date(item.get("added_at"), language)
     url = str(item.get("url") or "").strip()
     bits = [title]
@@ -1098,17 +1241,19 @@ def format_team_works_reply(snapshot: dict[str, Any], language: str) -> str:
         else:
             lines.append(f"{name} у «{title}»:")
         if named.get("progress"):
-            lines.append(str(named["progress"]))
+            lines.append(localize_release_progress(str(named["progress"]), language))
         added = format_added_date(named.get("added_at"), language)
         if added:
             lines.append(added)
         if named.get("url"):
             lines.append(str(named["url"]))
         return "\n".join(lines)
+    count = snapshot.get("anime_count")
+    noun = _title_noun(count, language)
     if english:
-        lines.append(f"{name} (Melodic Voice), {snapshot.get('anime_count')} titles on Mikai.")
+        lines.append(f"{name} (Melodic Voice), {count} {noun} on Mikai.")
     else:
-        lines.append(f"{name} (Melodic Voice), на Mikai {snapshot.get('anime_count')} тайтлів.")
+        lines.append(f"{name} (Melodic Voice), на Mikai {count} {noun}.")
     unfinished = snapshot.get("unfinished") or []
     recent = snapshot.get("recent") or []
     if unfinished:
@@ -1178,9 +1323,9 @@ def format_ukrainian_releases_reply(rows: list[dict[str, Any]], language: str) -
         rows,
         language,
         heading=(
-            "Latest Ukrainian dub releases, newest first:"
+            "Latest Ukrainian dub releases, one newest episode per title:"
             if english
-            else "Останні релізи української озвучки, найновіші першими:"
+            else "Останні релізи української озвучки, по одному найновішому релізу на тайтл:"
         ),
         empty=(
             "Mikai has no recent Ukrainian dub releases right now."

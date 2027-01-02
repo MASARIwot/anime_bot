@@ -17,6 +17,7 @@ from yuko.domain.view import RichDocument
 from yuko.telegram.presenters.rich import rich_message_for
 
 from yuko.domain.turn import TurnResult
+from yuko.integrations.mikai import localize_poster_credit
 from yuko.domain.view import Screen
 from yuko.i18n import catalog as strings
 from yuko.services.memory import MemoryService
@@ -490,7 +491,7 @@ async def _send_poster(
     plain = " — ".join(caption_bits)
     credit = (result.poster_credit or "").strip() or str(anime.get("poster_credit") or "").strip()
     if credit:
-        plain += "\n" + credit
+        plain += "\n" + localize_poster_credit(credit, result.language)
     if anime.get("trailer_url"):
         plain += "\n" + str(anime["trailer_url"])
     caption = TEXT_LAYOUT.caption(plain, html=False, autolink=False)
