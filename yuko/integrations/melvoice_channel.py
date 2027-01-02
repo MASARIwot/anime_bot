@@ -189,7 +189,7 @@ def pick_mikai_match(post: dict[str, Any], candidates: list[dict[str, Any]]) -> 
             return seasonal[0]
         if seasonal:
             hits = seasonal
-        elif len(hits) != 1:
+        else:
             return None
     if len(hits) == 1:
         return hits[0]

@@ -272,6 +272,22 @@ def test_multi_episode_announcement_keeps_each_episode() -> None:
     )
     assert matched is not None
     assert matched["title_original"] == "Youjo Senki II"
+    assert (
+        pick_mikai_match(
+            {
+                "title": "Військова історія маленької дівчинки сезон 2",
+                "title_english": "Youjo Senki II",
+            },
+            [
+                {
+                    "title": "Військова історія маленької дівчинки",
+                    "title_english": "Saga of Tanya the Evil",
+                    "title_original": "Youjo Senki",
+                }
+            ],
+        )
+        is None
+    )
     film = parse_release_post(
         "Повнометражний фільм Вайолет Еверґарден: Вічність і Автозапам'ятовуюча лялька / "
         "#Violet Evergarden: Eternity and the Auto Memory Doll 🎙 "
