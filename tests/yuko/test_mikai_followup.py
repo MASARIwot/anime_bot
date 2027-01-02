@@ -220,3 +220,40 @@ async def test_anime_follow_ups_keep_mikai_releases_over_old_context(sessions) -
     assert "https://mikai.me/anime/11-test-title" in team.messages[0].text
     assert "Вигаданий серіал" not in team.messages[0].text
     assert reply.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_latin_team_name_keeps_ukrainian_when_telegram_language_is_english(sessions) -> None:
+    users = PostgresUserRepository(sessions)
+    await users.upsert(user_id=7, first_name="Оля", language_code="en")
+    anime = _TeamAnime()
+    turns, reply, _intent, _vibe = await build_turns(sessions, anime=anime)
+
+    asked = await turns.handle(
+        turn(text="Юко, що озвучив Melodic Voice", language_code="en", telegram_message_id=31)
+    )
+    assert asked.language == "uk"
+    assert "Тестовий тайтл" in asked.messages[0].text
+    assert "Latest" not in asked.messages[0].text
+
+    team = await turns.handle(
+        turn(text="Melodic Voice", language_code="en", telegram_message_id=32)
+    )
+    assert team.kind == "reply"
+    assert team.language == "uk"
+    assert "Останні релізи Melvoice" in team.messages[0].text
+    assert "Latest Melvoice releases" not in team.messages[0].text
+    assert reply.calls == 0
+
+    english = await turns.handle(
+        turn(
+            chat_type="private",
+            chat_id=7,
+            text="What did Melodic Voice dub?",
+            language_code="uk",
+            telegram_message_id=33,
+        )
+    )
+    assert english.language == "en"
+    assert "Data: mikai.me" in english.messages[0].text
+    assert "Дані: mikai.me" not in english.messages[0].text
