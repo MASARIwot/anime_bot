@@ -15,7 +15,7 @@ from typing import Literal
 from yuko.domain.franchise import CatalogEntry
 from yuko.domain.steam import SteamGame
 from yuko.integrations.anime import AnimeLookup
-from yuko.integrations.mikai import format_anime_evidence
+from yuko.integrations.mikai import format_anime_evidence, localize_status
 from yuko.integrations.franchise import (
     CatalogRegistry,
     ensure_franchise_image_note,
@@ -122,7 +122,7 @@ class EntityLookupChain:
         if franchise is not None:
             return franchise
 
-        anime = await self._try_anime(needle, today=stamp)
+        anime = await self._try_anime(needle, today=stamp, language=language)
         if anime is not None:
             return anime
 
@@ -181,7 +181,9 @@ class EntityLookupChain:
             steam_game=game,
         )
 
-    async def _try_anime(self, query: str, *, today: str) -> EntityLookupHit | None:
+    async def _try_anime(
+        self, query: str, *, today: str, language: str = "uk"
+    ) -> EntityLookupHit | None:
         if self._anime is None:
             return None
         try:
@@ -203,10 +205,10 @@ class EntityLookupChain:
         block = (
             f"[Live anime data from {source}, {today}:]\n"
             f"Title: {hit.get('title')}\n"
-            f"Score: {hit.get('score')} | Status: {hit.get('status')}\n"
+            f"Score: {hit.get('score')} | Status: {localize_status(hit.get('status'), language)}\n"
             f"Synopsis: {hit.get('synopsis')}\n"
             f"URL: {hit.get('url')}\n"
-            f"{format_anime_evidence(hit)}\n"
+            f"{format_anime_evidence(hit, language=language)}\n"
             f"{poster_note}"
         )
         return EntityLookupHit(

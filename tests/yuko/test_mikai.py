@@ -11,6 +11,9 @@ from yuko.integrations.mikai import (
     format_anime_evidence,
     format_latest_releases_reply,
     format_team_works_reply,
+    localize_release_progress,
+    release_line,
+    uk_plural,
     looks_like_latest_releases_ask,
     looks_like_anime_whats_new_ask,
     looks_like_link_ask,
@@ -486,7 +489,9 @@ def test_team_reply_keeps_progress_and_full_links() -> None:
         "uk",
     )
     assert "Тестовий тайтл" in reply
-    assert "4 episodes" in reply
+    assert "4 серії" in reply
+    assert "4 episodes" not in reply
+    assert "2 тайтли" in reply
     assert "14.12.2026" in reply
     assert "https://mikai.me/anime/11-test-title" in reply
     assert "https://mikai." != reply[-14:]
@@ -644,3 +649,177 @@ def test_poster_credit_requires_the_ukrainian_poster_image() -> None:
     )
     assert show["poster_credit"] == ""
     assert show["image_url"] is None
+
+
+def test_ukrainian_progress_and_title_counts_use_plural_forms() -> None:
+    release = {
+        "kind": "voice",
+        "teams": [{"id": 30, "name": "Melvoice"}],
+        "episodesCount": 1,
+        "lastEpisode": 1,
+    }
+    assert release_line(release, total=12, language="uk") == (
+        "Melvoice (озвучення): 1 серія, остання серія 1 з 12"
+    )
+    release["episodesCount"] = 4
+    release["lastEpisode"] = 4
+    assert "4 серії" in release_line(release, total=12, language="uk")
+    release["episodesCount"] = 9
+    release["lastEpisode"] = 9
+    assert "9 серій" in release_line(release, total=12, language="uk")
+    release["episodesCount"] = 21
+    assert "21 серія" in release_line(release, language="uk")
+    release["episodesCount"] = 22
+    assert "22 серії" in release_line(release, language="uk")
+    release["episodesCount"] = 11
+    assert "11 серій" in release_line(release, language="uk")
+    assert uk_plural(1, "тайтл", "тайтли", "тайтлів") == "тайтл"
+    assert uk_plural(2, "тайтл", "тайтли", "тайтлів") == "тайтли"
+    assert uk_plural(5, "тайтл", "тайтли", "тайтлів") == "тайтлів"
+    assert uk_plural(11, "тайтл", "тайтли", "тайтлів") == "тайтлів"
+    assert uk_plural(21, "тайтл", "тайтли", "тайтлів") == "тайтл"
+    assert uk_plural(71, "тайтл", "тайтли", "тайтлів") == "тайтл"
+    english = format_team_works_reply(
+        {
+            "name": "Melvoice",
+            "anime_count": 71,
+            "recent": [
+                {
+                    "title": "Test Title",
+                    "title_english": "Test Title",
+                    "progress": "Melvoice (dub): 9 episodes, last episode 9 of 12",
+                    "url": "https://mikai.me/anime/11-test-title",
+                }
+            ],
+        },
+        "en",
+    )
+    assert "71 titles on Mikai" in english
+    assert "9 episodes, last episode 9 of 12" in english
+    ukrainian = format_team_works_reply(
+        {
+            "name": "Melvoice",
+            "anime_count": 71,
+            "recent": [
+                {
+                    "title": "Тестовий тайтл",
+                    "title_ukrainian": "Тестовий тайтл",
+                    "progress": "Melvoice (dub): 9 episodes, last episode 9 of 12",
+                    "url": "https://mikai.me/anime/11-test-title",
+                }
+            ],
+        },
+        "uk",
+    )
+    assert "71 тайтл" in ukrainian
+    assert "71 тайтлів" not in ukrainian
+    assert "Melvoice (озвучення): 9 серій, остання серія 9 з 12" in ukrainian
+    assert localize_release_progress(
+        "Melvoice (subtitles): 1 episode, last episode 1 of 12", "uk"
+    ) == "Melvoice (субтитри): 1 серія, остання серія 1 з 12"
+    show = show_from_mikai(
+        _DETAIL["result"],
+        synopsis_limit=200,
+        primary_team_id=30,
+        primary_team_name="Melvoice",
+    )
+    evidence = format_anime_evidence(show, language="uk")
+    assert "4 серії" in evidence
+    assert "Постер: Poster Author, Melvoice" in evidence
+    assert "4 episodes" not in evidence
+
+
+def test_unfinished_dubs_use_stored_episode_counts() -> None:
+    client = MikaiClient(session=_Session())  # type: ignore[arg-type]
+    item = client._team_work_item(
+        {
+            "title": "Тестовий тайтл",
+            "primary_team_progress": "Melvoice (озвучення): 4 серії, остання серія 4 з 12",
+            "primary_episode_counts": [4, 6],
+            "episodes_total": 12,
+        }
+    )
+    assert item["unfinished"] is True
+    finished = client._team_work_item(
+        {
+            "title": "Тестовий тайтл",
+            "primary_team_progress": "Melvoice (dub): 12 episodes, last episode 12 of 12",
+            "primary_episode_counts": [12],
+            "episodes_total": 12,
+        }
+    )
+    assert finished["unfinished"] is False
+
+
+@pytest.mark.asyncio
+async def test_ukrainian_dub_list_keeps_one_newest_episode_per_title() -> None:
+    class _FloodedUpdates(_Session):
+        def get(self, url: str, **kwargs: Any) -> _Response:
+            headers = dict(kwargs.get("headers") or {})
+            self.calls.append(("GET", url, headers))
+            if "/updates" not in url:
+                return super().get(url, **kwargs)
+            if "page=2" in url:
+                rows = []
+                for index, title in enumerate(
+                    (
+                        "Другий тайтл",
+                        "Третій тайтл",
+                        "Четвертий тайтл",
+                        "П'ятий тайтл",
+                        "Шостий тайтл",
+                        "Сьомий тайтл",
+                        "Восьмий тайтл",
+                    ),
+                    start=12,
+                ):
+                    rows.append(
+                        {
+                            "anime": {
+                                "ids": {"mikai": index, "slug": f"title-{index}"},
+                                "titles": {"ua": title},
+                            },
+                            "teams": [{"id": 2, "name": "Other Team"}],
+                            "kind": "voice",
+                            "episode": 1,
+                            "publishedAt": f"2026-12-{index:02d}T09:00:00Z",
+                        }
+                    )
+                return _Response({"ok": True, "result": rows})
+            rows = [
+                {
+                    "anime": {
+                        "ids": {"mikai": 11, "slug": "test-title"},
+                        "titles": {"ua": "Тестовий тайтл", "english": "Test Title"},
+                    },
+                    "teams": [{"id": 30, "name": "Melvoice"}],
+                    "kind": "voice",
+                    "episode": episode,
+                    "publishedAt": f"2026-12-31T09:{episode:02d}:00Z",
+                }
+                for episode in range(8, 0, -1)
+            ]
+            rows.extend({"kind": "sub"} for _ in range(92))
+            return _Response({"ok": True, "result": rows})
+
+    session = _FloodedUpdates()
+    client = MikaiClient(endpoint="https://mikai.test/public/v1", session=session)  # type: ignore[arg-type]
+    rows = await client.latest_ukrainian_releases(limit=8)
+    assert [row["title"] for row in rows] == [
+        "Тестовий тайтл",
+        "Другий тайтл",
+        "Третій тайтл",
+        "Четвертий тайтл",
+        "П'ятий тайтл",
+        "Шостий тайтл",
+        "Сьомий тайтл",
+        "Восьмий тайтл",
+    ]
+    assert rows[0]["episode"] == 8
+    assert sum(1 for row in rows if row["title"] == "Тестовий тайтл") == 1
+    update_calls = [url for method, url, _headers in session.calls if method == "GET" and "/updates" in url]
+    assert any("page=2" in url for url in update_calls)
+    first_calls = len(session.calls)
+    again = await client.latest_ukrainian_releases(limit=8)
+    assert [row["title"] for row in again] == [row["title"] for row in rows]
+    assert len(session.calls) == first_calls

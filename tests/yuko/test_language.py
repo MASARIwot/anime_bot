@@ -155,6 +155,14 @@ def test_help_says_captionless_media_uses_saved_language() -> None:
     assert "по одному найновішому за першим додаванням релізу на тайтл" in uk.HELP_GROUP
     assert "one newest first-added episode per title" in en.HELP_PRIVATE
     assert "one newest first-added episode per title" in en.HELP_GROUP
+    assert "по одному найновішому релізу української озвучки на тайтл" in uk.HELP_PRIVATE
+    assert "по одному найновішому релізу української озвучки на тайтл" in uk.HELP_GROUP
+    assert "one newest Ukrainian dub episode per title" in en.HELP_PRIVATE
+    assert "one newest Ukrainian dub episode per title" in en.HELP_GROUP
+    assert "з прогресом українською" in uk.HELP_PRIVATE
+    assert "з прогресом українською" in uk.HELP_GROUP
+    assert "progress in the reply language" in en.HELP_PRIVATE
+    assert "progress in the reply language" in en.HELP_GROUP
 
 
 def test_help_says_anime_title_find_is_not_web_search() -> None:

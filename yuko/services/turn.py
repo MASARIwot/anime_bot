@@ -49,6 +49,8 @@ from yuko.integrations.mikai import (
     format_link_reply,
     format_team_works_reply,
     format_ukrainian_releases_reply,
+    localize_poster_credit,
+    localize_status,
     looks_like_anime_follow_up,
     looks_like_anime_whats_new_ask,
     looks_like_latest_releases_ask,
@@ -1798,10 +1800,10 @@ class TurnService:
                     state.tool_context = (
                         f"[Live anime data from {source}, {today}:]\n"
                         f"Title: {anime.get('title')}\n"
-                        f"Score: {anime.get('score')} | Status: {anime.get('status')}\n"
+                        f"Score: {anime.get('score')} | Status: {localize_status(anime.get('status'), state.language)}\n"
                         f"Synopsis: {anime.get('synopsis')}\n"
                         f"URL: {anime.get('url')}\n"
-                        f"{format_anime_evidence(anime)}\n"
+                        f"{format_anime_evidence(anime, language=state.language)}\n"
                         f"{poster_note}"
                     )
                     state.anime_context = state.tool_context
@@ -2469,7 +2471,10 @@ class TurnService:
             ukrainian = str(hit.get("title_ukrainian") or hit.get("title") or "").strip()
             if state.language != "en" and ukrainian:
                 poster_caption = ukrainian
-            credit = str(hit.get("poster_credit") or "").strip()
+            credit = localize_poster_credit(
+                str(hit.get("poster_credit") or "").strip(),
+                state.language,
+            )
             if credit:
                 poster_credit = credit
         if looks_like_look_again(state.text) or draft.text in _ALREADY_SAID.values():
