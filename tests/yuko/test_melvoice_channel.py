@@ -56,6 +56,22 @@ def test_parse_release_post_reads_title_episode_and_public_links() -> None:
     )
     assert pipe is not None
     assert pipe["title_english"] == "Super no Ura de Yani Suu Futari"
+    banner = parse_release_post(
+        "‼️⏺ПРОЄКТ ЗАВЕРШЕНО⏺‼️🛒Перекур за супермаркетом з тобою | "
+        "Super no Ura de Yani Suu Futari (2026) Серія 11 "
+        "Озвучення - https://t.me/melvoice/4182"
+    )
+    assert banner is not None
+    assert banner["title"] == "Перекур за супермаркетом з тобою"
+    assert confident_post_url(
+        {
+            "title": "Перекур за супермаркетом з тобою",
+            "title_ukrainian": "Перекур за супермаркетом з тобою",
+            "episode": 11,
+            "kind": "dub",
+        },
+        [banner],
+    ) == "https://t.me/melvoice/4182"
 
 
 def test_confident_match_requires_one_title_and_episode() -> None:

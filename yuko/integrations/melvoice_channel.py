@@ -63,6 +63,12 @@ def _plain_post_text(text: str) -> str:
     return re.sub(r"[ \t]+", " ", plain)
 
 
+def _clean_captured_title(title: str) -> str:
+    """Drop a leading banner so the remaining title can match exactly."""
+    parts = [part.strip() for part in re.split(r"[^\w\s,:«»\"'()-]+", title or "") if part.strip()]
+    return parts[-1] if parts else (title or "").strip(" 🎙◀️•-")
+
+
 def parse_release_post(text: str) -> dict[str, Any] | None:
     """Return title, episode, and public post links from one announcement."""
     plain = _plain_post_text(text)
@@ -75,7 +81,7 @@ def parse_release_post(text: str) -> dict[str, Any] | None:
     if dub is None and sub is None:
         return None
     return {
-        "title": title_match.group("title").strip(" 🎙◀️•-"),
+        "title": _clean_captured_title(title_match.group("title")),
         "title_english": title_match.group("english").strip(),
         "episode": int(episode_match.group(1)),
         "dub_url": dub.group(1) if dub else "",
