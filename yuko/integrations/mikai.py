@@ -10,9 +10,10 @@ import asyncio
 import html
 import logging
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
 import aiohttp
 
@@ -94,9 +95,26 @@ _BOT_NAME = re.compile(
 )
 _MIKAI_URL = re.compile(r"https://mikai\.me/[^\s)>\]]+")
 _UPDATE_PAGE_LIMIT = 100
-_UPDATE_PAGE_CAP = 10
-_TEAM_WORK_SCAN = 16
+_UPDATE_PAGE_CAP = 2
+_TEAM_CATALOG_LIMIT = 100
+_TEAM_CATALOG_PAGE_CAP = 10
 _TEAM_WORK_SHOW = 5
+_PLAYER_CONCURRENCY = 8
+_OSLO = ZoneInfo("Europe/Oslo")
+_EN_MONTHS = (
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+)
 
 
 def _strip_html(text: str) -> str:
@@ -132,6 +150,32 @@ def _score(scores: Any) -> Any:
         except (TypeError, ValueError):
             continue
     return "N/A"
+
+
+def _parse_added_at(value: Any) -> datetime | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        stamp = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return stamp
+
+
+def format_added_date(value: Any, language: str) -> str:
+    """Show a Mikai first-added timestamp as a calendar date in Europe/Oslo."""
+    stamp = value if isinstance(value, datetime) else _parse_added_at(value)
+    if stamp is None:
+        return ""
+    local = stamp.astimezone(_OSLO)
+    if (language or "uk").strip().lower() == "en":
+        return f"{local.day} {_EN_MONTHS[local.month - 1]} {local.year}"
+    return f"{local.day:02d}.{local.month:02d}.{local.year}"
 
 
 def title_page_url(ids: Any) -> str:
@@ -391,8 +435,10 @@ class MikaiClient:
         self._cache: dict[str, tuple[datetime, str | None, Any]] = {}
         self._airing: list[dict[str, Any]] | None = None
         self._airing_at: datetime | None = None
-        self._updates: list[dict[str, Any]] | None = None
-        self._updates_at: datetime | None = None
+        self._team_releases: list[dict[str, Any]] | None = None
+        self._team_releases_at: datetime | None = None
+        self._team_works: list[dict[str, Any]] | None = None
+        self._team_works_at: datetime | None = None
         self._voice_updates: list[dict[str, Any]] | None = None
         self._voice_updates_at: datetime | None = None
         self._introduced = False
@@ -518,42 +564,19 @@ class MikaiClient:
         card = team.get("result") if isinstance(team, dict) else None
         if not isinstance(card, dict):
             return None
-        recent_rows = await self._team_catalog(sort="updated", limit=_TEAM_WORK_SCAN)
-        recent: list[dict[str, Any]] = []
-        unfinished: list[dict[str, Any]] = []
-        seen: set[Any] = set()
-        for row in recent_rows:
-            detail = await self._detail_from_row(row)
-            if not detail:
-                continue
-            item = self._team_work_item(detail)
-            if item["id"] in seen:
-                continue
-            seen.add(item["id"])
-            if len(recent) < _TEAM_WORK_SHOW:
-                recent.append(item)
-            if item["unfinished"] and len(unfinished) < _TEAM_WORK_SHOW:
-                unfinished.append(item)
-        if len(unfinished) < _TEAM_WORK_SHOW:
-            ongoing_rows = await self._team_catalog(
-                sort="updated", limit=_TEAM_WORK_SCAN, statuses="ongoing"
-            )
-            for row in ongoing_rows:
-                detail = await self._detail_from_row(row)
-                if not detail:
-                    continue
-                item = self._team_work_item(detail)
-                if item["id"] in {work["id"] for work in unfinished}:
-                    continue
-                unfinished.append(item)
-                if len(unfinished) >= _TEAM_WORK_SHOW:
-                    break
+        works = await self._team_works_by_added()
+        recent = works[:_TEAM_WORK_SHOW]
+        unfinished = [item for item in works if item.get("unfinished")][:_TEAM_WORK_SHOW]
         named = None
         needle = self.catalog_query(title_query or "")
         if needle and not self.mentions_primary_team(needle):
             hit = await self.search(needle)
             if hit:
                 named = self._team_work_item(hit)
+                player = await self._player(hit.get("mikai_id"))
+                added = self._newest_team_added(player)
+                if added:
+                    named["added_at"] = added
         slug = str(card.get("slug") or "").strip()
         team_url = f"https://mikai.me/team/{slug}" if slug else ""
         if not team_url and self._primary_team_id == DEFAULT_PRIMARY_TEAM_ID:
@@ -570,19 +593,31 @@ class MikaiClient:
         }
 
     async def latest_team_releases(self, limit: int = 8) -> list[dict[str, Any]]:
-        """Newest Melvoice episodes from ``/updates``, newest first."""
-        return await self._latest_updates(limit=limit, team_only=True, voice_only=False)
+        """Newest Melvoice episodes by the date each was first added."""
+        now = datetime.now()
+        if (
+            self._team_releases is not None
+            and self._team_releases_at is not None
+            and now - self._team_releases_at < timedelta(seconds=_CACHE_TTL_SECONDS)
+        ):
+            return self._team_releases[:limit]
+        episodes, complete = await self._team_episodes_by_added()
+        if episodes and complete:
+            self._team_releases = episodes
+            self._team_releases_at = now
+            return episodes[:limit]
+        if episodes:
+            return episodes[:limit]
+        return self._team_releases[:limit] if self._team_releases else []
 
     async def latest_ukrainian_releases(self, limit: int = 8) -> list[dict[str, Any]]:
         """Newest Ukrainian dub episodes from ``/updates``, newest first."""
-        return await self._latest_updates(limit=limit, team_only=False, voice_only=True)
+        return await self._latest_updates(limit=limit)
 
-    async def _latest_updates(
-        self, *, limit: int, team_only: bool, voice_only: bool
-    ) -> list[dict[str, Any]]:
+    async def _latest_updates(self, *, limit: int) -> list[dict[str, Any]]:
         now = datetime.now()
-        cached = self._updates if team_only else self._voice_updates
-        cached_at = self._updates_at if team_only else self._voice_updates_at
+        cached = self._voice_updates
+        cached_at = self._voice_updates_at
         if (
             cached is not None
             and cached_at is not None
@@ -591,8 +626,7 @@ class MikaiClient:
             return cached[:limit]
         found: list[dict[str, Any]] = []
         seen: set[tuple[Any, Any, Any]] = set()
-        page_cap = _UPDATE_PAGE_CAP if team_only else 2
-        for page in range(1, page_cap + 1):
+        for page in range(1, _UPDATE_PAGE_CAP + 1):
             data = await self._get(
                 "/updates",
                 {"limit": _UPDATE_PAGE_LIMIT, "page": page, "order": "desc"},
@@ -608,9 +642,7 @@ class MikaiClient:
             for row in rows:
                 if not isinstance(row, dict):
                     continue
-                if team_only and self._primary_team_id not in _team_ids(row):
-                    continue
-                if voice_only and row.get("kind") != "voice":
+                if row.get("kind") != "voice":
                     continue
                 anime = row.get("anime") if isinstance(row.get("anime"), dict) else {}
                 ids = anime.get("ids") if isinstance(anime.get("ids"), dict) else {}
@@ -623,9 +655,6 @@ class MikaiClient:
                 if not title or key in seen:
                     continue
                 seen.add(key)
-                kind = "dub" if row.get("kind") == "voice" else "subtitles"
-                if row.get("kind") not in {"voice", "sub"}:
-                    kind = str(row.get("kind") or "release")
                 teams = row.get("teams") if isinstance(row.get("teams"), list) else []
                 team_name = ""
                 if teams and isinstance(teams[0], dict):
@@ -634,7 +663,7 @@ class MikaiClient:
                     {
                         "title": title,
                         "title_ukrainian": str(titles.get("ua") or "").strip(),
-                        "kind": kind,
+                        "kind": "dub",
                         "episode": row.get("episode"),
                         "published_at": row.get("publishedAt"),
                         "url": title_page_url(ids),
@@ -645,42 +674,187 @@ class MikaiClient:
                     break
             if len(found) >= max(limit, 8):
                 break
-        if team_only:
-            self._updates = found
-            self._updates_at = now
-        else:
-            self._voice_updates = found
-            self._voice_updates_at = now
+        self._voice_updates = found
+        self._voice_updates_at = now
         return found[:limit]
 
-    async def _team_catalog(
-        self, *, sort: str, limit: int, statuses: str | None = None
-    ) -> list[dict[str, Any]]:
-        params: dict[str, Any] = {
-            "teams": self._primary_team_id,
-            "sort": sort,
-            "order": "desc",
-            "limit": limit,
-        }
-        if statuses:
-            params["statuses"] = statuses
-        data = await self._get("/anime", params, "team_catalog")
-        rows = data.get("result") if isinstance(data, dict) else None
-        if not isinstance(rows, list):
-            return []
-        return [row for row in rows if isinstance(row, dict)]
+    async def _team_works_by_added(self) -> list[dict[str, Any]]:
+        now = datetime.now()
+        if (
+            self._team_works is not None
+            and self._team_works_at is not None
+            and now - self._team_works_at < timedelta(seconds=_CACHE_TTL_SECONDS)
+        ):
+            return self._team_works
+        catalog = await self._all_team_catalog()
+        players = await self._players_for(catalog)
+        works: list[dict[str, Any]] = []
+        complete = bool(catalog) and all(player is not None for _row, player in players)
+        for row, player in players:
+            item = self._team_work_from_player(row, player)
+            if item is None:
+                continue
+            works.append(item)
+        works.sort(key=lambda item: str(item.get("added_at") or ""), reverse=True)
+        if works and complete:
+            self._team_works = works
+            self._team_works_at = now
+            return works
+        if works:
+            return works
+        return self._team_works or []
 
-    async def _detail_from_row(self, row: dict[str, Any]) -> dict[str, Any] | None:
-        ids = row.get("ids") if isinstance(row.get("ids"), dict) else {}
-        detail = await self._detail(ids.get("mikai"))
-        if detail:
-            return detail
-        return show_from_mikai(
-            row,
+    async def _team_episodes_by_added(self) -> tuple[list[dict[str, Any]], bool]:
+        catalog = await self._all_team_catalog()
+        players = await self._players_for(catalog)
+        complete = bool(catalog) and all(player is not None for _row, player in players)
+        found: list[dict[str, Any]] = []
+        seen: set[tuple[Any, Any, Any]] = set()
+        for row, player in players:
+            ids = row.get("ids") if isinstance(row.get("ids"), dict) else {}
+            titles = row.get("titles") if isinstance(row.get("titles"), dict) else {}
+            title = (
+                str(titles.get("ua") or "").strip()
+                or str(titles.get("english") or "").strip()
+            )
+            if not title:
+                continue
+            for release in self._team_player_releases(player):
+                kind_raw = release.get("kind")
+                kind = "dub" if kind_raw == "voice" else "subtitles"
+                if kind_raw not in {"voice", "sub"}:
+                    kind = str(kind_raw or "release")
+                for episode in release.get("episodes") or []:
+                    if not isinstance(episode, dict):
+                        continue
+                    added = str(episode.get("addedAt") or "").strip()
+                    if not added:
+                        continue
+                    number = episode.get("number")
+                    if number is None:
+                        number = episode.get("label")
+                    key = (ids.get("mikai"), kind_raw, number)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    found.append(
+                        {
+                            "title": title,
+                            "title_ukrainian": str(titles.get("ua") or "").strip(),
+                            "title_english": str(titles.get("english") or "").strip(),
+                            "kind": kind,
+                            "episode": number,
+                            "added_at": added,
+                            "url": title_page_url(ids),
+                            "team": self._primary_team_name,
+                        }
+                    )
+        found.sort(key=_episode_added_key, reverse=True)
+        return found, complete
+
+    async def _all_team_catalog(self) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        seen: set[Any] = set()
+        for page in range(1, _TEAM_CATALOG_PAGE_CAP + 1):
+            data = await self._get(
+                "/anime",
+                {
+                    "teams": self._primary_team_id,
+                    "sort": "updated",
+                    "order": "desc",
+                    "limit": _TEAM_CATALOG_LIMIT,
+                    "page": page,
+                },
+                "team_catalog",
+            )
+            batch = data.get("result") if isinstance(data, dict) else None
+            if not isinstance(batch, list) or not batch:
+                break
+            for row in batch:
+                if not isinstance(row, dict):
+                    continue
+                ids = row.get("ids") if isinstance(row.get("ids"), dict) else {}
+                mikai_id = ids.get("mikai")
+                if mikai_id in seen:
+                    continue
+                seen.add(mikai_id)
+                rows.append(row)
+            pages = 1
+            if isinstance(data, dict):
+                try:
+                    pages = int(data.get("pages") or 1)
+                except (TypeError, ValueError):
+                    pages = 1
+            if page >= pages:
+                break
+        return rows
+
+    async def _players_for(
+        self, rows: list[dict[str, Any]]
+    ) -> list[tuple[dict[str, Any], dict[str, Any] | None]]:
+        gate = asyncio.Semaphore(_PLAYER_CONCURRENCY)
+
+        async def one(row: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
+            ids = row.get("ids") if isinstance(row.get("ids"), dict) else {}
+            async with gate:
+                player = await self._player(ids.get("mikai"))
+            return row, player
+
+        if not rows:
+            return []
+        return list(await asyncio.gather(*(one(row) for row in rows)))
+
+    async def _player(self, mikai_id: Any) -> dict[str, Any] | None:
+        if mikai_id in (None, ""):
+            return None
+        data = await self._get(f"/anime/{mikai_id}/player", None, "player")
+        item = data.get("result") if isinstance(data, dict) else None
+        return item if isinstance(item, dict) else None
+
+    def _team_player_releases(self, player: dict[str, Any] | None) -> list[dict[str, Any]]:
+        if not isinstance(player, dict):
+            return []
+        releases = player.get("releases")
+        if not isinstance(releases, list):
+            return []
+        return [
+            row
+            for row in releases
+            if isinstance(row, dict) and self._primary_team_id in _team_ids(row)
+        ]
+
+    def _newest_team_added(self, player: dict[str, Any] | None) -> str:
+        newest = ""
+        for release in self._team_player_releases(player):
+            for episode in release.get("episodes") or []:
+                if not isinstance(episode, dict):
+                    continue
+                added = str(episode.get("addedAt") or "").strip()
+                if added and added > newest:
+                    newest = added
+        return newest
+
+    def _team_work_from_player(
+        self, row: dict[str, Any], player: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        releases = self._team_player_releases(player)
+        if not releases:
+            return None
+        show = show_from_mikai(
+            {
+                **row,
+                "releases": releases,
+                "episodes": row.get("episodes"),
+            },
             synopsis_limit=120,
             primary_team_id=self._primary_team_id,
             primary_team_name=self._primary_team_name,
         )
+        item = self._team_work_item(show)
+        item["added_at"] = self._newest_team_added(player)
+        if not item["added_at"]:
+            return None
+        return item
 
     def _team_work_item(self, show: dict[str, Any]) -> dict[str, Any]:
         progress = str(show.get("primary_team_progress") or "").strip()
@@ -703,6 +877,7 @@ class MikaiClient:
             "progress": progress,
             "url": str(show.get("url") or "").strip(),
             "unfinished": unfinished,
+            "added_at": str(show.get("added_at") or "").strip(),
         }
 
     async def _with_scores(self, shows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -832,6 +1007,14 @@ class MikaiClient:
         return max(0.0, min(seconds, _MAX_RETRY_AFTER_SECONDS))
 
 
+def _episode_added_key(item: dict[str, Any]) -> tuple[str, int]:
+    try:
+        number = int(item.get("episode") or 0)
+    except (TypeError, ValueError):
+        number = 0
+    return str(item.get("added_at") or ""), number
+
+
 def _display_title(item: dict[str, Any], language: str) -> str:
     ukrainian = str(item.get("title_ukrainian") or item.get("title") or "").strip()
     english = str(item.get("title_english") or "").strip()
@@ -843,10 +1026,13 @@ def _display_title(item: dict[str, Any], language: str) -> str:
 def _work_line(item: dict[str, Any], language: str) -> str:
     title = _display_title(item, language)
     progress = str(item.get("progress") or "").strip()
+    added = format_added_date(item.get("added_at"), language)
     url = str(item.get("url") or "").strip()
     bits = [title]
     if progress:
         bits.append(progress)
+    if added:
+        bits.append(added)
     line = " — ".join(bit for bit in bits if bit)
     if url:
         line = f"{line}\n{url}"
@@ -867,6 +1053,9 @@ def format_team_works_context(snapshot: dict[str, Any]) -> str:
         lines.append(f"Title: {named.get('title')}")
         if named.get("progress"):
             lines.append(str(named["progress"]))
+        added = format_added_date(named.get("added_at"), "uk")
+        if added:
+            lines.append(f"First added: {added}")
         if named.get("url"):
             lines.append(str(named["url"]))
     if snapshot.get("unfinished"):
@@ -874,7 +1063,7 @@ def format_team_works_context(snapshot: dict[str, Any]) -> str:
         for item in snapshot["unfinished"]:
             lines.append("• " + _work_line(item, "uk").replace("\n", " "))
     if snapshot.get("recent"):
-        lines.append("Recently updated titles:")
+        lines.append("Newest by first-added episode:")
         for item in snapshot["recent"]:
             lines.append("• " + _work_line(item, "uk").replace("\n", " "))
     lines.append("Source: Mikai. Name the team when you mention its releases.")
@@ -895,6 +1084,9 @@ def format_team_works_reply(snapshot: dict[str, Any], language: str) -> str:
             lines.append(f"{name} у «{title}»:")
         if named.get("progress"):
             lines.append(str(named["progress"]))
+        added = format_added_date(named.get("added_at"), language)
+        if added:
+            lines.append(added)
         if named.get("url"):
             lines.append(str(named["url"]))
         return "\n".join(lines)
@@ -909,7 +1101,9 @@ def format_team_works_reply(snapshot: dict[str, Any], language: str) -> str:
         for item in unfinished:
             lines.append(_work_line(item, language))
     if recent:
-        lines.append("Нещодавно оновлені:" if not english else "Recently updated:")
+        lines.append(
+            "Newest by first added:" if english else "Найновіші за першим додаванням:"
+        )
         for item in recent:
             lines.append(_work_line(item, language))
     if snapshot.get("team_url"):
@@ -954,7 +1148,9 @@ def format_latest_releases_reply(
             episode_bit = ""
         team = str(row.get("team") or "").strip()
         team_bit = f" ({team})" if show_team and team else ""
-        lines.append(f"{title} — {kind}{episode_bit}{team_bit}")
+        added = format_added_date(row.get("added_at"), language)
+        added_bit = f", {added}" if added else ""
+        lines.append(f"{title} — {kind}{episode_bit}{team_bit}{added_bit}")
         if row.get("url"):
             lines.append(str(row["url"]))
     lines.append("Data: mikai.me" if english else "Дані: mikai.me")
