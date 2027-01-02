@@ -209,14 +209,19 @@ def format_added_date(value: Any, language: str) -> str:
 
 
 def format_release_day(value: Any, language: str) -> str:
-    """Show a release date as a day and month, without the year."""
+    """Show a release date as a day and month, adding the year after 365 days."""
     stamp = value if isinstance(value, datetime) else _parse_added_at(value)
     if stamp is None:
         return ""
     local = stamp.astimezone(_OSLO)
+    recent = datetime.now(timezone.utc) - local.astimezone(timezone.utc) <= timedelta(days=365)
     if (language or "uk").strip().lower() == "en":
-        return f"{local.day} {_EN_MONTHS_LONG[local.month - 1]}"
-    return f"{local.day} {_UK_MONTHS[local.month - 1]}"
+        day = f"{local.day} {_EN_MONTHS_LONG[local.month - 1]}"
+    else:
+        day = f"{local.day} {_UK_MONTHS[local.month - 1]}"
+    if recent:
+        return day
+    return f"{day} {local.year}"
 
 
 def title_page_url(ids: Any) -> str:
@@ -521,6 +526,7 @@ def show_from_mikai(
         "license_note": license_note,
         "episodes_total": total,
         "title_ukrainian": str(titles.get("ua") or "").strip(),
+        "title_original": str(titles.get("original") or "").strip(),
         "slug": str(ids.get("slug") or "").strip(),
     }
 
@@ -1357,6 +1363,9 @@ def release_list_lines(
         if added:
             bits.append(added)
         channel = _channel_url(row)
+        video = str(row.get("video_url") or "").strip()
+        if not video.startswith("https://peertube.in.ua/"):
+            video = ""
         meta = mark if not bits else f"{mark} " + " · ".join(bits)
         lines.append(
             {
@@ -1369,6 +1378,8 @@ def release_list_lines(
                     else ""
                 ),
                 "watch_url": channel,
+                "video_label": ("Watch video" if english else "Дивитися відео") if video else "",
+                "video_url": video,
             }
         )
     return lines
@@ -1419,6 +1430,10 @@ def format_latest_releases_reply(
         if item["watch_url"]:
             href = html.escape(item["watch_url"], quote=True)
             label = html.escape(item["watch_label"], quote=False)
+            meta = f'{meta} · <a href="{href}">{label}</a>'
+        if item["video_url"]:
+            href = html.escape(item["video_url"], quote=True)
+            label = html.escape(item["video_label"], quote=False)
             meta = f'{meta} · <a href="{href}">{label}</a>'
         parts.append(f"{_html_title(item['title'], item['url'])}\n{meta}")
     credit = "Data: mikai.me" if english else "Дані: mikai.me"

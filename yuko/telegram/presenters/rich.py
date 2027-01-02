@@ -86,20 +86,27 @@ def blocks_for(document: RichDocument) -> list:
                     ]
                 )
             )
-        for title, url, meta, watch_label, watch_url in section.releases:
+        for index, release in enumerate(section.releases):
+            title, url, meta, watch_label, watch_url, video_label, video_url = release
+            if index:
+                blocks.append(InputRichBlockParagraph(text=" "))
             if url:
                 blocks.append(_link_paragraph(title, url))
             elif title:
                 blocks.append(InputRichBlockParagraph(text=title))
+            parts: list = []
+            if meta:
+                parts.append(meta)
             if watch_url and watch_label:
-                prefix = f"{meta} · " if meta else ""
-                blocks.append(
-                    InputRichBlockParagraph(
-                        text=[prefix, RichTextUrl(text=watch_label, url=watch_url)]
-                    )
-                )
-            elif meta:
-                blocks.append(InputRichBlockParagraph(text=meta))
+                if parts:
+                    parts.append(" · ")
+                parts.append(RichTextUrl(text=watch_label, url=watch_url))
+            if video_url and video_label:
+                if parts:
+                    parts.append(" · ")
+                parts.append(RichTextUrl(text=video_label, url=video_url))
+            if parts:
+                blocks.append(InputRichBlockParagraph(text=parts if len(parts) > 1 else parts[0]))
         for label, url in section.links:
             if url:
                 blocks.append(_link_paragraph(label, url))
