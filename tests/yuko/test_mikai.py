@@ -443,6 +443,7 @@ async def test_latest_releases_keep_one_newest_episode_per_title() -> None:
     assert voice[1]["team"] == "Other Team"
     assert looks_like_ukrainian_dub_ask("А в українській озвучці ?")
     assert looks_like_anime_whats_new_ask("Юко що там нового в аніме")
+    assert looks_like_anime_whats_new_ask("новини аніме")
     assert client.is_primary_team_only("Melodic Voice")
     assert looks_like_link_ask("дай посилання")
     assert not looks_like_link_ask("Юко, що там по посиланню в новинах?")

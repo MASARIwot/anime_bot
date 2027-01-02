@@ -78,10 +78,12 @@ _UKRAINIAN_DUB = re.compile(
 _ANIME_WHATS_NEW = re.compile(
     r"(?:"
     r"що\s+(?:там\s+)?нового\s+в\s+аніме|"
-    r"what(?:'s|\s+is)\s+new\s+in\s+anime"
+    r"what(?:'s|\s+is)\s+new\s+in\s+anime|"
+    r"новини\s+аніме|аніме\s+новини|anime\s+news"
     r")",
     re.IGNORECASE,
 )
+_NEWS_MELVOICE_SHOW = 5
 _TEAM_WORKS_ASK = re.compile(
     r"(?:"
     r"озвучив|озвучила|озвучує|озвучують|роботи|тайтли|"
@@ -1311,6 +1313,13 @@ def format_latest_releases_reply(
         added = format_added_date(row.get("added_at"), language)
         added_bit = f", {added}" if added else ""
         lines.append(f"{title} — {kind}{episode_bit}{team_bit}{added_bit}")
+        channel = str(row.get("telegram_url") or row.get("video_url") or "").strip()
+        if channel.startswith("https://t.me/melvoice/"):
+            lines.append(
+                f"Video and Telegram: {channel}"
+                if english
+                else f"Відео і Telegram: {channel}"
+            )
         if row.get("url"):
             lines.append(str(row["url"]))
     lines.append("Data: mikai.me" if english else "Дані: mikai.me")
@@ -1336,26 +1345,53 @@ def format_ukrainian_releases_reply(rows: list[dict[str, Any]], language: str) -
     )
 
 
-def format_airing_reply(shows: list[dict[str, Any]], language: str) -> str:
+def format_melvoice_news_block(rows: list[dict[str, Any]], language: str) -> str:
+    if not rows:
+        return ""
     english = (language or "uk").strip().lower() == "en"
-    if not shows:
+    block = format_latest_releases_reply(
+        rows[:_NEWS_MELVOICE_SHOW],
+        language,
+        heading=(
+            "Latest Melvoice releases:"
+            if english
+            else "Останні релізи Melvoice:"
+        ),
+    )
+    return block
+
+
+def format_airing_reply(
+    shows: list[dict[str, Any]],
+    language: str,
+    releases: list[dict[str, Any]] | None = None,
+) -> str:
+    english = (language or "uk").strip().lower() == "en"
+    lines: list[str] = []
+    if shows:
+        lines.append(
+            "What's new in anime right now:"
+            if english
+            else "Що зараз нового в аніме:"
+        )
+        for show in shows:
+            title = _display_title(show, language)
+            lines.append(title)
+            url = str(show.get("url") or "").strip()
+            if url.startswith("https://mikai.me/"):
+                lines.append(url)
+        lines.append("Data: mikai.me" if english else "Дані: mikai.me")
+    elif not releases:
         return (
             "Mikai has no fresh airing data right now."
             if english
             else "Зараз на Mikai немає свіжих даних про те, що виходить."
         )
-    lines = [
-        "What's new in anime right now:"
-        if english
-        else "Що зараз нового в аніме:"
-    ]
-    for show in shows:
-        title = _display_title(show, language)
-        lines.append(title)
-        url = str(show.get("url") or "").strip()
-        if url.startswith("https://mikai.me/"):
-            lines.append(url)
-    lines.append("Data: mikai.me" if english else "Дані: mikai.me")
+    block = format_melvoice_news_block(list(releases or []), language)
+    if block:
+        if lines:
+            lines.append("")
+        lines.append(block)
     return "\n".join(lines)
 
 
